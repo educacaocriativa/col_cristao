@@ -20,7 +20,15 @@
     "passwords:export": "ts-node src/scripts/exportResetPasswordsCsv.ts",
     "passwords:export:prod": "node dist/scripts/exportResetPasswordsCsv.js",
     "students:login-audit": "ts-node src/scripts/exportStudentLoginAuditCsv.ts",
-    "students:login-audit:prod": "node dist/scripts/exportStudentLoginAuditCsv.js"
+    "students:login-audit:prod": "node dist/scripts/exportStudentLoginAuditCsv.js",
+    "staff:flag-initial-passwords:preview": "ts-node src/scripts/flagStaffInitialPasswords.ts",
+    "staff:flag-initial-passwords": "ts-node src/scripts/flagStaffInitialPasswords.ts --apply",
+    "staff:flag-initial-passwords:prod:preview": "node dist/scripts/flagStaffInitialPasswords.js",
+    "staff:flag-initial-passwords:prod": "node dist/scripts/flagStaffInitialPasswords.js --apply",
+    "subjects:standardize:preview": "ts-node src/scripts/standardizeImportedSubjects.ts",
+    "subjects:standardize": "ts-node src/scripts/standardizeImportedSubjects.ts --apply",
+    "subjects:standardize:prod:preview": "node dist/scripts/standardizeImportedSubjects.js",
+    "subjects:standardize:prod": "node dist/scripts/standardizeImportedSubjects.js --apply"
   },
   "keywords": [],
   "author": "",

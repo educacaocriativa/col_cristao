@@ -28,3 +28,6 @@ npm-debug.log*
 
 # Claude
 .claude/
+
+# Arquivos enviados pelos usuários (livros, provas, materiais)
+backend/uploads/

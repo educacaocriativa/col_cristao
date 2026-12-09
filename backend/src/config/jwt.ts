@@ -9,6 +9,8 @@ export interface JWTPayload {
   role: UserRole;
   schoolId?: string;
   name: string;
+  /** Preenchido quando o Admin geral está "acessando como" este usuário. */
+  impersonatedBy?: string;
 }
 
 export type UserRole =

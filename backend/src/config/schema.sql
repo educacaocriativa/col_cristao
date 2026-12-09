@@ -294,6 +294,7 @@ CREATE TABLE activities (
   available_until TIMESTAMPTZ,
   -- Flags
   use_tri BOOLEAN DEFAULT true,
+  coins_reward INTEGER DEFAULT 0,
   randomize_questions BOOLEAN DEFAULT false,
   show_feedback_immediately BOOLEAN DEFAULT false,
   published BOOLEAN DEFAULT false,
@@ -386,7 +387,7 @@ CREATE TABLE attendance_records (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   attendance_id UUID NOT NULL REFERENCES attendance(id) ON DELETE CASCADE,
   student_id UUID NOT NULL REFERENCES users(id),
-  status VARCHAR(10) NOT NULL CHECK (status IN ('presente','falta','justificada')),
+  status VARCHAR(20) NOT NULL CHECK (status IN ('presente','falta','justificada')),
   note TEXT,
   UNIQUE(attendance_id, student_id)
 );
