@@ -138,6 +138,20 @@ router.get('/:id', async (req: AuthRequest, res) => {
       return;
     }
 
+    // Professor só vê (e só recebe o gabarito de) expedições que criou
+    // ou das turmas/disciplinas em que leciona
+    if (role === 'professor') {
+      const a = ativ.rows[0];
+      const allowed = a.creator_id === userId || (a.class_id && (await query(
+        `SELECT 1 FROM class_subjects WHERE class_id = $1 AND subject_id = $2 AND teacher_id = $3`,
+        [a.class_id, a.subject_id, userId]
+      )).rows.length > 0);
+      if (!allowed) {
+        res.status(404).json({ message: 'Atividade não encontrada.' });
+        return;
+      }
+    }
+
     // Aluno só vê expedições publicadas da própria turma
     if (isStudent) {
       const a = ativ.rows[0];
@@ -710,7 +724,23 @@ router.delete('/:id', authorize('professor', 'admin', 'super_admin'), async (req
       res.status(409).json({ message: 'Não dá para excluir: esta expedição faz parte de uma trilha.' }); return;
     }
 
-    await query(`DELETE FROM activities WHERE id = $1`, [id]);
+    await withTransaction(async (db) => {
+      const linked = await db.query(
+        `SELECT question_id FROM activity_questions WHERE activity_id = $1`, [id]
+      );
+      const questionIds = linked.rows.map((r) => r.question_id as string);
+      await db.query(`DELETE FROM activities WHERE id = $1`, [id]);
+      // Apaga as questões que só esta expedição usava (as alternativas vão junto)
+      if (questionIds.length) {
+        await db.query(
+          `DELETE FROM questions q
+           WHERE q.id = ANY($1::uuid[])
+             AND NOT EXISTS (SELECT 1 FROM activity_questions aq WHERE aq.question_id = q.id)
+             AND NOT EXISTS (SELECT 1 FROM student_responses sr WHERE sr.question_id = q.id)`,
+          [questionIds]
+        );
+      }
+    });
     res.json({ message: 'Atividade removida.' });
   } catch (err) {
     if (err instanceof HttpError) { res.status(err.status).json({ message: err.message }); return; }
