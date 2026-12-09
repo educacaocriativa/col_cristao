@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { subjectsApi, schoolsApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { subjectStyle } from "../../_lib/subjectStyle";
 
 interface Subject {
   id: string; name: string; code: string | null; color: string | null;
@@ -24,23 +25,6 @@ function Field({ label, value, onChange, placeholder = "", type = "text" }: {
   );
 }
 
-function Toggle({ label, desc, value, onChange }: { label: string; desc: string; value: boolean; onChange: () => void }) {
-  return (
-    <div className="flex items-center justify-between px-5 py-4 rounded-xl"
-      style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
-      <div>
-        <p className="text-sm font-semibold text-white">{label}</p>
-        <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>{desc}</p>
-      </div>
-      <button onClick={onChange}
-        className="w-12 h-6 rounded-full relative transition-all duration-300 shrink-0"
-        style={{ background: value ? "rgba(52,211,153,0.3)" : "rgba(255,255,255,0.1)", border: `1px solid ${value ? "#34d399" : "rgba(255,255,255,0.15)"}` }}>
-        <span className="absolute top-0.5 w-5 h-5 rounded-full transition-all duration-300"
-          style={{ background: value ? "#34d399" : "rgba(255,255,255,0.4)", left: value ? "calc(100% - 1.375rem)" : "0.125rem" }} />
-      </button>
-    </div>
-  );
-}
 
 const EMPTY_SUBJECT = { name: "", code: "", color: "#6366f1", icon: "📚", school_id: "" };
 
@@ -53,11 +37,6 @@ const PRESET_ICONS = ["📚","🔢","✏️","🔬","🌍","🎨","🏃","🎵",
 
 export default function ConfigPage() {
   // General config
-  const [networkName, setNetworkName] = useState("Rede Colégio Cristão");
-  const [aiEnabled,   setAiEnabled]   = useState(true);
-  const [triEnabled,  setTriEnabled]  = useState(true);
-  const [socialEnabled, setSocial]    = useState(true);
-  const [saved,       setSaved]       = useState(false);
 
   // Subjects
   const [selectedSchool, setSelectedSchool] = useState("");
@@ -65,6 +44,8 @@ export default function ConfigPage() {
   const [subjectForm,    setSubjectForm]    = useState({ ...EMPTY_SUBJECT });
   const [editSubjectId,  setEditSubjectId]  = useState<string | null>(null);
   const [savingSub,      setSavingSub]      = useState(false);
+  // Na criação, ícone e cor acompanham o nome até a pessoa escolher outros
+  const [styleTouched,   setStyleTouched]   = useState(false);
 
   const { data: schools } = useQuery<School[]>(
     () => schoolsApi.list() as Promise<School[]>, []
@@ -77,6 +58,7 @@ export default function ConfigPage() {
   function openAddSubject() {
     setSubjectForm({ ...EMPTY_SUBJECT, school_id: selectedSchool });
     setEditSubjectId(null);
+    setStyleTouched(false);
     setSubjectModal("add");
   }
   function openEditSubject(s: Subject) {
@@ -101,16 +83,28 @@ export default function ConfigPage() {
     } finally { setSavingSub(false); }
   }
 
+  // Agrupa por unidade (com "Todas as unidades" fica uma seção por unidade)
+  const groups = (() => {
+    const map = new Map<string, { school: string; items: Subject[] }>();
+    for (const s of subjects ?? []) {
+      const g = map.get(s.school_id) ?? { school: s.school_name, items: [] };
+      g.items.push(s);
+      map.set(s.school_id, g);
+    }
+    return [...map.values()]
+      .sort((a, b) => a.school.localeCompare(b.school, "pt-BR"))
+      .map((g) => ({ ...g, items: g.items.sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) }));
+  })();
+
   async function handleDeleteSubject(s: Subject) {
     if (!confirm(`Desativar "${s.name}"?`)) return;
     await subjectsApi.delete(s.id);
     refetchSub();
   }
 
-  function save() { setSaved(true); setTimeout(() => setSaved(false), 2500); }
 
   return (
-    <div className="p-6 space-y-6 max-w-2xl">
+    <div className="p-6 space-y-6 max-w-5xl">
 
       {/* ── Disciplinas por escola ── */}
       <section>
@@ -153,30 +147,53 @@ export default function ConfigPage() {
         )}
 
         {!loadSub && subjects && subjects.length > 0 && (
-          <div className="space-y-2">
-            {subjects.map((s) => (
+          <div className="space-y-6">
+            {groups.map((g) => (
+            <div key={g.school}>
+              {!selectedSchool && (
+                <div className="flex items-baseline gap-2 mb-2">
+                  <h3 className="text-sm font-bold" style={{ color: "#f0c040" }}>🏛 {g.school}</h3>
+                  <span className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>
+                    {g.items.length} disciplina{g.items.length === 1 ? "" : "s"}
+                  </span>
+                </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {g.items.map((s) => {
+              // Disciplinas antigas sem ícone próprio ganham o sugerido pelo nome
+              const generic = !s.icon || s.icon === "📚";
+              const st = generic ? subjectStyle(s.name) : null;
+              const icon = st?.icon ?? s.icon ?? "📚";
+              const color = (generic && (!s.color || s.color === "#6366f1") ? st?.color : s.color) ?? "#6366f1";
+              return (
               <div key={s.id} className="flex items-center gap-3 px-4 py-3 rounded-xl"
                 style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0"
-                  style={{ background: `${s.color ?? "#6366f1"}20`, border: `1px solid ${s.color ?? "#6366f1"}40` }}>
-                  {s.icon ?? "📚"}
+                  style={{ background: `${color}20`, border: `1px solid ${color}40` }}>
+                  {icon}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-white">{s.name}</p>
+                  <p className="text-sm font-semibold text-white truncate">
+                    {s.name}
+                    {!s.active && <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full align-middle" style={{ background: "rgba(248,113,113,0.15)", color: "#f87171" }}>inativa</span>}
+                  </p>
                   <p className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>
-                    {s.code ? `${s.code} · ` : ""}{s.school_name}
+                    {s.code ?? "sem código"}
                   </p>
                 </div>
-                <div className="w-3 h-3 rounded-full shrink-0" style={{ background: s.color ?? "#6366f1" }} />
                 <div className="flex gap-1.5">
-                  <button onClick={() => openEditSubject(s)}
+                  <button onClick={() => openEditSubject(s)} title="Editar" aria-label="Editar"
                     className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
                     style={{ background: "rgba(240,192,64,0.1)", color: "#f0c040" }}>✏️</button>
-                  <button onClick={() => handleDeleteSubject(s)}
+                  <button onClick={() => handleDeleteSubject(s)} title="Desativar" aria-label="Desativar"
                     className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
                     style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>🗑</button>
                 </div>
               </div>
+              );
+            })}
+              </div>
+            </div>
             ))}
           </div>
         )}
@@ -184,57 +201,6 @@ export default function ConfigPage() {
 
       <div className="h-px" style={{ background: "rgba(255,255,255,0.07)" }} />
 
-      {/* ── Identidade da Rede ── */}
-      <section>
-        <h2 className="text-base font-bold text-white mb-3 flex items-center gap-2">🏫 Identidade da Rede</h2>
-        <Field label="Nome da Rede" value={networkName} onChange={setNetworkName} placeholder="Rede Colégio Cristão" />
-      </section>
-
-      {/* ── Funcionalidades ── */}
-      <section>
-        <h2 className="text-base font-bold text-white mb-3 flex items-center gap-2">⚙️ Funcionalidades</h2>
-        <div className="space-y-2">
-          <Toggle label="IA — Geração de Questões (Gemini)"
-            desc="Permite que professores usem IA para gerar questões com Bloom's e TRI"
-            value={aiEnabled} onChange={() => setAiEnabled((v) => !v)} />
-          <Toggle label="TRI — Teoria de Resposta ao Item"
-            desc="Habilita pontuação parcial e parâmetros TRI nas atividades"
-            value={triEnabled} onChange={() => setTriEnabled((v) => !v)} />
-          <Toggle label="Canal de Comunicação Social"
-            desc="Ativa o canal de posts e comentários entre alunos e professores"
-            value={socialEnabled} onChange={() => setSocial((v) => !v)} />
-        </div>
-      </section>
-
-      {/* ── Gemini API ── */}
-      <section>
-        <h2 className="text-base font-bold text-white mb-3 flex items-center gap-2">🤖 Gemini API</h2>
-        <div>
-          <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>
-            API Key (criptografada)
-          </label>
-          <div className="flex gap-2">
-            <input type="password" value="••••••••••••••••••••••••••••" readOnly
-              className="flex-1 px-4 py-3 rounded-xl text-sm text-white outline-none font-mono"
-              style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(139,92,246,0.25)" }} />
-            <button className="px-4 py-3 rounded-xl text-xs font-semibold"
-              style={{ background: "rgba(139,92,246,0.12)", color: "#a78bfa", border: "1px solid rgba(139,92,246,0.25)" }}>
-              Alterar
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <button onClick={save}
-        className="w-full py-4 rounded-2xl font-bold text-sm transition-all duration-200"
-        style={{
-          background: saved ? "rgba(52,211,153,0.2)" : "linear-gradient(135deg,#f0c040,#eab308)",
-          color: saved ? "#34d399" : "#0a1638",
-          fontFamily: "'Space Grotesk',sans-serif",
-          boxShadow: saved ? "none" : "0 4px 20px rgba(240,192,64,0.35)",
-        }}>
-        {saved ? "✅ Configurações Salvas!" : "💾 Salvar Configurações"}
-      </button>
 
       {/* ── Subject Modal ── */}
       {subjectModal && (
@@ -268,7 +234,10 @@ export default function ConfigPage() {
             )}
 
             <Field label="Nome da Disciplina *" value={subjectForm.name}
-              placeholder="Ex: Matemática" onChange={(v) => setSubjectForm((p) => ({ ...p, name: v }))} />
+              placeholder="Ex: Matemática" onChange={(v) => setSubjectForm((p) => ({
+                ...p, name: v,
+                ...(subjectModal === "add" && !styleTouched ? subjectStyle(v || null) : {}),
+              }))} />
             <Field label="Código" value={subjectForm.code}
               placeholder="Ex: MAT" onChange={(v) => setSubjectForm((p) => ({ ...p, code: v }))} />
 
@@ -277,7 +246,7 @@ export default function ConfigPage() {
               <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Ícone</label>
               <div className="flex flex-wrap gap-2">
                 {PRESET_ICONS.map((ic) => (
-                  <button key={ic} type="button" onClick={() => setSubjectForm((p) => ({ ...p, icon: ic }))}
+                  <button key={ic} type="button" onClick={() => { setStyleTouched(true); setSubjectForm((p) => ({ ...p, icon: ic })); }}
                     className="w-9 h-9 rounded-xl flex items-center justify-center text-lg"
                     style={{ background: subjectForm.icon === ic ? "rgba(240,192,64,0.2)" : "rgba(255,255,255,0.05)", border: `1px solid ${subjectForm.icon === ic ? "rgba(240,192,64,0.4)" : "rgba(255,255,255,0.08)"}` }}>
                     {ic}
@@ -291,7 +260,7 @@ export default function ConfigPage() {
               <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Cor</label>
               <div className="flex flex-wrap gap-2">
                 {PRESET_COLORS.map((c) => (
-                  <button key={c} type="button" onClick={() => setSubjectForm((p) => ({ ...p, color: c }))}
+                  <button key={c} type="button" onClick={() => { setStyleTouched(true); setSubjectForm((p) => ({ ...p, color: c })); }}
                     className="w-7 h-7 rounded-lg"
                     style={{ background: c, border: subjectForm.color === c ? "3px solid white" : "2px solid transparent", outline: subjectForm.color === c ? `2px solid ${c}` : "none" }} />
                 ))}

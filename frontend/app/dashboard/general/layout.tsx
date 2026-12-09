@@ -12,7 +12,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard/general/bncc",                 label: "BNCC / Currículo",    icon: "🎯" },
   { href: "/dashboard/general/livros",               label: "Livros",              icon: "📚" },
   { href: "/dashboard/general/provas",               label: "Provas",              icon: "📄" },
-  { href: "/dashboard/general/config",               label: "Configurações",       icon: "⚙️" },
+  { href: "/dashboard/general/config",               label: "Disciplinas",         icon: "⚙️" },
 ];
 
 const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
@@ -24,7 +24,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   "/dashboard/general/bncc":                 { title: "BNCC / Currículo",   subtitle: "Habilidades e competências" },
   "/dashboard/general/livros":               { title: "Livros",             subtitle: "Cadastre PDFs por unidade, ano e perfil" },
   "/dashboard/general/provas":               { title: "Provas",             subtitle: "Cadastre e consulte PDFs de provas" },
-  "/dashboard/general/config":               { title: "Configurações",      subtitle: "Configurações globais da plataforma" },
+  "/dashboard/general/config":               { title: "Disciplinas",        subtitle: "Disciplinas de cada unidade" },
 };
 
 export default function GeneralLayout({ children }: { children: React.ReactNode }) {
@@ -36,7 +36,6 @@ export default function GeneralLayout({ children }: { children: React.ReactNode 
       fallbackTitleKey="/dashboard/general"
       loadingEmoji="🌌"
       loadingText="Acessando Comando Central..."
-      notificationsCount={7}
     >
       {children}
     </DashboardLayout>

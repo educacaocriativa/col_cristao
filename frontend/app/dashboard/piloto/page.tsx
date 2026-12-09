@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
 import CalendarWidget from "../_components/CalendarWidget";
-import NonDemoPlaceholder from "../_components/NonDemoPlaceholder";
+import RealHome from "./RealHome";
 import { TEACHER_CLASSES, DIARY_ENTRIES } from "../_components/teacherMockData";
 import { MOCK_EVENTS } from "../_components/mockData";
 
@@ -38,7 +38,7 @@ export default function PilotoPage() {
   const totalPending  = useMemo(() => TEACHER_CLASSES.reduce((s, tc) => s + tc.pendingGrades, 0), []);
 
   if (!hydrated) return null;
-  if (!isDemoUser(user)) return <NonDemoPlaceholder role="professor" />;
+  if (!isDemoUser(user)) return <RealHome fullName={user?.name ?? userName} />;
 
   return (
     <div className="p-6 space-y-6">

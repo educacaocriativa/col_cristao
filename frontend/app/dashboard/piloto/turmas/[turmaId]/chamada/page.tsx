@@ -1,10 +1,10 @@
 "use client";
 
 import { use, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { turmasApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
-import { getInitials } from "../../../../_lib/dashboardUtils";
+import { getInitials, turmaAreaBase } from "../../../../_lib/dashboardUtils";
 
 type AttendanceStatus = "presente" | "falta" | "justificada";
 
@@ -17,14 +17,20 @@ const STATUS_CONFIG: Record<AttendanceStatus, { label: string; color: string; bg
 interface Subject { id: string; subject_id: string; name: string; color: string; }
 interface TurmaBase { full_name: string; subjects: Subject[]; }
 
-interface AttendanceRecord { student_id: string; student_name: string; status: string | null; note?: string; }
+interface AttendanceRecord {
+  student_id: string; student_name: string; status: string | null; note?: string;
+  left_class?: boolean; // tem marcação neste dia, mas já saiu da turma
+}
 interface AttendanceData { attendanceId?: string; date: string; records: AttendanceRecord[]; }
 
 export default function ChamadaPage({ params }: { params: Promise<{ turmaId: string }> }) {
   const { turmaId } = use(params);
   const router = useRouter();
+  const base = turmaAreaBase(usePathname());
 
-  const today = new Date().toISOString().split("T")[0];
+  // Hoje no horário de Brasília (toISOString usaria o de Londres e, depois
+  // das 21h, a chamada cairia no dia seguinte)
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
   const [date, setDate]               = useState(today);
   const [subjectId, setSubjectId]     = useState<string>("");
   const [records, setRecords]         = useState<Record<string, AttendanceStatus>>({});
@@ -146,7 +152,11 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
           <input
             type="date"
             value={date}
-            onChange={(e) => { setDate(e.target.value); setSaved(false); }}
+            max={today}
+            onChange={(e) => {
+              if (e.target.value > today) { alert("Não é possível lançar chamada em data futura."); return; }
+              setDate(e.target.value); setSaved(false);
+            }}
             className="px-4 py-2 rounded-xl text-sm text-white outline-none"
             style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)" }}
           />
@@ -221,6 +231,12 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-white">{st.student_name}</p>
+                    {st.left_class && (
+                      <p className="text-xs" style={{ color: "#f87171" }}>Saiu da turma</p>
+                    )}
+                    {!st.left_class && chamada?.attendanceId && !st.status && (
+                      <p className="text-xs" style={{ color: "#fbbf24" }}>Entrou na turma depois — confira a marcação</p>
+                    )}
                   </div>
                   <div className="flex gap-1.5 shrink-0">
                     {(["presente", "falta", "justificada"] as AttendanceStatus[]).map((opt) => {
@@ -277,7 +293,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
             </button>
             <button onClick={() => {
               router.push(
-                `/dashboard/piloto/turmas/${turmaId}/diario?date=${date}&subject_id=${subjectId}`
+                `${base}/turmas/${turmaId}/diario?date=${date}&subject_id=${subjectId}`
               );
             }}
               className="px-4 py-2 rounded-xl text-xs font-bold"

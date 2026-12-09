@@ -2,12 +2,13 @@
 
 import DashboardLayout from "../_components/DashboardLayout";
 import { type NavItem } from "../_components/SidebarNav";
+import { FilhoProvider, FilhoSelector } from "./_lib/FilhoContext";
 
 const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard/controle",              label: "Central da Missão",    icon: "🏠" },
   { href: "/dashboard/controle/notas",        label: "Boletim Escolar",      icon: "📊" },
   { href: "/dashboard/controle/frequencia",   label: "Frequência",           icon: "📅" },
-  { href: "/dashboard/controle/comunicados",  label: "Comunicados",          icon: "📢", badge: 2 },
+  { href: "/dashboard/controle/comunicados",  label: "Comunicados",          icon: "📢" },
   { href: "/dashboard/controle/canal",        label: "Canal da Escola",      icon: "💬" },
 ];
 
@@ -28,9 +29,11 @@ export default function ControleLayout({ children }: { children: React.ReactNode
       fallbackTitleKey="/dashboard/controle"
       loadingEmoji="🌍"
       loadingText="Conectando ao Controle de Missão..."
-      notificationsCount={2}
     >
-      {children}
+      <FilhoProvider>
+        <FilhoSelector />
+        {children}
+      </FilhoProvider>
     </DashboardLayout>
   );
 }

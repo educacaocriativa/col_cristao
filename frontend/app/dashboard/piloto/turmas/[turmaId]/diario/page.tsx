@@ -15,6 +15,7 @@ interface DiaryEntry {
   objectives: string | null;
   methodology: string | null;
   resources: string | null;
+  subject_id?: string;
   subject_name: string;
   subject_color: string;
   teacher_name: string;
@@ -28,6 +29,12 @@ interface EditState {
   objectives: string;
   methodology: string;
   resources: string;
+}
+
+/** Data de hoje no fuso local (toISOString usaria UTC e viraria o dia às 21h). */
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 export default function DiarioPage({ params }: { params: Promise<{ turmaId: string }> }) {
@@ -70,7 +77,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
   function openNew() {
     const firstSubject = turma?.subjects[0];
     setEditing({
-      date: new Date().toISOString().split("T")[0],
+      date: localToday(),
       subject_id: firstSubject?.subject_id ?? "",
       content: "",
       objectives: "",
@@ -81,7 +88,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
   }
 
   function openEdit(e: DiaryEntry) {
-    const sub = turma?.subjects.find((s) => s.name === e.subject_name);
+    const sub = turma?.subjects.find((s) => (e.subject_id ? s.subject_id === e.subject_id : s.name === e.subject_name));
     setEditing({
       id: e.id,
       date: e.date,
@@ -100,6 +107,8 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
     try {
       if (editing.id) {
         await diarioApi.update(editing.id, {
+          date: editing.date,
+          subject_id: editing.subject_id,
           content: editing.content,
           objectives: editing.objectives || null,
           methodology: editing.methodology || null,
@@ -128,7 +137,11 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
 
   async function handleDelete(id: string) {
     if (!confirm("Remover esta entrada do diário?")) return;
-    await diarioApi.delete(id);
+    try {
+      await diarioApi.delete(id);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao remover registro.");
+    }
     refetch();
   }
 
@@ -302,7 +315,9 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
                         weekday: "long", day: "2-digit", month: "long", year: "numeric"
                       })}
                     </p>
-                    <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>{entry.subject_name}</p>
+                    <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>
+                      {entry.subject_name}{entry.teacher_name ? ` · por ${entry.teacher_name}` : ""}
+                    </p>
                   </div>
                   <div className="flex gap-1.5 shrink-0">
                     <button onClick={() => openEdit(entry)}

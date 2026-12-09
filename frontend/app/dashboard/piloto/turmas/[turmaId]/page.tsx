@@ -2,10 +2,10 @@
 
 import { use } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { turmasApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
-import { getInitials } from "../../../_lib/dashboardUtils";
+import { getInitials, turmaAreaBase } from "../../../_lib/dashboardUtils";
 
 interface Subject {
   id: string;
@@ -38,9 +38,15 @@ interface TurmaDetail {
   studentCount: number;
 }
 
+const SHIFT_LABEL: Record<string, string> = { manha: "Manhã", tarde: "Tarde", noturno: "Noturno", integral: "Integral" };
+const SEGMENT_LABEL: Record<string, string> = {
+  infantil: "Infantil", fundamental_i: "Fund. I", fundamental_ii: "Fund. II", medio: "Médio", ensino_medio: "Médio",
+};
+
 export default function TurmaDetailPage({ params }: { params: Promise<{ turmaId: string }> }) {
   const { turmaId } = use(params);
   const router = useRouter();
+  const base = turmaAreaBase(usePathname());
 
   const { data: turma, loading, error } = useQuery<TurmaDetail>(
     () => turmasApi.get(turmaId) as Promise<TurmaDetail>,
@@ -48,10 +54,13 @@ export default function TurmaDetailPage({ params }: { params: Promise<{ turmaId:
   );
 
   const actions = [
-    { href: `/dashboard/piloto/turmas/${turmaId}/chamada`, icon: "📋", label: "Chamada",    color: "#f0c040", bg: "rgba(240,192,64,0.12)"  },
-    { href: `/dashboard/piloto/turmas/${turmaId}/notas`,   icon: "⭐", label: "Notas",      color: "#34d399", bg: "rgba(52,211,153,0.12)"  },
-    { href: `/dashboard/piloto/turmas/${turmaId}/diario`,  icon: "📔", label: "Diário",     color: "#a78bfa", bg: "rgba(139,92,246,0.12)"  },
-    { href: `/dashboard/piloto/atividades/nova`,           icon: "✏️", label: "Nova Ativ.", color: "#60a5fa", bg: "rgba(59,130,246,0.12)"  },
+    { href: `${base}/turmas/${turmaId}/chamada`, icon: "📋", label: "Chamada",    color: "#f0c040", bg: "rgba(240,192,64,0.12)"  },
+    { href: `${base}/turmas/${turmaId}/notas`,   icon: "⭐", label: "Notas",      color: "#34d399", bg: "rgba(52,211,153,0.12)"  },
+    { href: `${base}/turmas/${turmaId}/diario`,  icon: "📔", label: "Diário",     color: "#a78bfa", bg: "rgba(139,92,246,0.12)"  },
+    // Criar atividade é tarefa do professor; no painel do admin o botão não aparece
+    ...(base === "/dashboard/piloto"
+      ? [{ href: `/dashboard/piloto/atividades/nova`, icon: "✏️", label: "Nova Ativ.", color: "#60a5fa", bg: "rgba(59,130,246,0.12)" }]
+      : []),
   ];
 
   if (loading) {
@@ -101,7 +110,7 @@ export default function TurmaDetailPage({ params }: { params: Promise<{ turmaId:
               {turma.full_name}
             </h1>
             <p className="text-sm" style={{ color: subjectColor }}>
-              {turma.shift} · {turma.school_name}
+              {SHIFT_LABEL[turma.shift] ?? turma.shift} · {turma.school_name}
             </p>
           </div>
         </div>
@@ -112,7 +121,7 @@ export default function TurmaDetailPage({ params }: { params: Promise<{ turmaId:
         {[
           { icon: "👨‍🚀", label: "Alunos",      value: turma.studentCount,           color: "#60a5fa" },
           { icon: "📚", label: "Disciplinas", value: turma.subjects.length,         color: "#f0c040" },
-          { icon: "🏫", label: "Segmento",    value: turma.segment.split(" ")[0],   color: "#a78bfa" },
+          { icon: "🏫", label: "Segmento",    value: SEGMENT_LABEL[turma.segment] ?? turma.segment,   color: "#a78bfa" },
           { icon: "📅", label: "Ano Letivo",  value: turma.academic_year || "—",    color: "#34d399" },
         ].map((s) => (
           <div key={s.label} className="flex flex-col items-center py-4 rounded-2xl"

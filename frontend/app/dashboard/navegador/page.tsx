@@ -5,7 +5,7 @@ import Link from "next/link";
 import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
 import { TEACHER_CLASSES, CLASS_GRADES, DIARY_ENTRIES } from "../_components/teacherMockData";
 import { MOCK_ACTIVITIES, MOCK_ANNOUNCEMENTS } from "../_components/mockData";
-import NonDemoPlaceholder from "../_components/NonDemoPlaceholder";
+import RealHome from "./RealHome";
 
 function scoreColor(v: number) {
   return v >= 85 ? "#34d399" : v >= 70 ? "#fbbf24" : "#f87171";
@@ -48,13 +48,13 @@ export default function NavegadorPage() {
 
   const QUICK_ACTIONS = [
     { href: "/dashboard/navegador/comunicados", icon: "📢", label: "Novo Comunicado", color: "#f0c040", bg: "rgba(240,192,64,0.12)" },
-    { href: "/dashboard/navegador/desempenho",  icon: "🤖", label: "Análise IA",      color: "#a78bfa", bg: "rgba(139,92,246,0.12)" },
+    { href: "/dashboard/navegador/desempenho",  icon: "🤖", label: "Desempenho",      color: "#a78bfa", bg: "rgba(139,92,246,0.12)" },
     { href: "/dashboard/navegador/bncc",        icon: "🎯", label: "Mapear BNCC",     color: "#34d399", bg: "rgba(52,211,153,0.12)" },
     { href: "/dashboard/navegador/atividades",  icon: "📋", label: "Ver Expedições",  color: "#60a5fa", bg: "rgba(59,130,246,0.12)" },
   ];
 
   if (!hydrated) return null;
-  if (!isDemoUser(user)) return <NonDemoPlaceholder role="pedagogico" />;
+  if (!isDemoUser(user)) return <RealHome fullName={user?.name ?? "Coordenação"} />;
 
   return (
     <div className="p-6 space-y-6">
@@ -112,7 +112,7 @@ export default function NavegadorPage() {
               const vals   = grades.flatMap((g) => [g.bimester1, g.bimester2].filter((v): v is number => v !== undefined));
               const avg    = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
               return (
-                <Link key={tc.id} href={`/dashboard/piloto/turmas/${tc.id}`}
+                <Link key={tc.id} href={`/dashboard/navegador/turmas/${tc.id}`}
                   className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-150"
                   style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}
                   onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.06)"; }}

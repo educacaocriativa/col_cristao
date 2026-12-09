@@ -36,12 +36,14 @@ const ACTIVITY_TYPES = [
   { key: "tarefa"    as const, label: "Tarefa",    icon: "📌" },
 ];
 
-const Q_TYPES: { key: QuestionType; label: string; icon: string }[] = [
+const Q_TYPES: { key: QuestionType; label: string; icon: string; soon?: boolean }[] = [
   { key: "multipla_escolha", label: "Múltipla Escolha", icon: "🔵" },
   { key: "verdadeiro_falso", label: "Verdadeiro/Falso",  icon: "⚖️" },
-  { key: "ligar",            label: "Ligar Colunas",     icon: "🔗" },
-  { key: "arrastar",         label: "Arrastar Palavras", icon: "✋" },
+  // Ainda não há onde guardar nem como corrigir estes tipos no servidor
+  { key: "ligar",            label: "Ligar Colunas",     icon: "🔗", soon: true },
+  { key: "arrastar",         label: "Arrastar Palavras", icon: "✋", soon: true },
 ];
+const SUPPORTED_Q_TYPES: QuestionType[] = ["multipla_escolha", "verdadeiro_falso"];
 
 const PARTIAL_SCORES = [
   { value: 0,    label: "0%",   hint: "Incorreta" },
@@ -99,7 +101,7 @@ function blankQuestion(): DraftQuestion {
     bnccCode: "",
     context: "",
     command: "",
-    score: 20,
+    score: 10,
     alternatives: [
       { id: "a", label: "A", text: "", isCorrect: true,  partialScore: 1.0 },
       { id: "b", label: "B", text: "", isCorrect: false, partialScore: 0.0 },
@@ -130,7 +132,7 @@ async function fetchAISuggestions(topic: string, subjectName: string): Promise<D
       bnccCode: "EF04MA01",
       command: `Qual das afirmações sobre "${topic}" está correta?`,
       context: `Analise os conceitos de ${subjectName} relacionados ao tema "${topic}".`,
-      score: 25,
+      score: 10,
       alternatives: [
         { id: "a", label: "A", text: `A definição correta de ${topic}`, isCorrect: true,  partialScore: 1.0 },
         { id: "b", label: "B", text: `Uma interpretação parcial de ${topic}`,   isCorrect: false, partialScore: 0.5  },
@@ -148,7 +150,7 @@ async function fetchAISuggestions(topic: string, subjectName: string): Promise<D
       bnccCode: "EF04MA02",
       command: `É correto afirmar que "${topic}" é um conceito fundamental em ${subjectName}.`,
       context: "",
-      score: 15,
+      score: 10,
       alternatives: [
         { id: "v", label: "V", text: "Verdadeiro", isCorrect: true,  partialScore: 1.0 },
         { id: "f", label: "F", text: "Falso",      isCorrect: false, partialScore: 0.0 },
@@ -164,7 +166,7 @@ async function fetchAISuggestions(topic: string, subjectName: string): Promise<D
       bnccCode: "EF04MA03",
       command: `Ligue cada conceito relacionado a "${topic}" com sua definição:`,
       context: "",
-      score: 20,
+      score: 10,
       alternatives: [],
       matchPairs: [
         { id: "p1", left: `Conceito A de ${topic}`, right: "Definição correspondente A" },
@@ -339,7 +341,7 @@ export default function NovaAtividadePage() {
     setAiLoading(true);
     setAiResults([]);
     const results = await fetchAISuggestions(aiTopic, subject.name);
-    setAiResults(results);
+    setAiResults(results.filter((r) => SUPPORTED_Q_TYPES.includes(r.type)));
     setAiLoading(false);
   }
   function addAISuggestion(q: DraftQuestion) {
@@ -832,14 +834,16 @@ export default function NovaAtividadePage() {
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       {Q_TYPES.map((t) => (
-                        <button key={t.key} onClick={() => changeQType(t.key)}
-                          className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all duration-150"
+                        <button key={t.key} onClick={() => { if (!t.soon) changeQType(t.key); }}
+                          disabled={t.soon}
+                          title={t.soon ? "Em breve: este tipo de questão ainda não pode ser publicado." : undefined}
+                          className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
                           style={{
                             background: editingQ.type === t.key ? "rgba(240,192,64,0.15)" : "rgba(255,255,255,0.04)",
                             border: `1px solid ${editingQ.type === t.key ? "rgba(240,192,64,0.4)" : "rgba(255,255,255,0.08)"}`,
                             color: editingQ.type === t.key ? "#f0c040" : "rgba(255,255,255,0.45)",
                           }}>
-                          {t.icon} {t.label}
+                          {t.icon} {t.label}{t.soon ? " (em breve)" : ""}
                         </button>
                       ))}
                     </div>
@@ -1246,6 +1250,11 @@ export default function NovaAtividadePage() {
                 ← Voltar
               </button>
               <button onClick={async () => {
+                  const unsupported = questions.findIndex((q) => !SUPPORTED_Q_TYPES.includes(q.type));
+                  if (unsupported >= 0) {
+                    alert(`A questão ${unsupported + 1} é de um tipo que ainda não pode ser publicado. Use Múltipla Escolha ou Verdadeiro/Falso.`);
+                    return;
+                  }
                   setPublishing(true);
                   try {
                     await atividadesApi.create({

@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "../../../_lib/useQuery";
 import { turmasApi, scheduleApi } from "../../../_lib/api";
+import { turmaAreaBase } from "../../_lib/dashboardUtils";
 
 const SHIFT_LABEL: Record<string, string> = {
   manha: "Manhã", tarde: "Tarde", noturno: "Noturno", integral: "Integral",
@@ -45,14 +46,17 @@ function fmtDate(d: Date) {
 
 export default function TurmasPage() {
   const router = useRouter();
-  const [tab, setTab] = useState<"semana" | "turmas">("semana");
+  const base = turmaAreaBase(usePathname());
+  // Coordenação não tem grade própria: abre direto na lista de turmas
+  const isTeacher = base === "/dashboard/piloto";
+  const [tab, setTab] = useState<"semana" | "turmas">(isTeacher ? "semana" : "turmas");
 
   // Read ?tab= from URL on mount
   useEffect(() => {
     if (typeof window === "undefined") return;
     const sp = new URLSearchParams(window.location.search);
     const t = sp.get("tab");
-    if (t === "turmas" || t === "semana") setTab(t);
+    if (t === "turmas" || (t === "semana" && isTeacher)) setTab(t);
   }, []);
   const [search, setSearch] = useState("");
 
@@ -61,7 +65,7 @@ export default function TurmasPage() {
   );
 
   const { data: weekSlots, loading: weekLoading } = useQuery<WeekSlot[]>(
-    () => scheduleApi.week() as Promise<WeekSlot[]>,
+    () => (isTeacher ? scheduleApi.week() : Promise.resolve([])) as Promise<WeekSlot[]>,
     []
   );
 
@@ -99,7 +103,7 @@ export default function TurmasPage() {
   function openChamada(slot: WeekSlot, dayIndex: number) {
     const date = fmtDate(weekDates[dayIndex]);
     router.push(
-      `/dashboard/piloto/turmas/${slot.class_id}/chamada?date=${date}&subject_id=${slot.subject_id}`
+      `${base}/turmas/${slot.class_id}/chamada?date=${date}&subject_id=${slot.subject_id}`
     );
   }
 
@@ -123,7 +127,7 @@ export default function TurmasPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2">
+      {isTeacher && <div className="flex gap-2">
         {([["semana", "📅 Semana"], ["turmas", "🚀 Turmas"]] as const).map(([key, label]) => (
           <button key={key} onClick={() => setTab(key)}
             className="px-5 py-2.5 rounded-xl text-sm font-bold transition-all duration-150"
@@ -135,7 +139,7 @@ export default function TurmasPage() {
             {label}
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* ── WEEKLY CALENDAR TAB ─────────────────────────────── */}
       {tab === "semana" && (
@@ -321,10 +325,10 @@ export default function TurmasPage() {
                     <div className="px-5 py-4">
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         {[
-                          { href: `/dashboard/piloto/turmas/${tc.id}`,        icon: "📊", label: "Visão Geral", color: "#60a5fa", bg: "rgba(59,130,246,0.12)" },
-                          { href: `/dashboard/piloto/turmas/${tc.id}/chamada`, icon: "📋", label: "Chamada",     color: "#f0c040", bg: "rgba(240,192,64,0.12)" },
-                          { href: `/dashboard/piloto/turmas/${tc.id}/notas`,   icon: "⭐", label: "Notas",       color: "#34d399", bg: "rgba(52,211,153,0.12)" },
-                          { href: `/dashboard/piloto/turmas/${tc.id}/diario`,  icon: "📔", label: "Diário",      color: "#a78bfa", bg: "rgba(139,92,246,0.12)" },
+                          { href: `${base}/turmas/${tc.id}`,        icon: "📊", label: "Visão Geral", color: "#60a5fa", bg: "rgba(59,130,246,0.12)" },
+                          { href: `${base}/turmas/${tc.id}/chamada`, icon: "📋", label: "Chamada",     color: "#f0c040", bg: "rgba(240,192,64,0.12)" },
+                          { href: `${base}/turmas/${tc.id}/notas`,   icon: "⭐", label: "Notas",       color: "#34d399", bg: "rgba(52,211,153,0.12)" },
+                          { href: `${base}/turmas/${tc.id}/diario`,  icon: "📔", label: "Diário",      color: "#a78bfa", bg: "rgba(139,92,246,0.12)" },
                         ].map((btn) => (
                           <Link key={btn.href} href={btn.href}
                             className="flex flex-col items-center gap-1.5 py-3 rounded-xl text-xs font-semibold transition-all duration-150"

@@ -15,11 +15,22 @@ const PERIOD_LABEL: Record<number, string> = {
   4: "4ª Aula", 5: "5ª Aula", 6: "6ª Aula",
 };
 const BIMESTERS = [
-  { n: 1, label: "1º Bimestre", range: "03/Fev – 30/Abr" },
-  { n: 2, label: "2º Bimestre", range: "05/Mai – 11/Jul" },
-  { n: 3, label: "3º Bimestre", range: "28/Jul – 30/Set" },
-  { n: 4, label: "4º Bimestre", range: "06/Out – 12/Dez" },
+  { n: 1, label: "1º Bimestre" },
+  { n: 2, label: "2º Bimestre" },
+  { n: 3, label: "3º Bimestre" },
+  { n: 4, label: "4º Bimestre" },
 ];
+
+/** "2026-02-01" -> "01/fev" */
+function shortDate(isoDate: string) {
+  return new Date(isoDate + "T12:00:00").toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "");
+}
+
+interface SlotRow {
+  day_of_week: number; period: number;
+  subject_id: string; teacher_id: string | null;
+  subject_name: string; subject_color: string; subject_icon: string;
+}
 
 // ── Tipos ─────────────────────────────────────────────────────
 interface Turma {
@@ -51,6 +62,7 @@ interface FreqStudentRow {
 interface FreqStudentSubject extends FreqStudentRow { subject_id: string; }
 interface FreqData {
   bimester: number; dateRange: { start: string; end: string };
+  ranges?: Record<number, { start: string; end: string }>;
   bySubject: FreqSubject[];
   byStudent: FreqStudentSubject[];
   totals: FreqStudentRow[];
@@ -112,8 +124,11 @@ export default function CronogramaPage() {
     classId ? () => turmasApi.get(classId) as Promise<ClassDetail> : null,
     [classId]
   );
-  const { data: existingSlots } = useQuery<SlotCell & { day_of_week: number; period: number }[]>(
-    classId ? () => scheduleApi.get(classId) as Promise<any> : null,
+  // A resposta leva o id da turma, para não aplicar a grade de uma turma na outra ao trocar.
+  const { data: existingSlots } = useQuery<{ classId: string; slots: SlotRow[] }>(
+    classId
+      ? () => (scheduleApi.get(classId) as Promise<SlotRow[]>).then((slots) => ({ classId, slots }))
+      : null,
     [classId]
   );
   const { data: freqData, loading: loadingFreq } = useQuery<FreqData>(
@@ -136,23 +151,30 @@ export default function CronogramaPage() {
     setScheduleLoaded(false);
   }, [classDetail]);
 
-  // Load existing schedule when slots arrive
+  // Load existing schedule when slots arrive (só se forem da turma selecionada)
   useEffect(() => {
     if (!existingSlots || scheduleLoaded) return;
-    if (existingSlots.length === 0) return;
+    if (existingSlots.classId !== classId || classDetail?.id !== classId) return;
     const g: Record<string, SlotCell> = {};
-    for (const s of existingSlots) {
+    for (const s of existingSlots.slots) {
       g[`${s.day_of_week}-${s.period}`] = {
-        subjectId: (s as any).subject_id,
-        teacherId: (s as any).teacher_id ?? "",
-        subjectName: (s as any).subject_name,
-        subjectColor: (s as any).subject_color,
-        subjectIcon: (s as any).subject_icon,
+        subjectId: s.subject_id,
+        teacherId: s.teacher_id ?? "",
+        subjectName: s.subject_name,
+        subjectColor: s.subject_color,
+        subjectIcon: s.subject_icon,
       };
     }
     setGrid(g);
+    // Recupera a configuração (aulas por semana e dias usados) a partir da grade salva
+    setConfigs(prev => prev.map(c => {
+      const mine = existingSlots.slots.filter(s => s.subject_id === c.subjectId);
+      if (mine.length === 0) return c;
+      const days = [...new Set(mine.map(s => s.day_of_week))].sort();
+      return { ...c, weeklyCount: Math.min(6, mine.length), availableDays: days };
+    }));
     setScheduleLoaded(true);
-  }, [existingSlots, scheduleLoaded]);
+  }, [existingSlots, scheduleLoaded, classId, classDetail]);
 
   function updateConfig(subjectId: string, field: "weeklyCount" | "availableDays", value: number | number[]) {
     setConfigs(prev => prev.map(c => c.subjectId === subjectId ? { ...c, [field]: value } : c));
@@ -297,7 +319,7 @@ export default function CronogramaPage() {
                     </p>
                   </div>
 
-                  <div className="divide-y" style={{ borderColor: "rgba(255,255,255,0.05)" }}>
+                  <div className="divide-y divide-white/5">
                     {configs.map(cfg => (
                       <div key={cfg.subjectId} className="px-5 py-4">
                         <div className="flex items-start gap-4 flex-wrap">
@@ -494,7 +516,11 @@ export default function CronogramaPage() {
                       border: `1px solid ${bimester === b.n ? "rgba(240,192,64,0.4)" : "rgba(255,255,255,0.08)"}`,
                     }}>
                     <span className="block font-bold">{b.label}</span>
-                    <span className="block text-xs opacity-60">{b.range}</span>
+                    {freqData?.ranges?.[b.n] && (
+                      <span className="block text-xs opacity-60">
+                        {shortDate(freqData.ranges[b.n].start)} – {shortDate(freqData.ranges[b.n].end)}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>

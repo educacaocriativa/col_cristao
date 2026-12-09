@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { getScoreColor } from "../../_lib/dashboardUtils";
 
 interface ActivityRow {
   id: string;
@@ -15,6 +16,22 @@ interface ActivityRow {
   status: string | null;
   final_score: number | null;
   finished_at: string | null;
+  max_score: number | null;
+  available_until: string | null;
+}
+
+/** Abas: "pendentes" inclui as em andamento; "concluídas" inclui as entregues com atraso. */
+function statusGroup(status: string | null): "pending" | "completed" {
+  return status === "completed" || status === "late" ? "completed" : "pending";
+}
+
+/** Nota em pontos ("25/40") e percentual para a cor. Dados antigos podem vir já em %. */
+function scoreInfo(score: number, max: number | null): { text: string; pct: number } {
+  const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+  if (max && max > 0 && score <= max) {
+    return { text: `${fmt(score)}/${fmt(max)}`, pct: (score / max) * 100 };
+  }
+  return { text: fmt(score), pct: score };
 }
 
 const TYPE_CONFIG: Record<string, { label: string; icon: string; bg: string; color: string }> = {
@@ -52,7 +69,7 @@ export default function ExpeditationsPage() {
     if (!activities) return [];
     return activities.filter((a) => {
       const st = a.status ?? "pending";
-      if (statusFilter !== "all" && st !== statusFilter) return false;
+      if (statusFilter !== "all" && statusGroup(st) !== statusFilter) return false;
       if (typeFilter   !== "all" && a.activity_type !== typeFilter) return false;
       if (search && !a.title.toLowerCase().includes(search.toLowerCase()) &&
           !a.subject_name.toLowerCase().includes(search.toLowerCase())) return false;
@@ -62,8 +79,8 @@ export default function ExpeditationsPage() {
 
   const counts = useMemo(() => ({
     all:       activities?.length ?? 0,
-    pending:   activities?.filter((a) => !a.status || a.status === "pending").length ?? 0,
-    completed: activities?.filter((a) => a.status === "completed").length ?? 0,
+    pending:   activities?.filter((a) => statusGroup(a.status) === "pending").length ?? 0,
+    completed: activities?.filter((a) => statusGroup(a.status) === "completed").length ?? 0,
   }), [activities]);
 
   return (
@@ -142,7 +159,7 @@ export default function ExpeditationsPage() {
         ) : (
           <>
             <p className="text-xs" style={{ color: "rgba(255,255,255,0.3)" }}>
-              {filtered.length} expedição{filtered.length !== 1 ? "ões" : ""} encontrada{filtered.length !== 1 ? "s" : ""}
+              {filtered.length} {filtered.length !== 1 ? "expedições encontradas" : "expedição encontrada"}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {filtered.map((act) => {
@@ -192,10 +209,15 @@ export default function ExpeditationsPage() {
                     </div>
 
                     <div className="flex items-center justify-between">
-                      {act.final_score !== null ? (
-                        <span className="text-xs font-bold" style={{ color: act.final_score >= 70 ? "#34d399" : "#f87171" }}>
-                          Nota: {act.final_score}
-                        </span>
+                      {act.final_score !== null ? (() => {
+                        const si = scoreInfo(Number(act.final_score), act.max_score != null ? Number(act.max_score) : null);
+                        return (
+                          <span className="text-xs font-bold" style={{ color: getScoreColor(si.pct) }}>
+                            Nota: {si.text} <span className="font-normal opacity-70">({Math.round(si.pct)}%)</span>
+                          </span>
+                        );
+                      })() : statusGroup(act.status) === "completed" ? (
+                        <span className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>Aguardando correção</span>
                       ) : (
                         <span className="text-xs" style={{ color: "rgba(255,255,255,0.3)" }}>Sem nota</span>
                       )}

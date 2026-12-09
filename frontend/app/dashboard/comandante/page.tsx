@@ -5,7 +5,7 @@ import Link from "next/link";
 import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
 import { TEACHER_CLASSES, CLASS_GRADES, CLASS_STUDENTS } from "../_components/teacherMockData";
 import { MOCK_ANNOUNCEMENTS, MOCK_EVENTS } from "../_components/mockData";
-import NonDemoPlaceholder from "../_components/NonDemoPlaceholder";
+import RealHome from "./RealHome";
 
 function scoreColor(v: number) {
   return v >= 85 ? "#34d399" : v >= 70 ? "#fbbf24" : "#f87171";
@@ -55,15 +55,7 @@ export default function ComandantePage() {
   ];
 
   if (!hydrated) return null;
-  if (!isDemoUser(user)) {
-    return (
-      <NonDemoPlaceholder
-        role="admin"
-        primaryActionHref="/dashboard/comandante/turmas"
-        primaryActionLabel="+ Cadastrar Turmas"
-      />
-    );
-  }
+  if (!isDemoUser(user)) return <RealHome fullName={user?.name ?? "Admin"} />;
 
   return (
     <div className="p-6 space-y-6">

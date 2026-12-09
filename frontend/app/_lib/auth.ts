@@ -13,6 +13,8 @@ export interface AuthUser {
   role: UserRole;
   schoolId?: string;
   schoolName?: string;
+  /** Equipe com senha inicial/provisória: precisa trocar antes de usar o sistema. */
+  mustChangePassword?: boolean;
 }
 
 export interface LoginResponse {
@@ -84,6 +86,18 @@ export function getStoredUser(): AuthUser | null {
   if (!raw) return null;
   try { return JSON.parse(raw) as AuthUser; } catch { return null; }
 }
+
+/** Atualiza só os dados do usuário guardados (mantém o token). */
+export function updateStoredUser(patch: Partial<AuthUser>): void {
+  const cur = getStoredUser();
+  if (!cur || typeof window === "undefined") return;
+  localStorage.setItem(USER_KEY, JSON.stringify({ ...cur, ...patch }));
+}
+
+/** Modo demo na tela de login: ligado em desenvolvimento ou com NEXT_PUBLIC_DEMO_MODE=1. */
+export const DEMO_MODE_ENABLED =
+  process.env.NEXT_PUBLIC_DEMO_MODE === "1" ||
+  (process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_DEMO_MODE !== "0");
 
 export function clearSession(): void {
   if (typeof window === "undefined") return;

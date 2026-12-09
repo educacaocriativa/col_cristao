@@ -6,9 +6,10 @@ import { type NavItem } from "../_components/SidebarNav";
 const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard/navegador",               label: "Centro de Navegação",  icon: "🧭" },
   { href: "/dashboard/navegador/turmas",         label: "Turmas e Módulos",     icon: "🚀" },
-  { href: "/dashboard/navegador/desempenho",     label: "Desempenho IA",        icon: "📊" },
+  { href: "/dashboard/navegador/desempenho",     label: "Desempenho",           icon: "📊" },
   { href: "/dashboard/navegador/atividades",     label: "Expedições",           icon: "📋" },
   { href: "/dashboard/navegador/comunicados",    label: "Comunicados",          icon: "📢" },
+  { href: "/dashboard/navegador/canal",          label: "Canal",                icon: "💬" },
   { href: "/dashboard/navegador/bncc",           label: "BNCC e Habilidades",   icon: "🎯" },
   { href: "/dashboard/navegador/livros",         label: "Meu Livro",            icon: "📖" },
 ];
@@ -16,7 +17,8 @@ const NAV_ITEMS: NavItem[] = [
 const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   "/dashboard/navegador":            { title: "Centro de Navegação",  subtitle: "Visão pedagógica da missão" },
   "/dashboard/navegador/turmas":     { title: "Turmas e Módulos",     subtitle: "Acompanhe todas as turmas" },
-  "/dashboard/navegador/desempenho": { title: "Desempenho IA",        subtitle: "Análise de desempenho por IA" },
+  "/dashboard/navegador/canal":      { title: "Canal",                subtitle: "Publicações das turmas e aprovação" },
+  "/dashboard/navegador/desempenho": { title: "Desempenho",           subtitle: "Notas, frequência e alunos em atenção" },
   "/dashboard/navegador/atividades": { title: "Expedições",           subtitle: "Atividades de todas as turmas" },
   "/dashboard/navegador/comunicados":{ title: "Comunicados",          subtitle: "Avisos e comunicações" },
   "/dashboard/navegador/bncc":       { title: "BNCC e Habilidades",   subtitle: "Mapeamento curricular" },
@@ -32,7 +34,6 @@ export default function NavegadorLayout({ children }: { children: React.ReactNod
       fallbackTitleKey="/dashboard/navegador"
       loadingEmoji="🧭"
       loadingText="Calibrando instrumentos de navegação..."
-      notificationsCount={3}
     >
       {children}
     </DashboardLayout>

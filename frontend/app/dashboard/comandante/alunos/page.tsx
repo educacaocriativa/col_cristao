@@ -1,16 +1,44 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
-import { alunosApi, turmasApi } from "../../../_lib/api";
+import { alunosApi, turmasApi, usuariosApi } from "../../../_lib/api";
+import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import React from "react";
 
 // ── tipos ──────────────────────────────────────────────────────
 interface Aluno {
-  id: string; name: string; email: string; whatsapp: string | null;
+  id: string; name: string; email: string | null; whatsapp: string | null;
   active: boolean; internal_enrollment: string | null;
   birth_date: string | null; mother_name: string | null;
   mother_whatsapp: string | null; classes: string | null;
+  profile_code: string | null; cpf: string | null;
+  mother_email: string | null; father_name: string | null;
+  father_email: string | null; father_whatsapp: string | null;
+  mother_has_access?: boolean; father_has_access?: boolean;
+}
+type CsvResult = {
+  row: number; name: string; success: boolean; error?: string; warnings?: string[];
+  profileCode?: string; password?: string; email?: string | null; internalEnrollment?: string | null;
+};
+
+const EMPTY_EDIT = {
+  name: "", email: "", whatsapp: "", birth_date: "", internal_enrollment: "",
+  mother_name: "", mother_email: "", mother_whatsapp: "",
+  father_name: "", father_email: "", father_whatsapp: "",
+};
+
+// Senha inicial (mesma regra do servidor): CÓDIGO@3 primeiros dígitos do CPF, ou CÓDIGO@CC2
+function initialPasswordFor(a: Pick<Aluno, "profile_code" | "cpf">): string | null {
+  if (!a.profile_code) return null;
+  const digits = (a.cpf ?? "").replace(/\D/g, "");
+  return digits.length >= 3 ? `${a.profile_code}@${digits.slice(0, 3)}` : `${a.profile_code}@CC2`;
+}
+
+// "2016-03-15" → "15/03/2016" (sem passar por Date, que erra fuso e formato)
+function formatBirth(v: string | null): string {
+  const m = v?.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
 }
 interface Turma { id: string; full_name: string; shift: string; }
 
@@ -65,7 +93,28 @@ export default function AlunosAdminPage() {
   const [csvModal,     setCsvModal]     = useState(false);
   const [csvRows,      setCsvRows]      = useState<Record<string, string>[]>([]);
   const [csvImporting, setCsvImporting] = useState(false);
-  const [csvResults,   setCsvResults]   = useState<{ row: number; name: string; success: boolean; error?: string }[] | null>(null);
+  const [csvResults,   setCsvResults]   = useState<CsvResult[] | null>(null);
+
+  // Editar / desativar
+  const [editing,    setEditing]    = useState<Aluno | null>(null);
+  const [parentFor,    setParentFor]    = useState<Aluno | null>(null);
+  // Fundo escuro das janelas: só fecha se o clique começou e terminou nele
+  // (arrastar para selecionar texto e soltar fora da caixa não fecha mais)
+  const pressedOnBackdrop = useRef(false);
+  function backdropProps(close: () => void) {
+    return {
+      onMouseDown: (e: React.MouseEvent) => { pressedOnBackdrop.current = e.target === e.currentTarget; },
+      onClick: (e: React.MouseEvent) => {
+        if (pressedOnBackdrop.current && e.target === e.currentTarget) close();
+        pressedOnBackdrop.current = false;
+      },
+    };
+  }
+  const [parentBusy,   setParentBusy]   = useState<"mae" | "pai" | null>(null);
+  const [parentResult, setParentResult] = useState<{ name: string; email: string; password: string } | null>(null);
+  const [editForm,   setEditForm]   = useState({ ...EMPTY_EDIT });
+  const [editSaving, setEditSaving] = useState(false);
+  const [busyId,     setBusyId]     = useState<string | null>(null);
 
   const { data: alunos, loading, refetch } = useQuery<Aluno[]>(
     () => alunosApi.list() as Promise<Aluno[]>, []
@@ -129,10 +178,98 @@ export default function AlunosAdminPage() {
     setLinkingClass(true);
     try {
       await turmasApi.addAluno(classId, newAlunoId);
-    } catch { /* silencioso */ } finally {
+      setShowModal(false);
+      refetch();
+    } catch (err) {
+      // Fica no passo da turma para tentar de novo ou pular
+      alert(`Não foi possível vincular à turma: ${err instanceof Error ? err.message : "erro desconhecido"}`);
+    } finally {
       setLinkingClass(false);
     }
-    setShowModal(false);
+  }
+
+  // ── Editar / desativar / copiar senha ───────────────────────────
+  function openEdit(a: Aluno) {
+    setEditing(a);
+    setEditForm({
+      name: a.name ?? "", email: a.email ?? "", whatsapp: a.whatsapp ?? "",
+      birth_date: a.birth_date ?? "", internal_enrollment: a.internal_enrollment ?? "",
+      mother_name: a.mother_name ?? "", mother_email: a.mother_email ?? "", mother_whatsapp: a.mother_whatsapp ?? "",
+      father_name: a.father_name ?? "", father_email: a.father_email ?? "", father_whatsapp: a.father_whatsapp ?? "",
+    });
+  }
+
+  async function handleSaveEdit() {
+    if (!editing) return;
+    setEditSaving(true);
+    try {
+      await alunosApi.update(editing.id, editForm);
+      setEditing(null);
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao salvar aluno.");
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function handleToggleActive(a: Aluno) {
+    if (a.active && !confirm(`Desativar ${a.name}?\n\nO aluno não conseguirá mais entrar no sistema (e sai na hora, se estiver logado). Turmas, notas e chamadas ficam guardadas.`)) return;
+    setBusyId(a.id);
+    try {
+      await usuariosApi.update(a.id, { active: !a.active });
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao alterar o status do aluno.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  // ── Acesso do responsável (conta "pais" criada a partir do e-mail da mãe/pai) ──
+  async function createParentAccess(a: Aluno, which: "mae" | "pai", reset = false) {
+    if (reset && !confirm("Gerar uma nova senha? A senha atual deste responsável deixa de funcionar.")) return;
+    setParentBusy(which);
+    try {
+      const r = (reset
+        ? await alunosApi.novaSenhaResponsavel(a.id, which)
+        : await alunosApi.criarResponsavel(a.id, which)) as { name: string; email: string; password: string };
+      setParentResult(r);
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao criar o acesso do responsável.");
+    } finally {
+      setParentBusy(null);
+    }
+  }
+
+  async function copyParentAccess() {
+    if (!parentResult) return;
+    const text = `Acesso ao Colégio Cristão\nE-mail: ${parentResult.email}\nSenha: ${parentResult.password}`;
+    try { await navigator.clipboard.writeText(text); alert("Dados de acesso copiados."); }
+    catch { alert(text); }
+  }
+
+  async function copyPassword(a: Aluno) {
+    const pwd = initialPasswordFor(a);
+    if (!pwd) { alert("Este aluno não tem código de acesso."); return; }
+    try { await navigator.clipboard.writeText(pwd); } catch { /* sem permissão: só mostra */ }
+    alert(`Senha inicial copiada: ${pwd}\n\nSe o aluno já trocou a senha, esta não funciona mais.`);
+  }
+
+  // Lista de acessos gerados na importação → CSV para entregar aos alunos
+  function downloadAccesses() {
+    const ok = (csvResults ?? []).filter(r => r.success && r.profileCode);
+    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const lines = [
+      "nome;codigo;senha_inicial;email;matricula",
+      ...ok.map(r => [r.name, r.profileCode ?? "", r.password ?? "", r.email ?? "", r.internalEnrollment ?? ""].map(esc).join(";")),
+    ];
+    const blob = new Blob(["\uFEFF" + lines.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url; link.download = "acessos_alunos.csv"; link.click();
+    URL.revokeObjectURL(url);
   }
 
   function skipLinkClass() {
@@ -187,9 +324,13 @@ export default function AlunosAdminPage() {
     if (csvRows.length === 0) return;
     setCsvImporting(true);
     try {
-      const turmaMap = new Map((turmas ?? []).map(t => [t.full_name.toLowerCase().trim(), t.id]));
+      const norm = (v: string) => v.toLowerCase().replace(/\s+/g, ' ').trim();
+      const turmaMap = new Map((turmas ?? []).map(t => [norm(t.full_name), t.id]));
+      const frontWarnings: string[][] = [];
       const payload = csvRows.map(r => {
-        const turmaName = (r['turma'] || '').toLowerCase().trim();
+        const turmaName = norm(r['turma'] || '');
+        const classId = turmaName ? turmaMap.get(turmaName) : undefined;
+        frontWarnings.push(turmaName && !classId ? [`Turma não encontrada: ${r['turma']} — aluno ficou sem turma.`] : []);
         return {
           name:                r['nome']           || r['name'] || '',
           email:               r['email']          || '',
@@ -199,7 +340,7 @@ export default function AlunosAdminPage() {
           birth_date:          r['data_nascimento'] || r['nascimento'] || '',
           internal_enrollment: r['matricula_interna'] || '',
           sere_enrollment:     r['matricula_sere']    || '',
-          class_id:            turmaMap.get(turmaName) ?? '',
+          class_id:            classId ?? '',
           mother_name:         r['nome_mae']    || '',
           mother_email:        r['email_mae']   || '',
           mother_whatsapp:     r['whatsapp_mae'] || '',
@@ -208,8 +349,11 @@ export default function AlunosAdminPage() {
           father_whatsapp:     r['whatsapp_pai'] || '',
         };
       });
-      const res = await alunosApi.importBulk(payload) as { results: typeof csvResults; successCount: number };
-      setCsvResults(res.results);
+      const res = await alunosApi.importBulk(payload) as { results: CsvResult[]; successCount: number };
+      setCsvResults(res.results.map(r => ({
+        ...r,
+        warnings: r.success ? [...(frontWarnings[r.row - 1] ?? []), ...(r.warnings ?? [])] : [],
+      })));
       if (res.successCount > 0) refetch();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erro na importação.');
@@ -339,9 +483,30 @@ export default function AlunosAdminPage() {
               </div>
               {a.birth_date && (
                 <span className="text-xs hidden sm:block shrink-0" style={{ color: "rgba(255,255,255,0.3)" }}>
-                  {new Date(a.birth_date + "T12:00:00").toLocaleDateString("pt-BR")}
+                  {formatBirth(a.birth_date)}
                 </span>
               )}
+              {a.profile_code && (
+                <span className="text-xs font-mono hidden md:block shrink-0" style={{ color: "#f0c040" }}>{a.profile_code}</span>
+              )}
+              <button onClick={() => copyPassword(a)} title="Copiar senha inicial"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-sm shrink-0"
+                style={{ background: "rgba(96,165,250,0.1)", color: "#60a5fa" }}>📋</button>
+              <ResetPasswordButton userId={a.id} userName={a.name} />
+              <button onClick={() => openEdit(a)} title="Editar aluno"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-sm shrink-0"
+                style={{ background: "rgba(240,192,64,0.1)", color: "#f0c040" }}>✏️</button>
+              <button onClick={() => { setParentResult(null); setParentFor(a); }} title="Criar acesso do responsável"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-sm shrink-0"
+                style={{ background: "rgba(167,139,250,0.12)", color: "#a78bfa" }}>👪</button>
+              <button onClick={() => handleToggleActive(a)} disabled={busyId === a.id}
+                title={a.active ? "Desativar aluno" : "Reativar aluno"}
+                className="px-2.5 h-8 rounded-lg flex items-center justify-center text-xs font-semibold shrink-0 disabled:opacity-50"
+                style={a.active
+                  ? { background: "rgba(248,113,113,0.1)", color: "#f87171" }
+                  : { background: "rgba(52,211,153,0.1)", color: "#34d399" }}>
+                {busyId === a.id ? "…" : a.active ? "🚫 Desativar" : "✅ Reativar"}
+              </button>
               <span className="w-2 h-2 rounded-full shrink-0"
                 style={{ background: a.active ? "#34d399" : "#f87171" }} />
               {a.mother_whatsapp && (
@@ -362,7 +527,7 @@ export default function AlunosAdminPage() {
       {csvModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
-          onClick={e => { if (e.target === e.currentTarget) closeCsvModal(); }}>
+          {...backdropProps(() => closeCsvModal())}>
           <div className="w-full max-w-2xl rounded-3xl p-6 space-y-5 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>
             <div className="flex items-center justify-between">
@@ -382,7 +547,8 @@ export default function AlunosAdminPage() {
                 nome · email · cpf · whatsapp · rg · data_nascimento · matricula_interna · matricula_sere · turma · nome_mae · email_mae · whatsapp_mae · nome_pai · email_pai · whatsapp_pai
               </div>
               <p className="text-xs" style={{ color: "rgba(255,255,255,0.5)" }}>
-                Obrigatórios: <span style={{ color: "#f0c040" }}>nome, email, cpf</span>.
+                Obrigatório: <span style={{ color: "#f0c040" }}>nome</span> (recomendado: email e cpf). Data: DD/MM/AAAA.
+                Sem CPF, a senha inicial é <span style={{ color: "#f0c040" }}>CÓDIGO@CC2</span>.
                 A coluna <span style={{ color: "#f0c040" }}>turma</span> deve conter o nome completo da turma (ex: <em>6º Ano | Cativante</em>).
               </p>
               <button onClick={downloadAlunosTemplate}
@@ -472,6 +638,52 @@ export default function AlunosAdminPage() {
                     ))}
                   </div>
                 )}
+                {csvResults.some(r => r.success && r.warnings?.length) && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold" style={{ color: "#fbbf24" }}>Matriculados, mas com aviso:</p>
+                    {csvResults.filter(r => r.success && r.warnings?.length).map(r => (
+                      <div key={r.row} className="px-3 py-2 rounded-xl text-xs"
+                        style={{ background: "rgba(251,191,36,0.06)", border: "1px solid rgba(251,191,36,0.2)" }}>
+                        <span style={{ color: "rgba(255,255,255,0.4)" }}>Linha {r.row}</span>{" "}
+                        <span className="font-semibold text-white">{r.name}</span>
+                        {r.warnings!.map((w, i) => <p key={i} style={{ color: "#fbbf24" }}>• {w}</p>)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {csvResults.some(r => r.success && r.profileCode) && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold" style={{ color: "#34d399" }}>Acessos gerados (entregue a cada aluno):</p>
+                      <button onClick={downloadAccesses}
+                        className="text-xs px-3 py-1.5 rounded-lg font-semibold"
+                        style={{ background: "rgba(52,211,153,0.12)", color: "#34d399", border: "1px solid rgba(52,211,153,0.25)" }}>
+                        ⬇️ Baixar acessos (CSV)
+                      </button>
+                    </div>
+                    <div className="rounded-xl overflow-hidden" style={{ border: "1px solid rgba(255,255,255,0.07)" }}>
+                      <table className="w-full text-xs">
+                        <thead><tr style={{ background: "rgba(255,255,255,0.05)" }}>
+                          {["Aluno", "Código", "Senha inicial", "Entra com"].map(h => (
+                            <th key={h} className="px-3 py-2 text-left font-semibold" style={{ color: "rgba(255,255,255,0.5)" }}>{h}</th>
+                          ))}
+                        </tr></thead>
+                        <tbody>
+                          {csvResults.filter(r => r.success && r.profileCode).map(r => (
+                            <tr key={r.row} style={{ borderTop: "1px solid rgba(255,255,255,0.05)" }}>
+                              <td className="px-3 py-2 text-white">{r.name}</td>
+                              <td className="px-3 py-2 font-mono" style={{ color: "#f0c040" }}>{r.profileCode}</td>
+                              <td className="px-3 py-2 font-mono" style={{ color: "#34d399" }}>{r.password}</td>
+                              <td className="px-3 py-2" style={{ color: "rgba(255,255,255,0.5)" }}>
+                                {[r.email, r.internalEnrollment && `mat. ${r.internalEnrollment}`, "código"].filter(Boolean).join(" ou ")}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
                 <button onClick={closeCsvModal} className="w-full py-3 rounded-2xl font-bold text-sm"
                   style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" }}>
                   Concluir ✓
@@ -482,11 +694,147 @@ export default function AlunosAdminPage() {
         </div>
       )}
 
+      {/* ── MODAL ACESSO DO RESPONSÁVEL ── */}
+      {parentFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+          {...backdropProps(() => setParentFor(null))}>
+          <div className="w-full max-w-lg rounded-3xl p-6 space-y-4"
+            style={{ background: "#0d1a3a", border: "1px solid rgba(167,139,250,0.3)" }}>
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>👪 Acesso do responsável</h2>
+                <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>{parentFor.name}</p>
+              </div>
+              <button onClick={() => setParentFor(null)}
+                className="w-8 h-8 rounded-xl flex items-center justify-center"
+                style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.5)" }}>✕</button>
+            </div>
+
+            {parentResult ? (
+              <div className="space-y-3">
+                <p className="text-sm" style={{ color: "#34d399" }}>✅ Acesso pronto para {parentResult.name}.</p>
+                <div className="rounded-xl px-4 py-3 space-y-1 font-mono text-sm"
+                  style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)" }}>
+                  <p className="text-white">E-mail: {parentResult.email}</p>
+                  <p className="text-white">Senha: {parentResult.password}</p>
+                </div>
+                <p className="text-xs" style={{ color: "rgba(255,255,255,0.45)" }}>
+                  Anote ou copie agora: a senha não aparece de novo. O responsável entra com esse e-mail e vê notas, frequência, comunicados e o canal do aluno.
+                </p>
+                <div className="flex gap-2">
+                  <button onClick={copyParentAccess}
+                    className="flex-1 py-2.5 rounded-xl text-sm font-bold"
+                    style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638" }}>📋 Copiar acesso</button>
+                  <button onClick={() => setParentResult(null)}
+                    className="px-4 py-2.5 rounded-xl text-sm font-semibold"
+                    style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.7)" }}>Voltar</button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {(() => {
+                  // Versão mais recente da lista (atualiza "Já tem acesso" depois de criar)
+                  const cur = alunos?.find(x => x.id === parentFor.id) ?? parentFor;
+                  return [
+                    { which: "mae" as const, label: "Mãe", name: cur.mother_name, email: cur.mother_email, has: cur.mother_has_access },
+                    { which: "pai" as const, label: "Pai", name: cur.father_name, email: cur.father_email, has: cur.father_has_access },
+                  ];
+                })().map(p => (
+                  <div key={p.which} className="flex items-center gap-3 rounded-xl px-4 py-3"
+                    style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-white">{p.label}{p.name ? ` — ${p.name}` : ""}</p>
+                      <p className="text-xs truncate" style={{ color: "rgba(255,255,255,0.45)" }}>
+                        {p.email || "Sem e-mail cadastrado (use ✏️ Editar para incluir)"}
+                      </p>
+                    </div>
+                    {p.has ? (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-semibold" style={{ color: "#34d399" }}>✓ Já tem acesso</span>
+                        <button onClick={() => createParentAccess(parentFor, p.which, true)}
+                          disabled={parentBusy !== null}
+                          title="Gerar nova senha (a atual deixa de funcionar)"
+                          className="px-3 py-2 rounded-lg text-xs font-bold disabled:opacity-40"
+                          style={{ background: "rgba(240,192,64,0.12)", color: "#f0c040" }}>
+                          {parentBusy === p.which ? "Gerando…" : "🔑 Nova senha"}
+                        </button>
+                      </div>
+                    ) : (
+                      <button onClick={() => createParentAccess(parentFor, p.which)}
+                        disabled={!p.email || parentBusy !== null}
+                        className="px-3 py-2 rounded-lg text-xs font-bold shrink-0 disabled:opacity-40"
+                        style={{ background: "rgba(167,139,250,0.15)", color: "#a78bfa" }}>
+                        {parentBusy === p.which ? "Criando…" : "Criar acesso"}
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <p className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>
+                  O acesso usa o e-mail da ficha do aluno. Se o mesmo e-mail estiver em mais de um filho, o responsável vê todos.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL EDITAR ALUNO ── */}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+          {...backdropProps(() => setEditing(null))}>
+          <div className="w-full max-w-2xl rounded-3xl p-6 space-y-4 overflow-y-auto"
+            style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "90vh" }}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>✏️ Editar aluno</h2>
+              <button onClick={() => setEditing(null)}
+                className="w-8 h-8 rounded-xl flex items-center justify-center"
+                style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.5)" }}>✕</button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Nome *" value={editForm.name} onChange={v => setEditForm(p => ({ ...p, name: v }))} />
+              <Field label="E-mail" type="email" value={editForm.email} onChange={v => setEditForm(p => ({ ...p, email: v }))} />
+              <Field label="WhatsApp" value={editForm.whatsapp} onChange={v => setEditForm(p => ({ ...p, whatsapp: v }))} />
+              <Field label="Data de nascimento" type="date" value={editForm.birth_date} onChange={v => setEditForm(p => ({ ...p, birth_date: v }))} />
+              <Field label="Matrícula interna" value={editForm.internal_enrollment} onChange={v => setEditForm(p => ({ ...p, internal_enrollment: v }))} />
+            </div>
+            <p className="text-xs font-semibold pt-1" style={{ color: "rgba(255,255,255,0.5)" }}>👩 Mãe</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field label="Nome" value={editForm.mother_name} onChange={v => setEditForm(p => ({ ...p, mother_name: v }))} />
+              <Field label="E-mail" type="email" value={editForm.mother_email} onChange={v => setEditForm(p => ({ ...p, mother_email: v }))} />
+              <Field label="WhatsApp" value={editForm.mother_whatsapp} onChange={v => setEditForm(p => ({ ...p, mother_whatsapp: v }))} />
+            </div>
+            <p className="text-xs font-semibold pt-1" style={{ color: "rgba(255,255,255,0.5)" }}>👨 Pai</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field label="Nome" value={editForm.father_name} onChange={v => setEditForm(p => ({ ...p, father_name: v }))} />
+              <Field label="E-mail" type="email" value={editForm.father_email} onChange={v => setEditForm(p => ({ ...p, father_email: v }))} />
+              <Field label="WhatsApp" value={editForm.father_whatsapp} onChange={v => setEditForm(p => ({ ...p, father_whatsapp: v }))} />
+            </div>
+            <p className="text-xs" style={{ color: "rgba(255,255,255,0.3)" }}>
+              O e-mail da mãe ou do pai é o que liga o acesso dos responsáveis a este aluno.
+            </p>
+            <div className="flex gap-3 pt-1">
+              <button onClick={() => setEditing(null)}
+                className="flex-1 py-3 rounded-2xl font-semibold text-sm"
+                style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.5)" }}>
+                Cancelar
+              </button>
+              <button onClick={handleSaveEdit} disabled={!editForm.name.trim() || editSaving}
+                className="flex-1 py-3 rounded-2xl font-bold text-sm disabled:opacity-50"
+                style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" }}>
+                {editSaving ? "Salvando…" : "Salvar"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── MODAL MATRÍCULA ─────────────────────────────────────── */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
-          onClick={e => { if (e.target === e.currentTarget) setShowModal(false); }}>
+          {...backdropProps(() => setShowModal(false))}>
           <div className="w-full max-w-2xl rounded-3xl flex flex-col"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "90vh" }}>
 

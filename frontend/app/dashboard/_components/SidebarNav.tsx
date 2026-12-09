@@ -30,6 +30,12 @@ export default function SidebarNav({
   const pathname = usePathname();
   const router = useRouter();
 
+  // Só um item fica destacado: o de endereço mais específico que combina com a tela
+  // (senão o item inicial, ex. /dashboard/piloto, ficaria aceso em todas as telas).
+  const activeHref = items
+    .filter((item) => pathname === item.href || pathname.startsWith(item.href + "/"))
+    .reduce<string | null>((best, item) => (!best || item.href.length > best.length ? item.href : best), null);
+
   function handleLogout() {
     clearSession();
     router.push("/login");
@@ -88,7 +94,7 @@ export default function SidebarNav({
       {/* Navigation */}
       <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto">
         {items.map((item) => {
-          const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
+          const isActive = item.href === activeHref;
           return (
             <Link
               key={item.href}
@@ -121,11 +127,17 @@ export default function SidebarNav({
         })}
       </nav>
 
-      {/* Logout */}
+      {/* Conta + Logout */}
       <div className="px-3 pb-5" style={{ borderTop: "1px solid rgba(240,192,64,0.08)" }}>
+        <Link href="/trocar-senha"
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors duration-150 mt-3 hover:bg-white/5"
+          style={{ color: "rgba(255,255,255,0.45)" }}>
+          <span className="text-lg">🔒</span>
+          <span className="text-sm font-medium">Trocar senha</span>
+        </Link>
         <button
           onClick={handleLogout}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-150 mt-3"
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-150 mt-1"
           style={{ color: "rgba(255,255,255,0.35)" }}
           onMouseEnter={(e) => {
             e.currentTarget.style.background = "rgba(239,68,68,0.1)";

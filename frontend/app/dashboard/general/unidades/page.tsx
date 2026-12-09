@@ -27,6 +27,7 @@ interface School {
   manager_name: string;
   manager_email: string;
   manager_whatsapp: string;
+  manager_cpf: string | null;
   active: boolean;
   created_at: string;
   student_count: number;
@@ -204,6 +205,8 @@ export default function UnidadesPage() {
     { ...EMPTY_USER },
   ]);
   const [alunos, setAlunos] = useState<AlunoForm[]>([{ ...EMPTY_ALUNO }]);
+  // Falhas de cadastro por etapa do assistente (chave = número da etapa)
+  const [stepErrors, setStepErrors] = useState<Record<number, string[]>>({});
   const [gradeLevels, setGradeLevels] = useState<GradeLevel[]>([]);
   const [summary, setSummary] = useState({
     admin: 0,
@@ -346,7 +349,18 @@ export default function UnidadesPage() {
       alunos: 0,
     });
     setSchoolId("");
+    setStepErrors({});
     setStep(1);
+  }
+
+  // Falhas que ficaram sem resolver (etapas puladas depois de um erro)
+  const pendingErrors = Object.values(stepErrors).flat();
+
+  const errorMessage = (err: unknown) =>
+    err instanceof Error ? err.message : "erro desconhecido";
+
+  function setErrorsFor(stepNumber: number, errors: string[]) {
+    setStepErrors((prev) => ({ ...prev, [stepNumber]: errors }));
   }
 
   function validateSchoolForm(f: typeof EMPTY_SCHOOL): string[] {
@@ -384,61 +398,80 @@ export default function UnidadesPage() {
     }
   }
 
+  // Em todas as etapas abaixo: se algum cadastro falhar, o assistente fica na
+  // etapa, mostra o motivo e mantém no formulário só as linhas que falharam
+  // (as que deram certo saem, para não duplicar ao salvar de novo).
+
   async function handleSaveAdmin() {
-    setSaving(true);
-    let count = 0;
-    if (adminForm.name.trim() && adminForm.email.trim()) {
-      try {
-        await usuariosApi.create({
-          name: adminForm.name,
-          email: adminForm.email,
-          cpf: adminForm.cpf,
-          role: "admin",
-          school_id: schoolId,
-        });
-        count = 1;
-      } catch {
-        /* ignore */
-      }
+    if (!adminForm.name.trim() || !adminForm.email.trim()) {
+      setErrorsFor(2, []);
+      setStep(3);
+      return;
     }
-    setSummary((s) => ({ ...s, admin: count }));
-    setSaving(false);
-    setStep(3);
+    setSaving(true);
+    try {
+      await usuariosApi.create({
+        name: adminForm.name,
+        email: adminForm.email,
+        cpf: adminForm.cpf,
+        role: "admin",
+        school_id: schoolId,
+      });
+      setSummary((s) => ({ ...s, admin: 1 }));
+      setErrorsFor(2, []);
+      setStep(3);
+    } catch (err) {
+      setErrorsFor(2, [`${adminForm.name}: ${errorMessage(err)}`]);
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleSaveTurmas() {
     const valid = turmas.filter((t) => t.grade_level_id && t.name.trim());
     setSaving(true);
     const created: CreatedTurma[] = [];
+    const failed: TurmaForm[] = [];
+    const errors: string[] = [];
     for (const t of valid) {
+      const glName =
+        gradeLevels.find((g) => g.id === t.grade_level_id)?.name ?? "";
       try {
         const res = (await turmasApi.create({ school_id: schoolId, ...t })) as {
           id: string;
         };
-        const glName =
-          gradeLevels.find((g) => g.id === t.grade_level_id)?.name ?? "";
         created.push({ id: res.id, name: `${glName} | ${t.name}` });
-      } catch {
-        /* ignore individual failures */
+      } catch (err) {
+        failed.push(t);
+        errors.push(`${glName} | ${t.name}: ${errorMessage(err)}`);
       }
     }
-    setCreatedTurmas(created);
-    setSummary((s) => ({ ...s, turmas: created.length }));
+    setCreatedTurmas((prev) => [...prev, ...created]);
+    setSummary((s) => ({ ...s, turmas: s.turmas + created.length }));
     setSaving(false);
+    setErrorsFor(3, errors);
+    if (errors.length > 0) {
+      setTurmas(failed);
+      return;
+    }
     setStep(4);
   }
 
   async function handleSaveUsers(
     users: UserForm[],
+    setUsers: React.Dispatch<React.SetStateAction<UserForm[]>>,
     role: string,
-    next: number,
+    current: number,
     key: keyof typeof summary,
     linkFn: (classId: string, userId: string) => Promise<unknown>,
   ) {
     const valid = users.filter((u) => u.name.trim() && u.email.trim());
     setSaving(true);
     let count = 0;
+    const failed: UserForm[] = [];
+    const errors: string[] = [];
     for (const u of valid) {
+      let userId: string;
       try {
         const res = (await usuariosApi.create({
           name: u.name,
@@ -447,24 +480,40 @@ export default function UnidadesPage() {
           role,
           school_id: schoolId,
         })) as { id: string };
-        for (const cid of u.class_ids) {
-          await linkFn(cid, res.id).catch(() => {});
-        }
+        userId = res.id;
         count++;
-      } catch {
-        /* ignore individual failures */
+      } catch (err) {
+        failed.push(u);
+        errors.push(`${u.name}: ${errorMessage(err)}`);
+        continue;
+      }
+      for (const cid of u.class_ids) {
+        await linkFn(cid, userId).catch((err) => {
+          const turma = createdTurmas.find((t) => t.id === cid)?.name ?? cid;
+          errors.push(
+            `${u.name}: cadastrado, mas não foi vinculado à turma ${turma} (${errorMessage(err)})`,
+          );
+        });
       }
     }
-    setSummary((s) => ({ ...s, [key]: count }));
+    setSummary((s) => ({ ...s, [key]: s[key] + count }));
     setSaving(false);
-    setStep(next);
+    setErrorsFor(current, errors);
+    if (errors.length > 0) {
+      setUsers(failed.length > 0 ? failed : [{ ...EMPTY_USER }]);
+      return;
+    }
+    setStep(current + 1);
   }
 
   async function handleSaveAlunos() {
     const valid = alunos.filter((u) => u.name.trim() && u.email.trim());
     setSaving(true);
     let count = 0;
+    const failed: AlunoForm[] = [];
+    const errors: string[] = [];
     for (const u of valid) {
+      let userId: string;
       try {
         const res = (await usuariosApi.create({
           name: u.name,
@@ -473,15 +522,30 @@ export default function UnidadesPage() {
           role: "aluno",
           school_id: schoolId,
         })) as { id: string };
-        if (u.class_id)
-          await turmasApi.addAluno(u.class_id, res.id).catch(() => {});
+        userId = res.id;
         count++;
-      } catch {
-        /* ignore individual failures */
+      } catch (err) {
+        failed.push(u);
+        errors.push(`${u.name}: ${errorMessage(err)}`);
+        continue;
+      }
+      if (u.class_id) {
+        await turmasApi.addAluno(u.class_id, userId).catch((err) => {
+          const turma =
+            createdTurmas.find((t) => t.id === u.class_id)?.name ?? u.class_id;
+          errors.push(
+            `${u.name}: cadastrado, mas não foi vinculado à turma ${turma} (${errorMessage(err)})`,
+          );
+        });
       }
     }
-    setSummary((s) => ({ ...s, alunos: count }));
+    setSummary((s) => ({ ...s, alunos: s.alunos + count }));
     setSaving(false);
+    setErrorsFor(6, errors);
+    if (errors.length > 0) {
+      setAlunos(failed.length > 0 ? failed : [{ ...EMPTY_ALUNO }]);
+      return;
+    }
     setStep(7);
   }
 
@@ -506,10 +570,12 @@ export default function UnidadesPage() {
       manager_name: s.manager_name ?? "",
       manager_email: s.manager_email ?? "",
       manager_whatsapp: s.manager_whatsapp ?? "",
-      manager_cpf: "",
+      manager_cpf: s.manager_cpf ?? "",
     });
     setEditModal(s);
   }
+
+  const editFormMissing = validateSchoolForm(editForm);
 
   async function handleEdit() {
     if (!editModal) return;
@@ -526,23 +592,52 @@ export default function UnidadesPage() {
   }
 
   async function handleDeactivate(s: School) {
-    if (!confirm(`Desativar a unidade "${s.name}"?`)) return;
-    await schoolsApi.deactivate(s.id);
-    refetch();
+    if (
+      !confirm(
+        `Desativar a unidade "${s.name}"?\n\nTodos os usuários dela (administradores, professores, alunos e pais) perderão o acesso até a unidade ser reativada.`,
+      )
+    )
+      return;
+    try {
+      await schoolsApi.deactivate(s.id);
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao desativar.");
+    }
   }
 
-  function getAdminPassword(s: School): string {
-    if (s.admin_profile_code && s.admin_cpf) {
-      const digits = s.admin_cpf.replace(/\D/g, "").substring(0, 3);
-      return `${s.admin_profile_code}@${digits}`;
+  async function handleActivate(s: School) {
+    if (
+      !confirm(
+        `Reativar a unidade "${s.name}"?\n\nOs usuários dela voltarão a ter acesso.`,
+      )
+    )
+      return;
+    try {
+      await schoolsApi.activate(s.id);
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao reativar.");
     }
-    return "Colegio@2025";
+  }
+
+  // Senha INICIAL do admin — mesma regra do backend
+  // (backend/src/utils/profileCode.ts → initialPassword).
+  // Se o admin já trocou a senha, esta não vale mais.
+  function getAdminPassword(s: School): string {
+    if (!s.admin_profile_code) return "Colegio@2025";
+    const digits = (s.admin_cpf ?? "").replace(/\D/g, "");
+    return digits.length >= 3
+      ? `${s.admin_profile_code}@${digits.substring(0, 3)}`
+      : `${s.admin_profile_code}@CC2`;
   }
 
   async function handleCopyPassword(s: School) {
     const pwd = getAdminPassword(s);
     await navigator.clipboard.writeText(pwd);
-    alert(`Senha copiada: ${pwd}`);
+    alert(
+      `Senha inicial copiada: ${pwd}\n\nSe o administrador já trocou a senha, esta não funciona mais.`,
+    );
   }
 
   async function handleImpersonate(s: School) {
@@ -680,7 +775,32 @@ export default function UnidadesPage() {
     canSave?: boolean;
     canSkip?: boolean;
   }) {
+    const errors = stepErrors[step] ?? [];
     return (
+      <>
+      {errors.length > 0 && (
+        <div
+          role="alert"
+          className="text-xs px-3 py-2 rounded-xl space-y-1"
+          style={{
+            color: "#f87171",
+            background: "rgba(248,113,113,0.08)",
+            border: "1px solid rgba(248,113,113,0.2)",
+          }}
+        >
+          <p className="font-bold">
+            {errors.length === 1
+              ? "1 cadastro não foi concluído:"
+              : `${errors.length} cadastros não foram concluídos:`}
+          </p>
+          {errors.map((e, i) => (
+            <p key={i}>• {e}</p>
+          ))}
+          <p style={{ color: "rgba(255,255,255,0.45)" }}>
+            Corrija e salve de novo, ou pule esta etapa e complete depois.
+          </p>
+        </div>
+      )}
       <div className="flex gap-3 pt-2">
         {canSkip && (
           <button
@@ -707,6 +827,7 @@ export default function UnidadesPage() {
           {saving ? "Salvando…" : saveLabel}
         </button>
       </div>
+      </>
     );
   }
 
@@ -1036,6 +1157,18 @@ export default function UnidadesPage() {
                           }}
                         >
                           🚫 Desativar
+                        </button>
+                      )}
+                      {!u.active && (
+                        <button
+                          onClick={() => handleActivate(u)}
+                          className="text-xs px-3 py-2 rounded-lg font-semibold"
+                          style={{
+                            background: "rgba(52,211,153,0.1)",
+                            color: "#34d399",
+                          }}
+                        >
+                          ✅ Reativar
                         </button>
                       )}
                       <button
@@ -1494,8 +1627,9 @@ export default function UnidadesPage() {
                   onSave={() =>
                     handleSaveUsers(
                       pedagogicos,
+                      setPedagogicos,
                       "pedagogico",
-                      5,
+                      4,
                       "pedagogicos",
                       turmasApi.addPedagogico,
                     )
@@ -1646,8 +1780,9 @@ export default function UnidadesPage() {
                   onSave={() =>
                     handleSaveUsers(
                       professores,
+                      setProfessores,
                       "professor",
-                      6,
+                      5,
                       "professores",
                       turmasApi.addProfessor,
                     )
@@ -1768,22 +1903,41 @@ export default function UnidadesPage() {
             {/* ── Step 7: Concluído ── */}
             {step === 7 && (
               <div className="text-center space-y-5 py-4">
-                <div className="text-6xl">🚀</div>
+                <div className="text-6xl">{pendingErrors.length ? "⚠️" : "🚀"}</div>
                 <div>
                   <h3
                     className="text-xl font-bold text-white"
                     style={{ fontFamily: "'Space Grotesk',sans-serif" }}
                   >
-                    Unidade pronta para decolar!
+                    {pendingErrors.length
+                      ? "Unidade criada, com pendências"
+                      : "Unidade pronta para decolar!"}
                   </h3>
                   <p
                     className="text-sm mt-2"
                     style={{ color: "rgba(255,255,255,0.5)" }}
                   >
-                    A unidade foi criada com sucesso. Confira o que foi
-                    cadastrado:
+                    {pendingErrors.length
+                      ? "A unidade foi criada, mas alguns cadastros não foram concluídos. Confira:"
+                      : "A unidade foi criada com sucesso. Confira o que foi cadastrado:"}
                   </p>
                 </div>
+                {pendingErrors.length > 0 && (
+                  <div
+                    role="alert"
+                    className="text-xs text-left px-3 py-2 rounded-xl space-y-1"
+                    style={{
+                      color: "#f87171",
+                      background: "rgba(248,113,113,0.08)",
+                      border: "1px solid rgba(248,113,113,0.2)",
+                    }}
+                  >
+                    <p className="font-bold">Não cadastrados:</p>
+                    {pendingErrors.map((e, i) => (
+                      <p key={i}>• {e}</p>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3 text-left">
                   {[
                     {
@@ -1902,14 +2056,14 @@ export default function UnidadesPage() {
                   onChange={(v) => setEditForm((p) => ({ ...p, city: v }))}
                 />
                 <FormField
-                  label="Estado"
+                  label="Estado (UF) *"
                   value={editForm.state}
                   placeholder="PR"
                   onChange={(v) => setEditForm((p) => ({ ...p, state: v }))}
                 />
               </div>
               <FormField
-                label="Endereço"
+                label="Endereço *"
                 value={editForm.address}
                 placeholder="Rua das Missões, 100"
                 onChange={(v) => setEditForm((p) => ({ ...p, address: v }))}
@@ -1927,7 +2081,7 @@ export default function UnidadesPage() {
                 Responsável pela unidade
               </p>
               <FormField
-                label="Nome do Diretor"
+                label="Nome do Diretor *"
                 value={editForm.manager_name}
                 placeholder="Roberto Alves"
                 onChange={(v) =>
@@ -1936,7 +2090,7 @@ export default function UnidadesPage() {
               />
               <div className="grid grid-cols-2 gap-3">
                 <FormField
-                  label="E-mail do Diretor"
+                  label="E-mail do Diretor *"
                   value={editForm.manager_email}
                   type="email"
                   placeholder="diretor@escola.edu.br"
@@ -1945,7 +2099,7 @@ export default function UnidadesPage() {
                   }
                 />
                 <FormField
-                  label="WhatsApp"
+                  label="WhatsApp *"
                   value={editForm.manager_whatsapp}
                   placeholder="41999990000"
                   onChange={(v) =>
@@ -1953,6 +2107,26 @@ export default function UnidadesPage() {
                   }
                 />
               </div>
+              <FormField
+                label="CPF do Diretor *"
+                value={editForm.manager_cpf}
+                placeholder="000.000.000-00"
+                onChange={(v) =>
+                  setEditForm((p) => ({ ...p, manager_cpf: v }))
+                }
+              />
+              {editFormMissing.length > 0 && (
+                <p
+                  className="text-xs px-3 py-2 rounded-xl"
+                  style={{
+                    color: "#f87171",
+                    background: "rgba(248,113,113,0.08)",
+                    border: "1px solid rgba(248,113,113,0.2)",
+                  }}
+                >
+                  Pendente: {editFormMissing.join(", ")}
+                </p>
+              )}
             </div>
             <div className="flex gap-3 pt-1">
               <button
@@ -1967,9 +2141,7 @@ export default function UnidadesPage() {
               </button>
               <button
                 onClick={handleEdit}
-                disabled={
-                  !editForm.name.trim() || !editForm.city.trim() || saving
-                }
+                disabled={editFormMissing.length > 0 || saving}
                 className="flex-1 py-3 rounded-2xl font-bold text-sm disabled:opacity-50"
                 style={{
                   background: "linear-gradient(135deg,#f0c040,#eab308)",

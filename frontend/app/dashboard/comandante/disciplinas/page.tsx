@@ -97,8 +97,8 @@ export default function DisciplinasPage() {
     try {
       await subjectsApi.delete(id);
       refetch();
-    } catch {
-      alert("Erro ao desativar disciplina.");
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao desativar disciplina.");
     } finally {
       setDeleting(null);
     }
@@ -109,8 +109,8 @@ export default function DisciplinasPage() {
     try {
       await subjectsApi.reactivate(id);
       refetch();
-    } catch {
-      alert("Erro ao reativar disciplina.");
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao reativar disciplina.");
     } finally {
       setReactivating(null);
     }

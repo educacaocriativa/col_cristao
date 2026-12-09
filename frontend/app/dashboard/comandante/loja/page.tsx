@@ -32,6 +32,7 @@ export default function AdminLojaPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving]     = useState(false);
   const [form, setForm]         = useState({ ...EMPTY_FORM });
+  const [busyId, setBusyId]     = useState<string | null>(null);
 
   const { data: products, loading, refetch } = useQuery<Product[]>(
     () => lojaApi.list() as Promise<Product[]>,
@@ -70,7 +71,7 @@ export default function AdminLojaPage() {
         description: form.description || null,
         image_emoji: form.image_emoji || "🎁",
         coin_price: Number(form.coin_price),
-        stock: form.stock ? Number(form.stock) : null,
+        stock: form.stock.trim() !== "" ? Number(form.stock) : null,
       };
       if (editingId) {
         await lojaApi.update(editingId, payload);
@@ -88,13 +89,43 @@ export default function AdminLojaPage() {
 
   async function handleDelete(id: string) {
     if (!confirm("Remover este produto da loja?")) return;
-    await lojaApi.delete(id);
+    try {
+      await lojaApi.delete(id);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao remover produto.");
+    }
     refetch();
   }
 
   async function handleDeliver(purchaseId: string) {
-    await lojaApi.entregar(purchaseId);
-    refetchPurchases();
+    if (busyId) return;
+    setBusyId(purchaseId);
+    try {
+      await lojaApi.entregar(purchaseId);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao marcar entrega.");
+    } finally {
+      setBusyId(null);
+      refetchPurchases();
+    }
+  }
+
+  async function handleCancel(pur: Purchase) {
+    if (busyId) return;
+    if (!confirm(`Cancelar o pedido "${pur.product_name}" de ${pur.student_name}?
+
+${pur.coins_spent} Estelares voltam para o aluno e o item volta ao estoque.`)) return;
+    setBusyId(pur.id);
+    try {
+      const r = (await lojaApi.cancelar(pur.id)) as { message?: string };
+      if (r?.message) alert(r.message);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao cancelar pedido.");
+    } finally {
+      setBusyId(null);
+      refetchPurchases();
+      refetch();
+    }
   }
 
   const pendingCount = purchases?.filter((p) => p.status === "pending").length ?? 0;
@@ -253,11 +284,23 @@ export default function AdminLojaPage() {
                   <div className="flex items-center gap-3 shrink-0">
                     <p className="text-sm font-bold" style={{ color: "#f0c040" }}>-{pur.coins_spent} 🌟</p>
                     {pur.status === "pending" ? (
-                      <button onClick={() => handleDeliver(pur.id)}
-                        className="px-4 py-2 rounded-xl text-xs font-bold"
-                        style={{ background: "rgba(52,211,153,0.15)", color: "#34d399" }}>
-                        ✓ Entregar
-                      </button>
+                      <>
+                        <button onClick={() => handleDeliver(pur.id)} disabled={busyId === pur.id}
+                          className="px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
+                          style={{ background: "rgba(52,211,153,0.15)", color: "#34d399" }}>
+                          ✓ Entregar
+                        </button>
+                        <button onClick={() => handleCancel(pur)} disabled={busyId === pur.id}
+                          className="px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
+                          style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>
+                          ✖ Cancelar
+                        </button>
+                      </>
+                    ) : pur.status === "cancelled" ? (
+                      <span className="text-xs px-3 py-1.5 rounded-xl"
+                        style={{ background: "rgba(248,113,113,0.08)", color: "#f87171" }}>
+                        ✖ Cancelado
+                      </span>
                     ) : (
                       <span className="text-xs px-3 py-1.5 rounded-xl"
                         style={{ background: "rgba(52,211,153,0.08)", color: "#34d399" }}>

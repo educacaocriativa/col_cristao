@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import ColCristLogo from "../_components/ColCristLogo";
 import StarField from "../_components/StarField";
@@ -10,6 +10,7 @@ import {
   ROLE_DASHBOARD,
   ROLE_LABELS,
   ROLE_ICONS,
+  DEMO_MODE_ENABLED,
   type UserRole,
   type AuthUser,
 } from "../_lib/auth";
@@ -32,15 +33,32 @@ export default function LoginPage() {
   const [showPass, setShowPass] = useState(false);
   const [error, setError]       = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState<UserRole | null>(null);
+  const [showForgot, setShowForgot] = useState(false);
+
+  // Chegou aqui porque a unidade ou a conta foi desativada durante o uso (ver
+  // _lib/api.ts). Lido da URL só no navegador; no servidor fica vazio.
+  const search = useSyncExternalStore(
+    () => () => {},
+    () => window.location.search,
+    () => "",
+  );
+  const motivo = new URLSearchParams(search).get("motivo");
+  const motivoMessage =
+    motivo === "unidade-inativa" ? "Sua unidade está desativada. Entre em contato com a direção da rede." :
+    motivo === "conta-inativa"   ? "Sua conta está desativada. Entre em contato com a secretaria da sua unidade." :
+    null;
+  const [motivoDismissed, setMotivoDismissed] = useState(false);
+  const shownError = error ?? (motivoDismissed ? null : motivoMessage);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+    setMotivoDismissed(true);
     startTransition(async () => {
       try {
         const { token, user } = await loginRequest(email.trim(), password);
         saveSession(token, user);
-        router.push(ROLE_DASHBOARD[user.role as UserRole]);
+        router.push(user.mustChangePassword ? "/trocar-senha" : ROLE_DASHBOARD[user.role as UserRole]);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Erro ao conectar. Tente novamente.");
       }
@@ -157,11 +175,11 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {error && (
+            {shownError && (
               <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl text-sm" role="alert"
                 style={{ background: "rgba(239,68,68,0.15)", border: "1px solid rgba(239,68,68,0.3)", color: "#fca5a5" }}>
                 <span aria-hidden>⚠️</span>
-                <span>{error}</span>
+                <span>{shownError}</span>
               </div>
             )}
 
@@ -186,17 +204,26 @@ export default function LoginPage() {
             </button>
 
             <div className="text-center">
-              <button type="button" className="text-xs transition-colors duration-200"
+              <button type="button" onClick={() => setShowForgot((v) => !v)} className="text-xs transition-colors duration-200"
                 style={{ color: "rgba(255,255,255,0.4)" }}
                 onMouseEnter={(e) => (e.currentTarget.style.color = "#f0c040")}
                 onMouseLeave={(e) => (e.currentTarget.style.color = "rgba(255,255,255,0.4)")}>
-                Esqueceu seu código de acesso?
+                Esqueceu sua senha?
               </button>
+              {showForgot && (
+                <div className="mt-3 px-4 py-3 rounded-xl text-left text-xs leading-relaxed"
+                  style={{ background: "rgba(240,192,64,0.08)", border: "1px solid rgba(240,192,64,0.25)", color: "rgba(255,255,255,0.75)" }}>
+                  <p className="font-semibold mb-1" style={{ color: "#f0c040" }}>🔑 Procure a secretaria da sua unidade</p>
+                  A secretaria gera uma <b>nova senha provisória</b> para você na hora.
+                  Professores e equipe escolhem uma senha nova no primeiro acesso; alunos e responsáveis podem trocar em &quot;Trocar senha&quot;, no menu.
+                  <br />Equipe da unidade: fale com a direção da rede.
+                </div>
+              )}
             </div>
           </form>
 
-          {/* ── MODO DEMO ── */}
-          <div className="px-8 pb-7" style={{ borderTop: "1px solid rgba(240,192,64,0.1)" }}>
+          {/* ── MODO DEMO (só em desenvolvimento/testes; ver DEMO_MODE_ENABLED) ── */}
+          {DEMO_MODE_ENABLED && <div className="px-8 pb-7" style={{ borderTop: "1px solid rgba(240,192,64,0.1)" }}>
             <div className="flex items-center gap-3 mt-5 mb-4">
               <div className="flex-1 h-px" style={{ background: "rgba(255,255,255,0.08)" }} />
               <div className="flex items-center gap-1.5 px-3 py-1 rounded-full"
@@ -260,7 +287,7 @@ export default function LoginPage() {
                 );
               })}
             </div>
-          </div>
+          </div>}
         </div>
 
         <p className="text-center mt-5 text-xs" style={{ color: "rgba(255,255,255,0.2)" }}>
