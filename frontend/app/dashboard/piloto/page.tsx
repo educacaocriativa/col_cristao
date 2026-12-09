@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
 import CalendarWidget from "../_components/CalendarWidget";
 import RealHome from "./RealHome";
@@ -21,6 +22,7 @@ const WEEKDAY_SHORT: Record<string, string> = {
 };
 
 export default function PilotoPage() {
+  const router = useRouter();
   const [userName, setUserName] = useState("Professor");
   const [user, setUser] = useState<AuthUser | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -105,8 +107,11 @@ export default function PilotoPage() {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {todayClasses.map((tc) => (
-                  <Link key={tc.id} href={`/dashboard/piloto/turmas/${tc.id}`}
-                    className="flex items-center gap-4 px-4 py-4 rounded-2xl transition-all duration-200"
+                  // Card clicável (não é <Link>: dentro dele há os links de Chamada e Diário)
+                  <div key={tc.id} role="link" tabIndex={0}
+                    onClick={() => router.push(`/dashboard/piloto/turmas/${tc.id}`)}
+                    onKeyDown={(e) => { if (e.key === "Enter") router.push(`/dashboard/piloto/turmas/${tc.id}`); }}
+                    className="flex items-center gap-4 px-4 py-4 rounded-2xl transition-all duration-200 cursor-pointer"
                     style={{ background: `${tc.subjectColor}10`, border: `1px solid ${tc.subjectColor}25` }}
                     onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = `${tc.subjectColor}20`; }}
                     onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = `${tc.subjectColor}10`; }}
@@ -133,7 +138,7 @@ export default function PilotoPage() {
                         Diário
                       </Link>
                     </div>
-                  </Link>
+                  </div>
                 ))}
               </div>
             )}

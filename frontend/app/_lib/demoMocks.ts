@@ -105,9 +105,18 @@ const DEMO_TURMAS = TEACHER_CLASSES.map((t) => ({
   grade_name:     t.gradeName,
   full_name:      t.name,
   shift:          "manha",
+  segment:        "fundamental_i",
   year:           t.gradeName,
   student_count:  t.studentCount,
-  subject_count:  3,
+  subject_count:  1,
+  // Mesmo formato do servidor (GET /api/turmas e /api/turmas/:id) — Diário, Chamada e Notas usam
+  subjects: [{
+    id:         `${t.id}-${t.subjectId}`,
+    subject_id: t.subjectId,
+    name:       t.subjectName,
+    color:      t.subjectColor,
+    icon:       t.subjectIcon,
+  }],
 }));
 
 // ── Alunos (flatten CLASS_STUDENTS) ──────────────────────────
@@ -323,7 +332,13 @@ export function getDemoMockFor(path: string): any {
   if (pathOnly === "/api/turmas")          return DEMO_TURMAS;
   if (/^\/api\/turmas\/[^/]+$/.test(pathOnly)) {
     const id = pathOnly.split("/")[3];
-    return DEMO_TURMAS.find((t) => t.id === id) ?? DEMO_TURMAS[0];
+    const turma = DEMO_TURMAS.find((t) => t.id === id) ?? DEMO_TURMAS[0];
+    // Mesmo formato do GET /api/turmas/:id real: inclui os alunos
+    const students = (CLASS_STUDENTS[turma.id] ?? []).map((s) => ({
+      id: s.id, name: s.name, email: s.email, internal_enrollment: s.enrollment, birth_date: null,
+    }));
+    return { ...turma, grade_level_name: turma.grade_name, academic_year: new Date().getFullYear(),
+             students, studentCount: students.length };
   }
   if (/^\/api\/turmas\/[^/]+\/alunos$/.test(pathOnly)) {
     const id = pathOnly.split("/")[3];
@@ -331,7 +346,7 @@ export function getDemoMockFor(path: string): any {
   }
   if (/^\/api\/turmas\/[^/]+\/chamada/.test(pathOnly)) return { alunos: [], registros: [] };
   if (/^\/api\/turmas\/[^/]+\/notas/.test(pathOnly))   return CLASS_GRADES[pathOnly.split("/")[3]] ?? [];
-  if (/^\/api\/turmas\/[^/]+\/grade-items/.test(pathOnly)) return [];
+  if (/^\/api\/turmas\/[^/]+\/grade-items/.test(pathOnly)) return { items: [], scores: [], autoScores: [] };
   if (/^\/api\/turmas\/[^/]+\/activities-for-grading/.test(pathOnly)) return [];
 
   // Alunos
