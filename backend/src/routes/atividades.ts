@@ -12,6 +12,7 @@ const DIFFICULTIES = ['facil', 'medio', 'dificil'];
 /** Tipos de questão que já podem ser guardados e corrigidos de verdade. */
 const SUPPORTED_QUESTION_TYPES = ['multipla_escolha', 'verdadeiro_falso'];
 const MAX_ALTERNATIVES = 10;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Erro com status HTTP, lançado dentro de transações para virar resposta. */
 class HttpError extends Error {
@@ -105,8 +106,9 @@ router.get('/', async (req: AuthRequest, res) => {
 router.get('/:id', async (req: AuthRequest, res) => {
   try {
     const id = String(req.params.id);
-    const { role, id: userId } = req.user!;
+    const { role, id: userId, schoolId } = req.user!;
     const isStudent = role === 'aluno';
+    if (!UUID_RE.test(id)) { res.status(404).json({ message: 'Atividade não encontrada.' }); return; }
 
     const ativ = await query(
       `SELECT a.*, sub.name AS subject_name, sub.color AS subject_color,
@@ -121,6 +123,12 @@ router.get('/:id', async (req: AuthRequest, res) => {
 
     if (!ativ.rows.length) { res.status(404).json({ message: 'Atividade não encontrada.' }); return; }
 
+    // Equipe só vê expedições da própria unidade
+    if (!isStudent && role !== 'super_admin' && ativ.rows[0].school_id !== schoolId) {
+      res.status(404).json({ message: 'Atividade não encontrada.' });
+      return;
+    }
+
     // Aluno só vê expedições publicadas da própria turma
     if (isStudent) {
       const a = ativ.rows[0];
@@ -134,6 +142,7 @@ router.get('/:id', async (req: AuthRequest, res) => {
     const questions = await query(
       `SELECT q.id, q.question_type, q.difficulty, q.bloom_level, q.command, q.context,
               q.media_urls, q.tri_difficulty, q.tri_discrimination, q.tri_guessing,
+              (SELECT b.code FROM bncc_skills b WHERE b.id = q.bncc_skill_id) AS bncc_code,
               aq.order_index, aq.score,
               COALESCE(
                 json_agg(
@@ -165,14 +174,21 @@ router.get('/:id', async (req: AuthRequest, res) => {
       if (sr.rows.length) studentResult = sr.rows[0];
     }
 
-    res.json({ ...ativ.rows[0], questions: questions.rows, studentResult });
+    // Para a equipe: quantos alunos já responderam (com respostas, as questões ficam travadas)
+    let resultsCount: number | undefined;
+    if (!isStudent) {
+      const rc = await query(`SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1`, [id]);
+      resultsCount = rc.rows[0].n;
+    }
+
+    res.json({ ...ativ.rows[0], questions: questions.rows, studentResult, results_count: resultsCount });
   } catch (err) {
     console.error('GET /atividades/:id:', err);
     res.status(500).json({ message: 'Erro ao buscar atividade.' });
   }
 });
 
-// ── POST /api/atividades ─────────────────────────────────────
+// ── Entrada de criação/edição ────────────────────────────────
 interface IncomingAlternative { text?: string; is_correct?: boolean; partial_score?: number }
 interface IncomingQuestion {
   question_type?: string; type?: string;
@@ -181,100 +197,190 @@ interface IncomingQuestion {
   bncc_code?: string | null;
   alternatives?: IncomingAlternative[];
 }
+interface CleanQuestion {
+  type: string; command: string; context: string | null; difficulty: string;
+  bloom: string | null; bncc: string | null; score: number;
+  alternatives: { label: string; text: string; is_correct: boolean; partial_score: number; order_index: number }[];
+}
+interface CleanActivity {
+  title: string; activityType: string; classId: string; subjectId: string;
+  bimester: number | null; coins: number; timeLimit: number | null;
+  availableFrom: string | null; availableUntil: string | null;
+  instructions: string | null; useTri: boolean; published: boolean; maxScore: number | null;
+}
 
+/** Valida os dados gerais da expedição. Lança HttpError(400) se algo estiver errado. */
+function parseActivity(body: Record<string, unknown>): CleanActivity {
+  const {
+    title, activity_type, subject_id, class_id, bimester,
+    time_limit_minutes, available_from, available_until,
+    max_score, instructions, use_tri, published, coins_reward,
+  } = body as Record<string, any>;
+
+  const cleanTitle = typeof title === 'string' ? title.trim() : '';
+  if (!cleanTitle) throw new HttpError(400, 'Informe o título da expedição.');
+  if (cleanTitle.length > 255) throw new HttpError(400, 'O título pode ter no máximo 255 caracteres.');
+  if (!ACTIVITY_TYPES.includes(activity_type)) throw new HttpError(400, 'Tipo de atividade inválido.');
+  if (!class_id || !subject_id) throw new HttpError(400, 'Escolha a turma e a disciplina.');
+  if (!UUID_RE.test(String(class_id)) || !UUID_RE.test(String(subject_id))) {
+    throw new HttpError(400, 'Turma ou disciplina inválida.');
+  }
+  const bim = bimester === undefined || bimester === null || bimester === '' ? null : Number(bimester);
+  if (bim !== null && !(Number.isInteger(bim) && bim >= 1 && bim <= 4)) {
+    throw new HttpError(400, 'Bimestre inválido (use 1 a 4).');
+  }
+  const coins = coins_reward === undefined || coins_reward === null || coins_reward === '' ? 0 : Number(coins_reward);
+  if (!Number.isInteger(coins) || coins < 0 || coins > 1000) {
+    throw new HttpError(400, 'A recompensa em moedas deve ser um número inteiro entre 0 e 1000.');
+  }
+  const timeLimit = time_limit_minutes ? Number(time_limit_minutes) : null;
+  if (timeLimit !== null && !(Number.isInteger(timeLimit) && timeLimit > 0)) {
+    throw new HttpError(400, 'O tempo limite deve ser um número inteiro de minutos.');
+  }
+  return {
+    title: cleanTitle,
+    activityType: activity_type,
+    classId: String(class_id),
+    subjectId: String(subject_id),
+    bimester: bim,
+    coins,
+    timeLimit,
+    availableFrom: available_from || null,
+    availableUntil: available_until || null,
+    instructions: typeof instructions === 'string' && instructions.trim() ? instructions : null,
+    useTri: use_tri ?? true,
+    published: published ?? false,
+    maxScore: Number(max_score) > 0 ? Number(max_score) : null,
+  };
+}
+
+/** Valida a lista de questões. Lança HttpError(400) na primeira com problema. */
+function parseQuestions(questionList: unknown): CleanQuestion[] {
+  if (!Array.isArray(questionList) || !questionList.length) {
+    throw new HttpError(400, 'Adicione pelo menos uma questão.');
+  }
+  return (questionList as IncomingQuestion[]).map((q, i) => {
+    const n = i + 1;
+    const qType = q.question_type ?? q.type ?? '';
+    if (!SUPPORTED_QUESTION_TYPES.includes(qType)) {
+      throw new HttpError(400, `Questão ${n}: por enquanto só dá para publicar questões de Múltipla Escolha e Verdadeiro/Falso.`);
+    }
+    const command = typeof q.command === 'string' ? q.command.trim() : '';
+    if (!command) throw new HttpError(400, `Questão ${n}: escreva o enunciado.`);
+    const score = Number(q.score ?? 1);
+    if (!(score > 0)) throw new HttpError(400, `Questão ${n}: a pontuação deve ser maior que zero.`);
+    const alts = Array.isArray(q.alternatives) ? q.alternatives : [];
+    if (alts.length < 2) throw new HttpError(400, `Questão ${n}: precisa de pelo menos 2 alternativas.`);
+    if (alts.length > MAX_ALTERNATIVES) throw new HttpError(400, `Questão ${n}: no máximo ${MAX_ALTERNATIVES} alternativas.`);
+    if (alts.some((a) => !String(a.text ?? '').trim())) throw new HttpError(400, `Questão ${n}: preencha o texto de todas as alternativas.`);
+    if (!alts.some((a) => a.is_correct)) throw new HttpError(400, `Questão ${n}: marque a alternativa correta.`);
+    return {
+      type: qType,
+      command,
+      context: typeof q.context === 'string' && q.context.trim() ? q.context.trim() : null,
+      difficulty: DIFFICULTIES.includes(q.difficulty ?? '') ? q.difficulty! : 'medio',
+      bloom: q.bloom_level ?? q.bloom ?? null,
+      // Código BNCC (ex.: EF04MA08) — vinculado à habilidade cadastrada, se existir
+      bncc: typeof q.bncc_code === 'string' && /^[A-Z0-9]{6,12}$/.test(q.bncc_code.trim().toUpperCase())
+        ? q.bncc_code.trim().toUpperCase() : null,
+      score,
+      alternatives: alts.map((a, j) => ({
+        label: qType === 'verdadeiro_falso' ? (j === 0 ? 'V' : 'F') : String.fromCharCode(65 + j),
+        text: String(a.text).trim(),
+        is_correct: !!a.is_correct,
+        partial_score: a.is_correct ? 1 : Math.min(1, Math.max(0, Number(a.partial_score) || 0)),
+        order_index: j,
+      })),
+    };
+  });
+}
+
+/** Confere turma, disciplina e professor. Devolve a unidade da turma. */
+async function checkClassSubject(
+  user: { role: string; schoolId?: string | null; id: string }, classId: string, subjectId: string,
+): Promise<string> {
+  const turma = await query(`SELECT school_id FROM classes WHERE id = $1 AND active = true`, [classId]);
+  if (!turma.rows.length) throw new HttpError(404, 'Turma não encontrada.');
+  const classSchoolId = turma.rows[0].school_id as string;
+  if (user.role !== 'super_admin' && classSchoolId !== user.schoolId) {
+    throw new HttpError(403, 'Você não tem acesso a esta turma.');
+  }
+  const link = await query(
+    `SELECT csub.teacher_id FROM class_subjects csub
+     JOIN subjects s ON s.id = csub.subject_id AND s.active = true
+     WHERE csub.class_id = $1 AND csub.subject_id = $2`,
+    [classId, subjectId]
+  );
+  if (!link.rows.length) throw new HttpError(400, 'Esta disciplina não faz parte da turma.');
+  if (user.role === 'professor' && !link.rows.some((r) => r.teacher_id === user.id)) {
+    throw new HttpError(403, 'Você não leciona esta disciplina nesta turma.');
+  }
+  return classSchoolId;
+}
+
+/** Grava as questões (com alternativas) e as liga à expedição, na ordem recebida. */
+async function insertQuestions(
+  db: PoolClient, activityId: string, schoolId: string, creatorId: string, subjectId: string, questions: CleanQuestion[],
+) {
+  for (let i = 0; i < questions.length; i++) {
+    const q = questions[i];
+    const qResult = await db.query(
+      `INSERT INTO questions (school_id, creator_id, subject_id, question_type, difficulty,
+        bloom_level, context, command, bncc_skill_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+               (SELECT id FROM bncc_skills WHERE UPPER(code) = $9 ORDER BY created_at LIMIT 1))
+       RETURNING id`,
+      [schoolId, creatorId, subjectId, q.type, q.difficulty, q.bloom, q.context, q.command, q.bncc]
+    );
+    const questionId = qResult.rows[0].id;
+    for (const alt of q.alternatives) {
+      await db.query(
+        `INSERT INTO question_alternatives (question_id, label, text, is_correct, partial_score, order_index)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [questionId, alt.label, alt.text, alt.is_correct, alt.partial_score, alt.order_index]
+      );
+    }
+    await db.query(
+      `INSERT INTO activity_questions (activity_id, question_id, order_index, score)
+       VALUES ($1,$2,$3,$4)`,
+      [activityId, questionId, i, q.score]
+    );
+  }
+}
+
+/** Quem pode alterar/excluir: professor autor, admin da unidade ou super_admin. */
+async function loadEditableActivity(id: string, user: { role: string; schoolId?: string | null; id: string }, verb: string) {
+  if (!UUID_RE.test(id)) throw new HttpError(404, 'Atividade não encontrada.');
+  const found = await query(
+    `SELECT a.id, a.creator_id, a.school_id, a.class_id, a.subject_id, a.max_score,
+            (SELECT COUNT(*) FROM activity_results r WHERE r.activity_id = a.id)::int AS results
+     FROM activities a WHERE a.id = $1`,
+    [id]
+  );
+  const act = found.rows[0];
+  if (!act) throw new HttpError(404, 'Atividade não encontrada.');
+  if (user.role === 'professor' && act.creator_id !== user.id) {
+    throw new HttpError(403, `Você só pode ${verb} expedições criadas por você.`);
+  }
+  if (user.role === 'admin' && act.school_id !== user.schoolId) {
+    throw new HttpError(403, 'Esta expedição é de outra unidade.');
+  }
+  return act as {
+    id: string; creator_id: string; school_id: string; class_id: string | null;
+    subject_id: string; max_score: number; results: number;
+  };
+}
+
+// ── POST /api/atividades ─────────────────────────────────────
 router.post('/', authorize('professor', 'admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
   try {
-    const { role, schoolId: userSchoolId, id: creatorId } = req.user!;
-    const {
-      title, activity_type, subject_id, class_id, bimester,
-      time_limit_minutes, available_from, available_until,
-      max_score, instructions, use_tri, published, coins_reward,
-      questions: questionList,
-    } = req.body;
-
-    // ── Validação dos dados gerais ──
-    const cleanTitle = typeof title === 'string' ? title.trim() : '';
-    if (!cleanTitle) { res.status(400).json({ message: 'Informe o título da expedição.' }); return; }
-    if (cleanTitle.length > 255) { res.status(400).json({ message: 'O título pode ter no máximo 255 caracteres.' }); return; }
-    if (!ACTIVITY_TYPES.includes(activity_type)) { res.status(400).json({ message: 'Tipo de atividade inválido.' }); return; }
-    if (!class_id || !subject_id) { res.status(400).json({ message: 'Escolha a turma e a disciplina.' }); return; }
-    const bim = bimester === undefined || bimester === null || bimester === '' ? null : Number(bimester);
-    if (bim !== null && !(Number.isInteger(bim) && bim >= 1 && bim <= 4)) {
-      res.status(400).json({ message: 'Bimestre inválido (use 1 a 4).' }); return;
-    }
-    const coins = coins_reward === undefined || coins_reward === null || coins_reward === '' ? 0 : Number(coins_reward);
-    if (!Number.isInteger(coins) || coins < 0 || coins > 1000) {
-      res.status(400).json({ message: 'A recompensa em moedas deve ser um número inteiro entre 0 e 1000.' }); return;
-    }
-    const timeLimit = time_limit_minutes ? Number(time_limit_minutes) : null;
-    if (timeLimit !== null && !(Number.isInteger(timeLimit) && timeLimit > 0)) {
-      res.status(400).json({ message: 'O tempo limite deve ser um número inteiro de minutos.' }); return;
-    }
-
-    // ── Validação das questões ──
-    if (!Array.isArray(questionList) || !questionList.length) {
-      res.status(400).json({ message: 'Adicione pelo menos uma questão.' }); return;
-    }
-    const questions = (questionList as IncomingQuestion[]).map((q, i) => {
-      const n = i + 1;
-      const qType = q.question_type ?? q.type ?? '';
-      if (!SUPPORTED_QUESTION_TYPES.includes(qType)) {
-        return { error: `Questão ${n}: por enquanto só dá para publicar questões de Múltipla Escolha e Verdadeiro/Falso.` };
-      }
-      const command = typeof q.command === 'string' ? q.command.trim() : '';
-      if (!command) return { error: `Questão ${n}: escreva o enunciado.` };
-      const score = Number(q.score ?? 1);
-      if (!(score > 0)) return { error: `Questão ${n}: a pontuação deve ser maior que zero.` };
-      const alts = Array.isArray(q.alternatives) ? q.alternatives : [];
-      if (alts.length < 2) return { error: `Questão ${n}: precisa de pelo menos 2 alternativas.` };
-      if (alts.length > MAX_ALTERNATIVES) return { error: `Questão ${n}: no máximo ${MAX_ALTERNATIVES} alternativas.` };
-      if (alts.some((a) => !String(a.text ?? '').trim())) return { error: `Questão ${n}: preencha o texto de todas as alternativas.` };
-      if (!alts.some((a) => a.is_correct)) return { error: `Questão ${n}: marque a alternativa correta.` };
-      return {
-        q: {
-          type: qType,
-          command,
-          context: typeof q.context === 'string' && q.context.trim() ? q.context.trim() : null,
-          difficulty: DIFFICULTIES.includes(q.difficulty ?? '') ? q.difficulty! : 'medio',
-          bloom: q.bloom_level ?? q.bloom ?? null,
-          // Código BNCC (ex.: EF04MA08) — vinculado à habilidade cadastrada, se existir
-          bncc: typeof q.bncc_code === 'string' && /^[A-Z0-9]{6,12}$/.test(q.bncc_code.trim().toUpperCase())
-            ? q.bncc_code.trim().toUpperCase() : null,
-          score,
-          alternatives: alts.map((a, j) => ({
-            label: qType === 'verdadeiro_falso' ? (j === 0 ? 'V' : 'F') : String.fromCharCode(65 + j),
-            text: String(a.text).trim(),
-            is_correct: !!a.is_correct,
-            partial_score: a.is_correct ? 1 : Math.min(1, Math.max(0, Number(a.partial_score) || 0)),
-            order_index: j,
-          })),
-        },
-      };
-    });
-    const firstError = questions.find((x) => 'error' in x);
-    if (firstError && 'error' in firstError) { res.status(400).json({ message: firstError.error }); return; }
-    const cleanQuestions = questions.map((x) => (x as { q: NonNullable<(typeof questions)[number]['q']> }).q);
-
-    // ── Acesso: turma, disciplina e professor ──
-    const turma = await query(`SELECT school_id FROM classes WHERE id = $1 AND active = true`, [class_id]);
-    if (!turma.rows.length) { res.status(404).json({ message: 'Turma não encontrada.' }); return; }
-    const classSchoolId = turma.rows[0].school_id as string;
-    if (role !== 'super_admin' && classSchoolId !== userSchoolId) {
-      res.status(403).json({ message: 'Você não tem acesso a esta turma.' }); return;
-    }
-    const link = await query(
-      `SELECT csub.teacher_id FROM class_subjects csub
-       JOIN subjects s ON s.id = csub.subject_id AND s.active = true
-       WHERE csub.class_id = $1 AND csub.subject_id = $2`,
-      [class_id, subject_id]
-    );
-    if (!link.rows.length) { res.status(400).json({ message: 'Esta disciplina não faz parte da turma.' }); return; }
-    if (role === 'professor' && !link.rows.some((r) => r.teacher_id === creatorId)) {
-      res.status(403).json({ message: 'Você não leciona esta disciplina nesta turma.' }); return;
-    }
+    const user = req.user!;
+    const act = parseActivity(req.body);
+    const cleanQuestions = parseQuestions(req.body.questions);
+    const classSchoolId = await checkClassSubject(user, act.classId, act.subjectId);
 
     const totalScore = cleanQuestions.reduce((s, q) => s + q.score, 0);
-    const maxScore = Number(max_score) > 0 ? Number(max_score) : totalScore;
+    const maxScore = act.maxScore ?? totalScore;
 
     // ── Gravação: tudo ou nada ──
     const activityId = await withTransaction(async (db) => {
@@ -283,43 +389,98 @@ router.post('/', authorize('professor', 'admin', 'pedagogico', 'super_admin'), a
           activity_type, bimester, max_score, coins_reward, time_limit_minutes, available_from, available_until,
           use_tri, published)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
-        [classSchoolId, class_id, subject_id, creatorId, cleanTitle, instructions || null,
-         activity_type, bim, maxScore, coins, timeLimit,
-         available_from || null, available_until || null, use_tri ?? true, published ?? false]
+        [classSchoolId, act.classId, act.subjectId, user.id, act.title, act.instructions,
+         act.activityType, act.bimester, maxScore, act.coins, act.timeLimit,
+         act.availableFrom, act.availableUntil, act.useTri, act.published]
       );
       const newId = actResult.rows[0].id as string;
-
-      for (let i = 0; i < cleanQuestions.length; i++) {
-        const q = cleanQuestions[i];
-        const qResult = await db.query(
-          `INSERT INTO questions (school_id, creator_id, subject_id, question_type, difficulty,
-            bloom_level, context, command, bncc_skill_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
-                   (SELECT id FROM bncc_skills WHERE UPPER(code) = $9 ORDER BY created_at LIMIT 1))
-           RETURNING id`,
-          [classSchoolId, creatorId, subject_id, q.type, q.difficulty, q.bloom, q.context, q.command, q.bncc]
-        );
-        const questionId = qResult.rows[0].id;
-        for (const alt of q.alternatives) {
-          await db.query(
-            `INSERT INTO question_alternatives (question_id, label, text, is_correct, partial_score, order_index)
-             VALUES ($1,$2,$3,$4,$5,$6)`,
-            [questionId, alt.label, alt.text, alt.is_correct, alt.partial_score, alt.order_index]
-          );
-        }
-        await db.query(
-          `INSERT INTO activity_questions (activity_id, question_id, order_index, score)
-           VALUES ($1,$2,$3,$4)`,
-          [newId, questionId, i, q.score]
-        );
-      }
+      await insertQuestions(db, newId, classSchoolId, user.id, act.subjectId, cleanQuestions);
       return newId;
     });
 
     res.status(201).json({ id: activityId, message: 'Atividade criada com sucesso.' });
   } catch (err) {
+    if (err instanceof HttpError) { res.status(err.status).json({ message: err.message }); return; }
     console.error('POST /atividades:', err);
     res.status(500).json({ message: 'Erro ao criar atividade.' });
+  }
+});
+
+// ── PUT /api/atividades/:id ──────────────────────────────────
+// Sem respostas de alunos: altera tudo, inclusive turma, disciplina e questões.
+// Com respostas: só os dados gerais (título, instruções, tipo, bimestre, prazo, tempo,
+// moedas, publicação) — turma, disciplina, questões e nota máxima ficam como estão,
+// para não mudar a correção de quem já respondeu.
+router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const current = await loadEditableActivity(String(req.params.id), user, 'editar');
+    const locked = current.results > 0;
+
+    const act = parseActivity({
+      ...req.body,
+      // Com respostas, turma e disciplina não mudam
+      ...(locked ? { class_id: current.class_id, subject_id: current.subject_id } : {}),
+    });
+    if (locked && req.body.questions !== undefined) {
+      throw new HttpError(409, `${current.results} aluno(s) já responderam esta expedição: as questões não podem mais ser alteradas.`);
+    }
+    const cleanQuestions = locked ? null : parseQuestions(req.body.questions);
+
+    const changedTarget = act.classId !== current.class_id || act.subjectId !== current.subject_id;
+    const classSchoolId = locked || !changedTarget
+      ? current.school_id
+      : await checkClassSubject(user, act.classId, act.subjectId);
+
+    const maxScore = locked
+      ? Number(current.max_score)
+      : act.maxScore ?? cleanQuestions!.reduce((s, q) => s + q.score, 0);
+
+    await withTransaction(async (db) => {
+      // Confere de novo dentro da transação: um aluno pode ter respondido agora há pouco
+      if (!locked) {
+        const r = await db.query(
+          `SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1`, [current.id]
+        );
+        if (r.rows[0].n > 0) {
+          throw new HttpError(409, 'Um aluno acabou de responder esta expedição. Recarregue a página e tente de novo.');
+        }
+      }
+
+      await db.query(
+        `UPDATE activities SET school_id=$2, class_id=$3, subject_id=$4, title=$5, description=$6,
+           activity_type=$7, bimester=$8, max_score=$9, coins_reward=$10, time_limit_minutes=$11,
+           available_from=$12, available_until=$13, use_tri=$14, published=$15, updated_at=NOW()
+         WHERE id=$1`,
+        [current.id, classSchoolId, act.classId, act.subjectId, act.title, act.instructions,
+         act.activityType, act.bimester, maxScore, act.coins, act.timeLimit,
+         act.availableFrom, act.availableUntil, act.useTri, act.published]
+      );
+
+      if (cleanQuestions) {
+        // Troca as questões: remove as antigas (que só esta expedição usava) e grava as novas
+        const old = await db.query(
+          `DELETE FROM activity_questions WHERE activity_id = $1 RETURNING question_id`, [current.id]
+        );
+        const oldIds = old.rows.map((r) => r.question_id as string);
+        if (oldIds.length) {
+          await db.query(
+            `DELETE FROM questions q
+             WHERE q.id = ANY($1::uuid[])
+               AND NOT EXISTS (SELECT 1 FROM activity_questions aq WHERE aq.question_id = q.id)
+               AND NOT EXISTS (SELECT 1 FROM student_responses sr WHERE sr.question_id = q.id)`,
+            [oldIds]
+          );
+        }
+        await insertQuestions(db, current.id, classSchoolId, user.id, act.subjectId, cleanQuestions);
+      }
+    });
+
+    res.json({ id: current.id, message: 'Expedição atualizada.' });
+  } catch (err) {
+    if (err instanceof HttpError) { res.status(err.status).json({ message: err.message }); return; }
+    console.error('PUT /atividades/:id:', err);
+    res.status(500).json({ message: 'Erro ao salvar a expedição.' });
   }
 });
 
@@ -444,17 +605,7 @@ router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) =
 router.delete('/:id', authorize('professor', 'admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
     const id = String(req.params.id);
-    const { role, id: userId, schoolId } = req.user!;
-
-    const found = await query(`SELECT creator_id, school_id FROM activities WHERE id = $1`, [id]);
-    const act = found.rows[0];
-    if (!act) { res.status(404).json({ message: 'Atividade não encontrada.' }); return; }
-    if (role === 'professor' && act.creator_id !== userId) {
-      res.status(403).json({ message: 'Você só pode excluir expedições criadas por você.' }); return;
-    }
-    if (role === 'admin' && act.school_id !== schoolId) {
-      res.status(403).json({ message: 'Esta expedição é de outra unidade.' }); return;
-    }
+    await loadEditableActivity(id, req.user!, 'excluir');
 
     const usage = await query(
       `SELECT
@@ -477,6 +628,7 @@ router.delete('/:id', authorize('professor', 'admin', 'super_admin'), async (req
     await query(`DELETE FROM activities WHERE id = $1`, [id]);
     res.json({ message: 'Atividade removida.' });
   } catch (err) {
+    if (err instanceof HttpError) { res.status(err.status).json({ message: err.message }); return; }
     console.error('DELETE /atividades/:id:', err);
     res.status(500).json({ message: 'Erro ao remover atividade.' });
   }

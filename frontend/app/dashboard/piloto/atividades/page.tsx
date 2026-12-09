@@ -158,7 +158,7 @@ export default function AtividadesPage() {
                   </span>
                 )}
                 {!readOnly && <>
-                <Link href={`/dashboard/piloto/atividades/nova`}
+                <Link href={`/dashboard/piloto/atividades/${act.id}/editar`} title="Editar expedição"
                   className="text-xs px-3 py-2 rounded-lg font-semibold shrink-0 transition-all duration-150"
                   style={{ background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.5)" }}
                   onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = "rgba(240,192,64,0.15)"; (e.currentTarget as HTMLElement).style.color = "#f0c040"; }}

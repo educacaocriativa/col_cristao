@@ -432,6 +432,72 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
   }
 });
 
+// ── DELETE /api/turmas/:id ───────────────────────────────────
+// Só para turma criada por engano: sem alunos ativos e sem nada lançado
+// (notas, chamadas, diário, expedições, avaliações, posts, materiais, trilhas).
+// Vínculos de configuração (disciplinas, professores, coordenação, cronograma,
+// eventos e comunicados só desta turma) saem junto.
+const TURMA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+router.delete('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const { role, schoolId } = req.user!;
+    const id = String(req.params.id);
+    if (!TURMA_UUID_RE.test(id)) return res.status(404).json({ message: 'Turma não encontrada.' });
+
+    const found = await query(`SELECT id, school_id, full_name FROM classes WHERE id = $1`, [id]);
+    const turma = found.rows[0];
+    if (!turma || (role !== 'super_admin' && turma.school_id !== schoolId)) {
+      return res.status(404).json({ message: 'Turma não encontrada.' });
+    }
+
+    const usage = await query(
+      `SELECT
+         (SELECT COUNT(*) FROM class_students WHERE class_id = $1 AND active = true)::int AS alunos,
+         (SELECT COUNT(*) FROM grades WHERE class_id = $1)::int AS notas,
+         (SELECT COUNT(*) FROM grade_items WHERE class_id = $1)::int AS avaliacoes,
+         (SELECT COUNT(*) FROM attendance WHERE class_id = $1)::int AS chamadas,
+         (SELECT COUNT(*) FROM pedagogical_diary WHERE class_id = $1)::int AS diario,
+         (SELECT COUNT(*) FROM activities WHERE class_id = $1)::int AS expedicoes,
+         (SELECT COUNT(*) FROM social_posts WHERE class_id = $1)::int AS posts,
+         (SELECT COUNT(*) FROM materials WHERE class_id = $1)::int AS materiais,
+         (SELECT COUNT(*) FROM learning_trails WHERE class_id = $1)::int AS trilhas,
+         (SELECT COUNT(*) FROM ai_performance_reports WHERE class_id = $1)::int AS relatorios`,
+      [id]
+    );
+    const u = usage.rows[0];
+    const labels: [keyof typeof u, string][] = [
+      ['alunos', 'aluno(s) matriculado(s)'], ['notas', 'nota(s)'], ['avaliacoes', 'avaliação(ões)'],
+      ['chamadas', 'registro(s) de chamada'], ['diario', 'registro(s) no diário'],
+      ['expedicoes', 'expedição(ões)'], ['posts', 'post(s) no canal'], ['materiais', 'material(is)'],
+      ['trilhas', 'trilha(s)'], ['relatorios', 'relatório(s)'],
+    ];
+    const blockers = labels.filter(([k]) => Number(u[k]) > 0).map(([k, label]) => `${u[k]} ${label}`);
+    if (blockers.length) {
+      return res.status(409).json({
+        message: `Não dá para excluir ${turma.full_name}: ela tem ${blockers.join(', ')}. `
+          + 'Só turmas vazias (criadas por engano) podem ser excluídas.',
+      });
+    }
+
+    await withTransaction(async (db) => {
+      await db.query(`DELETE FROM class_students WHERE class_id = $1`, [id]); // só inativos sobram aqui
+      await db.query(`DELETE FROM class_subjects WHERE class_id = $1`, [id]);
+      await db.query(`DELETE FROM class_pedagogico WHERE class_id = $1`, [id]);
+      await db.query(`DELETE FROM calendar_events WHERE class_id = $1`, [id]);
+      await db.query(`DELETE FROM announcements WHERE class_id = $1`, [id]);
+      await db.query(`DELETE FROM social_blacklist WHERE class_id = $1`, [id]);
+      // class_teachers e schedule_slots saem em cascata
+      await db.query(`DELETE FROM classes WHERE id = $1`, [id]);
+    });
+
+    res.json({ message: `Turma ${turma.full_name} excluída.` });
+  } catch (err) {
+    console.error('DELETE /turmas/:id:', err);
+    res.status(500).json({ message: 'Erro ao excluir turma.' });
+  }
+});
+
 // ── GET /api/turmas/:id ──────────────────────────────────────
 router.get('/:id', async (req: AuthRequest, res) => {
   try {

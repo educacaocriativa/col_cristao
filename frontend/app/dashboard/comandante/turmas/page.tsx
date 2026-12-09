@@ -71,6 +71,7 @@ export default function TurmasAdminPage() {
   const [editing, setEditing]     = useState<Turma | null>(null);
   const [form, setForm]           = useState({ ...EMPTY_FORM });
   const [saving, setSaving]       = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Modal steps: 0=closed, 1=dados turma, 2=disciplinas
   const [modalStep,        setModalStep]        = useState(0);
@@ -222,6 +223,23 @@ export default function TurmasAdminPage() {
   }
 
   function closeCsvModal() { setCsvModal(false); setCsvRows([]); setCsvResults(null); }
+
+  async function handleDelete(t: Turma) {
+    if (t.student_count > 0) {
+      alert(`Não dá para excluir ${t.full_name}: ela tem ${t.student_count} aluno(s). Só turmas vazias (criadas por engano) podem ser excluídas.`);
+      return;
+    }
+    if (!confirm(`Excluir a turma ${t.full_name}?\n\nAs disciplinas, professores e o cronograma ligados a ela também saem. Isso não pode ser desfeito.`)) return;
+    setDeletingId(t.id);
+    try {
+      await turmasApi.remove(t.id);
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao excluir turma.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   function openCreate() {
     setEditing(null);
@@ -386,6 +404,13 @@ export default function TurmasAdminPage() {
                     className="w-8 h-8 rounded-xl flex items-center justify-center text-sm shrink-0"
                     style={{ background: "rgba(240,192,64,0.12)", color: "#f0c040", border: "1px solid rgba(240,192,64,0.2)" }}>
                     ✏️
+                  </button>
+                  {/* Delete button — só turmas vazias (o servidor confere) */}
+                  <button onClick={() => handleDelete(tc)} disabled={deletingId === tc.id}
+                    title="Excluir turma (só turmas vazias, criadas por engano)"
+                    className="w-8 h-8 rounded-xl flex items-center justify-center text-sm shrink-0 disabled:opacity-50"
+                    style={{ background: "rgba(248,113,113,0.1)", color: "#f87171", border: "1px solid rgba(248,113,113,0.2)" }}>
+                    {deletingId === tc.id ? "…" : "🗑️"}
                   </button>
                 </div>
 

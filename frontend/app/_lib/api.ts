@@ -107,6 +107,8 @@ export const turmasApi = {
     api.post(`/api/turmas/${classId}/add-professor`, { user_id: userId, subject_ids }),
   update: (id: string, body: unknown) =>
     api.put(`/api/turmas/${id}`, body),
+  remove: (id: string) =>
+    api.delete(`/api/turmas/${id}`),
   get: (id: string) =>
     api.get(`/api/turmas/${id}`),
   addAluno: (classId: string, userId: string) =>
@@ -169,6 +171,8 @@ export const atividadesApi = {
     api.get(`/api/atividades/${id}`),
   create: (body: unknown) =>
     api.post('/api/atividades', body),
+  update: (id: string, body: unknown) =>
+    api.put(`/api/atividades/${id}`, body),
   submeter: (id: string, body: unknown) =>
     api.post(`/api/atividades/${id}/submeter`, body),
   delete: (id: string) =>

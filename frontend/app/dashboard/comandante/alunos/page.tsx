@@ -28,13 +28,6 @@ const EMPTY_EDIT = {
   father_name: "", father_email: "", father_whatsapp: "",
 };
 
-// Senha inicial (mesma regra do servidor): CÓDIGO@3 primeiros dígitos do CPF, ou CÓDIGO@CC2
-function initialPasswordFor(a: Pick<Aluno, "profile_code" | "cpf">): string | null {
-  if (!a.profile_code) return null;
-  const digits = (a.cpf ?? "").replace(/\D/g, "");
-  return digits.length >= 3 ? `${a.profile_code}@${digits.slice(0, 3)}` : `${a.profile_code}@CC2`;
-}
-
 // "2016-03-15" → "15/03/2016" (sem passar por Date, que erra fuso e formato)
 function formatBirth(v: string | null): string {
   const m = v?.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -248,13 +241,6 @@ export default function AlunosAdminPage() {
     const text = `Acesso ao Colégio Cristão\nE-mail: ${parentResult.email}\nSenha: ${parentResult.password}`;
     try { await navigator.clipboard.writeText(text); alert("Dados de acesso copiados."); }
     catch { alert(text); }
-  }
-
-  async function copyPassword(a: Aluno) {
-    const pwd = initialPasswordFor(a);
-    if (!pwd) { alert("Este aluno não tem código de acesso."); return; }
-    try { await navigator.clipboard.writeText(pwd); } catch { /* sem permissão: só mostra */ }
-    alert(`Senha inicial copiada: ${pwd}\n\nSe o aluno já trocou a senha, esta não funciona mais.`);
   }
 
   // Lista de acessos gerados na importação → CSV para entregar aos alunos
@@ -489,9 +475,6 @@ export default function AlunosAdminPage() {
               {a.profile_code && (
                 <span className="text-xs font-mono hidden md:block shrink-0" style={{ color: "#f0c040" }}>{a.profile_code}</span>
               )}
-              <button onClick={() => copyPassword(a)} title="Copiar senha inicial"
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-sm shrink-0"
-                style={{ background: "rgba(96,165,250,0.1)", color: "#60a5fa" }}>📋</button>
               <ResetPasswordButton userId={a.id} userName={a.name} />
               <button onClick={() => openEdit(a)} title="Editar aluno"
                 className="w-8 h-8 rounded-lg flex items-center justify-center text-sm shrink-0"
