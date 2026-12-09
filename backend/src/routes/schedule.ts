@@ -1,17 +1,60 @@
-import { Router } from 'express';
-import { query } from '../config/database';
+import { Router, Response } from 'express';
+import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
+import { canAccessClass } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
 
-// Faixas de datas por bimestre (2025)
-const BIMESTER_RANGES: Record<number, { start: string; end: string }> = {
-  1: { start: '2025-02-03', end: '2025-04-30' },
-  2: { start: '2025-05-05', end: '2025-07-11' },
-  3: { start: '2025-07-28', end: '2025-09-30' },
-  4: { start: '2025-10-06', end: '2025-12-12' },
-};
+class HttpError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+function sendError(res: Response, err: unknown, fallback: string, tag: string) {
+  if (err instanceof HttpError) { res.status(err.status).json({ message: err.message }); return; }
+  console.error(tag, err);
+  res.status(500).json({ message: fallback });
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_DAY = 6;     // segunda (1) a sábado (6)
+const MAX_PERIOD = 10;
+
+async function requireClass(req: AuthRequest, raw: unknown): Promise<string> {
+  const classId = typeof raw === 'string' ? raw : '';
+  if (!UUID_RE.test(classId)) throw new HttpError(400, 'Turma inválida.');
+  if (!(await canAccessClass(req.user!, classId))) throw new HttpError(404, 'Turma não encontrada.');
+  return classId;
+}
+
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+/**
+ * Faixas de datas dos 4 bimestres, a partir do ano letivo da turma
+ * (início e fim divididos em 4 partes iguais). Sem ano letivo, usa o ano civil atual.
+ */
+async function bimesterRanges(classId: string): Promise<Record<number, { start: string; end: string }>> {
+  const r = await query(
+    `SELECT to_char(ay.start_date, 'YYYY-MM-DD') AS start, to_char(ay.end_date, 'YYYY-MM-DD') AS end
+     FROM classes c LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
+     WHERE c.id = $1`,
+    [classId]
+  );
+  const year = new Date().getFullYear();
+  const startStr = r.rows[0]?.start ?? `${year}-01-01`;
+  const endStr = r.rows[0]?.end ?? `${year}-12-31`;
+  const start = new Date(`${startStr}T12:00:00Z`);
+  const end = new Date(`${endStr}T12:00:00Z`);
+  const totalDays = Math.max(4, Math.round((end.getTime() - start.getTime()) / 86400000) + 1);
+
+  const ranges: Record<number, { start: string; end: string }> = {};
+  for (let b = 1; b <= 4; b++) {
+    const from = new Date(start.getTime() + Math.round(((b - 1) * totalDays) / 4) * 86400000);
+    const to = b === 4 ? end : new Date(start.getTime() + (Math.round((b * totalDays) / 4) - 1) * 86400000);
+    ranges[b] = { start: iso(from), end: iso(to) };
+  }
+  return ranges;
+}
 
 // ── GET /api/schedule/week — aulas do professor na semana ────
 // Precisa vir ANTES de GET / para não conflitar
@@ -31,100 +74,92 @@ router.get('/week', async (req: AuthRequest, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error('GET /schedule/week:', err);
-    res.status(500).json({ message: 'Erro ao buscar agenda semanal.' });
+    sendError(res, err, 'Erro ao buscar agenda semanal.', 'GET /schedule/week:');
   }
 });
 
-// ── GET /api/schedule/frequencia ─────────────────────────────
-// Precisa vir ANTES de GET /:class_id para não ser capturado como parâmetro
-router.get('/frequencia', async (req: AuthRequest, res) => {
+// ── GET /api/schedule/frequencia?class_id=&bimester= ─────────
+router.get('/frequencia', authorize('professor', 'admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
   try {
-    const { class_id, bimester } = req.query;
-    if (!class_id || !bimester) {
-      res.status(400).json({ message: 'class_id e bimester são obrigatórios.' });
-      return;
-    }
+    const classId = await requireClass(req, req.query.class_id);
+    const bimester = Number(req.query.bimester);
+    if (![1, 2, 3, 4].includes(bimester)) throw new HttpError(400, 'Bimestre inválido.');
 
-    const range = BIMESTER_RANGES[Number(bimester)];
-    if (!range) { res.status(400).json({ message: 'Bimestre inválido.' }); return; }
+    const ranges = await bimesterRanges(classId);
+    const range = ranges[bimester];
+    const params = [classId, range.start, range.end];
 
-    // Resumo por disciplina
-    const bySubject = await query(
-      `SELECT
-         a.subject_id,
-         sub.name AS subject_name, sub.color AS subject_color, sub.icon AS subject_icon,
-         u.name  AS teacher_name,
-         COUNT(DISTINCT a.id) AS classes_held,
-         SUM(CASE WHEN ar.status = 'presente'    THEN 1 ELSE 0 END) AS total_presences,
-         SUM(CASE WHEN ar.status = 'falta'        THEN 1 ELSE 0 END) AS total_absences,
-         SUM(CASE WHEN ar.status = 'justificada'  THEN 1 ELSE 0 END) AS total_justified
-       FROM attendance a
-       JOIN subjects sub ON sub.id = a.subject_id
-       LEFT JOIN users u ON u.id = a.teacher_id
-       LEFT JOIN attendance_records ar ON ar.attendance_id = a.id
-       WHERE a.class_id = $1 AND a.date BETWEEN $2 AND $3
-       GROUP BY a.subject_id, sub.name, sub.color, sub.icon, u.name
-       ORDER BY sub.name`,
-      [class_id, range.start, range.end]
-    );
-
-    // Por aluno e disciplina
-    const byStudent = await query(
-      `SELECT
-         ar.student_id,
-         u.name  AS student_name,
-         a.subject_id,
-         SUM(CASE WHEN ar.status = 'presente'    THEN 1 ELSE 0 END) AS presences,
-         SUM(CASE WHEN ar.status = 'falta'        THEN 1 ELSE 0 END) AS absences,
-         SUM(CASE WHEN ar.status = 'justificada'  THEN 1 ELSE 0 END) AS justified,
-         COUNT(*) AS total
-       FROM attendance_records ar
-       JOIN attendance a ON a.id = ar.attendance_id
-       JOIN users u ON u.id = ar.student_id
-       WHERE a.class_id = $1 AND a.date BETWEEN $2 AND $3
-       GROUP BY ar.student_id, u.name, a.subject_id
-       ORDER BY u.name`,
-      [class_id, range.start, range.end]
-    );
-
-    // Total por aluno (todas as disciplinas)
-    const totals = await query(
-      `SELECT
-         ar.student_id,
-         u.name AS student_name,
-         SUM(CASE WHEN ar.status = 'presente'    THEN 1 ELSE 0 END) AS presences,
-         SUM(CASE WHEN ar.status = 'falta'        THEN 1 ELSE 0 END) AS absences,
-         SUM(CASE WHEN ar.status = 'justificada'  THEN 1 ELSE 0 END) AS justified,
-         COUNT(*) AS total
-       FROM attendance_records ar
-       JOIN attendance a ON a.id = ar.attendance_id
-       JOIN users u ON u.id = ar.student_id
-       WHERE a.class_id = $1 AND a.date BETWEEN $2 AND $3
-       GROUP BY ar.student_id, u.name
-       ORDER BY u.name`,
-      [class_id, range.start, range.end]
-    );
+    const [bySubject, byStudent, totals] = await Promise.all([
+      // Resumo por disciplina
+      query(
+        `SELECT
+           a.subject_id,
+           sub.name AS subject_name, sub.color AS subject_color, sub.icon AS subject_icon,
+           MIN(u.name) AS teacher_name,
+           COUNT(DISTINCT a.id)::int AS classes_held,
+           COUNT(ar.id) FILTER (WHERE ar.status = 'presente')::int    AS total_presences,
+           COUNT(ar.id) FILTER (WHERE ar.status = 'falta')::int       AS total_absences,
+           COUNT(ar.id) FILTER (WHERE ar.status = 'justificada')::int AS total_justified
+         FROM attendance a
+         JOIN subjects sub ON sub.id = a.subject_id
+         LEFT JOIN users u ON u.id = a.teacher_id
+         LEFT JOIN attendance_records ar ON ar.attendance_id = a.id
+         WHERE a.class_id = $1 AND a.date BETWEEN $2 AND $3
+         GROUP BY a.subject_id, sub.name, sub.color, sub.icon
+         ORDER BY sub.name`,
+        params
+      ),
+      // Por aluno e disciplina
+      query(
+        `SELECT
+           ar.student_id, u.name AS student_name, a.subject_id,
+           COUNT(*) FILTER (WHERE ar.status = 'presente')::int    AS presences,
+           COUNT(*) FILTER (WHERE ar.status = 'falta')::int       AS absences,
+           COUNT(*) FILTER (WHERE ar.status = 'justificada')::int AS justified,
+           COUNT(*)::int AS total
+         FROM attendance_records ar
+         JOIN attendance a ON a.id = ar.attendance_id
+         JOIN users u ON u.id = ar.student_id
+         WHERE a.class_id = $1 AND a.date BETWEEN $2 AND $3
+         GROUP BY ar.student_id, u.name, a.subject_id
+         ORDER BY u.name`,
+        params
+      ),
+      // Total por aluno (todas as disciplinas)
+      query(
+        `SELECT
+           ar.student_id, u.name AS student_name,
+           COUNT(*) FILTER (WHERE ar.status = 'presente')::int    AS presences,
+           COUNT(*) FILTER (WHERE ar.status = 'falta')::int       AS absences,
+           COUNT(*) FILTER (WHERE ar.status = 'justificada')::int AS justified,
+           COUNT(*)::int AS total
+         FROM attendance_records ar
+         JOIN attendance a ON a.id = ar.attendance_id
+         JOIN users u ON u.id = ar.student_id
+         WHERE a.class_id = $1 AND a.date BETWEEN $2 AND $3
+         GROUP BY ar.student_id, u.name
+         ORDER BY u.name`,
+        params
+      ),
+    ]);
 
     res.json({
-      bimester: Number(bimester),
+      bimester,
       dateRange: range,
+      ranges,
       bySubject: bySubject.rows,
       byStudent: byStudent.rows,
       totals: totals.rows,
     });
   } catch (err) {
-    console.error('GET /schedule/frequencia:', err);
-    res.status(500).json({ message: 'Erro ao buscar frequência.' });
+    sendError(res, err, 'Erro ao buscar frequência.', 'GET /schedule/frequencia:');
   }
 });
 
 // ── GET /api/schedule?class_id=... ───────────────────────────
 router.get('/', async (req: AuthRequest, res) => {
   try {
-    const { class_id } = req.query;
-    if (!class_id) { res.status(400).json({ message: 'class_id obrigatório.' }); return; }
-
+    const classId = await requireClass(req, req.query.class_id);
     const result = await query(
       `SELECT ss.id, ss.day_of_week, ss.period,
               ss.subject_id,
@@ -139,39 +174,70 @@ router.get('/', async (req: AuthRequest, res) => {
        LEFT JOIN users u ON u.id = ss.teacher_id
        WHERE ss.class_id = $1
        ORDER BY ss.day_of_week, ss.period`,
-      [class_id]
+      [classId]
     );
-
     res.json(result.rows);
   } catch (err) {
-    console.error('GET /schedule:', err);
-    res.status(500).json({ message: 'Erro ao buscar cronograma.' });
+    sendError(res, err, 'Erro ao buscar cronograma.', 'GET /schedule:');
   }
 });
 
-// ── POST /api/schedule ────────────────────────────────────────
+// ── POST /api/schedule — substitui a grade da turma ───────────
 router.post('/', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
-    const { class_id, academic_year_id, slots } = req.body;
-    if (!class_id) { res.status(400).json({ message: 'class_id obrigatório.' }); return; }
+    const classId = await requireClass(req, req.body?.class_id);
+    const rawSlots = req.body?.slots;
+    if (!Array.isArray(rawSlots)) throw new HttpError(400, 'Envie a lista de aulas.');
+    if (rawSlots.length > MAX_DAY * MAX_PERIOD) throw new HttpError(400, 'Aulas demais para uma semana.');
 
-    await query(`DELETE FROM schedule_slots WHERE class_id = $1`, [class_id]);
-
-    for (const s of (slots as { subject_id: string; teacher_id?: string; day_of_week: number; period: number }[])) {
-      if (!s.subject_id) continue;
-      await query(
-        `INSERT INTO schedule_slots (class_id, academic_year_id, subject_id, teacher_id, day_of_week, period)
-         VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT (class_id, day_of_week, period)
-         DO UPDATE SET subject_id = EXCLUDED.subject_id, teacher_id = EXCLUDED.teacher_id`,
-        [class_id, academic_year_id || null, s.subject_id, s.teacher_id || null, s.day_of_week, s.period]
-      );
+    // Disciplinas da turma e seus professores
+    const cs = await query(
+      `SELECT subject_id, teacher_id FROM class_subjects WHERE class_id = $1`,
+      [classId]
+    );
+    const teachersBySubject = new Map<string, (string | null)[]>();
+    for (const row of cs.rows) {
+      const list = teachersBySubject.get(row.subject_id) ?? [];
+      list.push(row.teacher_id);
+      teachersBySubject.set(row.subject_id, list);
     }
 
-    res.json({ message: 'Cronograma salvo com sucesso.' });
+    const seen = new Set<string>();
+    const slots: { subject_id: string; teacher_id: string | null; day: number; period: number }[] = [];
+    for (const s of rawSlots as Record<string, unknown>[]) {
+      const day = Number(s?.day_of_week);
+      const period = Number(s?.period);
+      const subjectId = String(s?.subject_id ?? '');
+      if (!Number.isInteger(day) || day < 1 || day > MAX_DAY) throw new HttpError(400, 'Dia da semana inválido.');
+      if (!Number.isInteger(period) || period < 1 || period > MAX_PERIOD) throw new HttpError(400, 'Horário inválido.');
+      const teachers = teachersBySubject.get(subjectId);
+      if (!teachers) throw new HttpError(400, 'Há aula de uma disciplina que não pertence a esta turma.');
+      const key = `${day}-${period}`;
+      if (seen.has(key)) throw new HttpError(400, 'Há duas aulas no mesmo horário.');
+      seen.add(key);
+      // Professor: o informado, se lecionar a disciplina na turma; senão, o cadastrado na turma.
+      const wanted = typeof s?.teacher_id === 'string' ? s.teacher_id : null;
+      const teacherId = wanted && teachers.includes(wanted) ? wanted : (teachers.find((t) => t) ?? null);
+      slots.push({ subject_id: subjectId, teacher_id: teacherId, day, period });
+    }
+
+    const ay = await query(`SELECT academic_year_id FROM classes WHERE id = $1`, [classId]);
+    const academicYearId = ay.rows[0]?.academic_year_id ?? null;
+
+    await withTransaction(async (db) => {
+      await db.query(`DELETE FROM schedule_slots WHERE class_id = $1`, [classId]);
+      for (const s of slots) {
+        await db.query(
+          `INSERT INTO schedule_slots (class_id, academic_year_id, subject_id, teacher_id, day_of_week, period)
+           VALUES ($1,$2,$3,$4,$5,$6)`,
+          [classId, academicYearId, s.subject_id, s.teacher_id, s.day, s.period]
+        );
+      }
+    });
+
+    res.json({ message: 'Cronograma salvo com sucesso.', count: slots.length });
   } catch (err) {
-    console.error('POST /schedule:', err);
-    res.status(500).json({ message: 'Erro ao salvar cronograma.' });
+    sendError(res, err, 'Erro ao salvar cronograma.', 'POST /schedule:');
   }
 });
 

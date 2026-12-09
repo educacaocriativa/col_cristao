@@ -4,27 +4,9 @@ import path from 'path';
 import fs from 'fs';
 import { randomUUID } from 'crypto';
 import { query } from '../config/database';
-import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { verifyToken } from '../config/jwt';
-
-// Auth para download de arquivo: aceita token via header Authorization
-// OU via query string (?token=...). Necessário para abrir PDF em nova aba.
-function authenticateFile(req: AuthRequest, res: Response, next: NextFunction): void {
-  const header = req.headers.authorization;
-  const headerToken = header?.startsWith('Bearer ') ? header.split(' ')[1] : null;
-  const queryToken  = typeof req.query.token === 'string' ? req.query.token : null;
-  const token = headerToken || queryToken;
-  if (!token) {
-    res.status(401).json({ message: 'Token de acesso não fornecido.' });
-    return;
-  }
-  try {
-    req.user = verifyToken(token);
-    next();
-  } catch {
-    res.status(401).json({ message: 'Token inválido ou expirado.' });
-  }
-}
+// authenticateFile: auth para download de arquivo, aceita token via header
+// Authorization OU via ?token= (necessário para abrir PDF em nova aba).
+import { authenticate, authenticateFile, authorize, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 
@@ -482,13 +464,21 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
 // ── GET /:id/file — stream do PDF ───────────────────────────────
 router.get('/:id/file', authenticateFile, async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
+    const id = String(req.params.id);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      return res.status(404).json({ message: 'Livro não encontrado.' });
+    }
+    // Mesma regra da listagem: só abre o arquivo quem pode ver o livro.
+    const visibility = buildVisibleBookConditions(req);
+    if (!visibility) return res.status(404).json({ message: 'Livro não encontrado.' });
+    const { conditions, params } = visibility;
+    params.push(id);
     const result = await query(
       `SELECT b.file_path, b.mime_type, b.name
          FROM books b
          LEFT JOIN book_collections bc ON bc.id = b.collection_id AND bc.deleted_at IS NULL
-        WHERE b.id = $1 AND b.deleted_at IS NULL`,
-      [id]
+        WHERE ${conditions.join(' AND ')} AND b.id = $${params.length}`,
+      params
     );
     if (result.rows.length === 0) {
       return res.status(404).json({ message: 'Livro não encontrado.' });
