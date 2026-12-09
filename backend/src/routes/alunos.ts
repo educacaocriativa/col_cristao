@@ -65,7 +65,9 @@ const ENROLL_SQL =
    ON CONFLICT (class_id, student_id) DO UPDATE SET active = true`;
 
 // ── GET /api/alunos ──────────────────────────────────────────
-router.get('/', authorize('professor', 'admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
+// Ficha completa (CPF, código, contatos): só secretaria e coordenação. O professor
+// vê os alunos das turmas dele por /api/turmas/:id/alunos.
+router.get('/', authorize('admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
   try {
     const { role, schoolId } = req.user!;
     const { class_id, search } = req.query;

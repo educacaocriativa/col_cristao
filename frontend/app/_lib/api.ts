@@ -129,8 +129,6 @@ export const turmasApi = {
     api.post(`/api/turmas/${id}/chamada`, body),
   getNotas: (id: string, params?: Record<string, string>) =>
     api.get(`/api/turmas/${id}/notas${toQuery(params)}`),
-  saveNotas: (id: string, body: unknown) =>
-    api.post(`/api/turmas/${id}/notas`, body),
 };
 
 // Alunos

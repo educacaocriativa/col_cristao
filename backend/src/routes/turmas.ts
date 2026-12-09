@@ -4,6 +4,7 @@ import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { describeLinkIssues, linkTeacherToClass } from '../utils/teacherLinks';
 import { syncBimesterGrades } from '../utils/gradebook';
 import { subjectStyle, titleCaseSubject, uniqueSubjectCode } from '../utils/subjectStyle';
+import { familyClassIds } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -27,11 +28,14 @@ async function awardCoins(userId: string, amount: number, reason: string, refId?
   );
 }
 
+const TURMA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // ── Acesso à turma ───────────────────────────────────────────
 // super_admin: todas · admin/pedagógico: turmas da própria unidade ·
 // professor: só turmas em que dá aula · demais perfis: nenhuma.
 async function classAccess(req: AuthRequest, classId: string): Promise<{ schoolId: string } | null> {
   const { role, schoolId, id: userId } = req.user!;
+  if (!TURMA_UUID_RE.test(String(classId))) return null;
   const r = await query(`SELECT school_id FROM classes WHERE id = $1 AND active = true`, [classId]);
   const turma = r.rows[0];
   if (!turma) return null;
@@ -364,9 +368,12 @@ router.get('/', async (req: AuthRequest, res) => {
         LEFT JOIN class_students cs2 ON cs2.class_id = c.id AND cs2.active = true
         JOIN schools s ON s.id = c.school_id
         WHERE c.school_id = $1 AND c.active = true
+          AND ($2::uuid[] IS NULL OR c.id = ANY($2::uuid[]))
         GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name
         ORDER BY gl.order_index, c.name`;
-      params = [schoolId];
+      // Aluno e responsável: só as turmas do aluno / dos filhos. Admin e coordenação: a unidade toda.
+      const onlyClasses = role === 'aluno' || role === 'pais' ? await familyClassIds(req.user!) : null;
+      params = [schoolId, onlyClasses];
     }
 
     const result = await query(sql, params);
@@ -437,8 +444,6 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
 // (notas, chamadas, diário, expedições, avaliações, posts, materiais, trilhas).
 // Vínculos de configuração (disciplinas, professores, coordenação, cronograma,
 // eventos e comunicados só desta turma) saem junto.
-const TURMA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 router.delete('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
     const { role, schoolId } = req.user!;
@@ -773,9 +778,10 @@ router.post('/:id/chamada', authorize('professor', 'admin', 'super_admin'), asyn
 // ── GET /api/turmas/:id/notas?bimester=&subject_id= ─────────
 router.get('/:id/notas', authorize('professor', 'admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
   try {
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { role, id: userId } = req.user!;
     const { bimester, subject_id } = req.query;
+    if (!(await classAccess(req, id))) return res.status(404).json({ message: 'Turma não encontrada.' });
 
     let sql = `
       SELECT g.student_id, u.name AS student_name,
@@ -1126,34 +1132,6 @@ router.post('/:id/grade-items/:itemId/scores', authorize('professor', 'admin', '
   }
 });
 
-// ── POST /api/turmas/:id/notas ───────────────────────────────
-router.post('/:id/notas', authorize('professor', 'admin', 'super_admin'), async (req: AuthRequest, res) => {
-  try {
-    const { id } = req.params;
-    const { grades, academic_year_id } = req.body;
-    // grades: [{ student_id, subject_id, bimester, score, recovery_score }]
-
-    for (const g of grades as { student_id: string; subject_id: string; bimester: number; score: number; recovery_score?: number }[]) {
-      const finalScore = g.recovery_score != null && g.recovery_score > (g.score ?? 0)
-        ? g.recovery_score
-        : g.score;
-
-      await query(
-        `INSERT INTO grades (student_id, class_id, subject_id, academic_year_id, bimester, score, recovery_score, final_score)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (student_id, class_id, subject_id, academic_year_id, bimester)
-         DO UPDATE SET score = EXCLUDED.score, recovery_score = EXCLUDED.recovery_score, final_score = EXCLUDED.final_score, updated_at = NOW()`,
-        [g.student_id, id, g.subject_id, academic_year_id, g.bimester, g.score, g.recovery_score ?? null, finalScore]
-      );
-    }
-
-    res.json({ message: 'Notas salvas com sucesso.' });
-  } catch (err) {
-    console.error('POST /turmas/:id/notas:', err);
-    res.status(500).json({ message: 'Erro ao salvar notas.' });
-  }
-});
-
 // ── Aluno ↔ turma (só dentro da mesma unidade) ──────────────
 async function findClassAndStudent(req: AuthRequest, studentId: string) {
   const { role, schoolId } = req.user!;
@@ -1209,6 +1187,15 @@ router.post('/:id/remove-aluno', authorize('admin', 'super_admin'), async (req: 
 router.post('/:id/add-pedagogico', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
     const { user_id } = req.body;
+    // Turma e coordenador precisam ser da mesma unidade (e da unidade do admin)
+    const access = await classAccess(req, String(req.params.id));
+    if (!access) return res.status(404).json({ message: 'Turma não encontrada.' });
+    if (!TURMA_UUID_RE.test(String(user_id ?? ''))) return res.status(400).json({ message: 'Coordenador inválido.' });
+    const ped = await query(
+      `SELECT 1 FROM users WHERE id = $1 AND role = 'pedagogico' AND school_id = $2 AND deleted_at IS NULL`,
+      [user_id, access.schoolId]
+    );
+    if (!ped.rows.length) return res.status(404).json({ message: 'Coordenador não encontrado nesta unidade.' });
     await query(
       `INSERT INTO class_pedagogico (class_id, pedagogico_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
       [req.params.id, user_id]
@@ -1219,16 +1206,26 @@ router.post('/:id/add-pedagogico', authorize('admin', 'super_admin'), async (req
     res.status(500).json({ message: 'Erro ao vincular pedagógico.' });
   }
 });
-
-// ── POST /api/turmas/:id/add-subjects — vincula disciplinas à turma ──
 router.post('/:id/add-subjects', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
-    const classId = req.params.id;
+    const classId = String(req.params.id);
     const { subject_ids } = req.body as { subject_ids: string[] };
     if (!Array.isArray(subject_ids) || subject_ids.length === 0) {
       return res.status(400).json({ message: 'Nenhuma disciplina informada.' });
     }
-    for (const sid of subject_ids) {
+    const access = await classAccess(req, classId);
+    if (!access) return res.status(404).json({ message: 'Turma não encontrada.' });
+    // Só disciplinas ativas da mesma unidade da turma
+    const ids = [...new Set(subject_ids.map(String))];
+    if (ids.some((s) => !TURMA_UUID_RE.test(s))) return res.status(400).json({ message: 'Disciplina inválida.' });
+    const valid = await query(
+      `SELECT id FROM subjects WHERE id = ANY($1::uuid[]) AND school_id = $2 AND active = true`,
+      [ids, access.schoolId]
+    );
+    if (valid.rows.length !== ids.length) {
+      return res.status(400).json({ message: 'Alguma disciplina não existe nesta unidade.' });
+    }
+    for (const sid of ids) {
       await query(
         `INSERT INTO class_subjects (class_id, subject_id)
          SELECT $1, $2

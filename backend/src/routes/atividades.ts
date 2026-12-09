@@ -3,6 +3,7 @@ import { PoolClient } from 'pg';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { syncGradesForActivity } from '../utils/gradebook';
+import { familyClassIds } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -86,6 +87,11 @@ router.get('/', async (req: AuthRequest, res) => {
         AND a.published = true`);
       params[0] = userId;
     }
+    // Responsável: só as expedições publicadas das turmas dos filhos
+    if (role === 'pais') {
+      sql = sql.replace('WHERE a.school_id = $1', 'WHERE a.class_id = ANY($1::uuid[]) AND a.published = true');
+      params[0] = await familyClassIds(req.user!);
+    }
 
     if (class_id) { params.push(class_id); sql += ` AND a.class_id = $${params.length}`; }
     if (subject_id) { params.push(subject_id); sql += ` AND a.subject_id = $${params.length}`; }
@@ -108,6 +114,8 @@ router.get('/:id', async (req: AuthRequest, res) => {
     const id = String(req.params.id);
     const { role, id: userId, schoolId } = req.user!;
     const isStudent = role === 'aluno';
+    // Aluno e responsável nunca recebem o gabarito
+    const isFamily = role === 'aluno' || role === 'pais';
     if (!UUID_RE.test(id)) { res.status(404).json({ message: 'Atividade não encontrada.' }); return; }
 
     const ativ = await query(
@@ -124,7 +132,7 @@ router.get('/:id', async (req: AuthRequest, res) => {
     if (!ativ.rows.length) { res.status(404).json({ message: 'Atividade não encontrada.' }); return; }
 
     // Equipe só vê expedições da própria unidade
-    if (!isStudent && role !== 'super_admin' && ativ.rows[0].school_id !== schoolId) {
+    if (!isFamily && role !== 'super_admin' && ativ.rows[0].school_id !== schoolId) {
       res.status(404).json({ message: 'Atividade não encontrada.' });
       return;
     }
@@ -133,6 +141,14 @@ router.get('/:id', async (req: AuthRequest, res) => {
     if (isStudent) {
       const a = ativ.rows[0];
       if (!a.published || !(await studentInActivityClass(userId, a.class_id))) {
+        res.status(404).json({ message: 'Atividade não encontrada.' });
+        return;
+      }
+    }
+    // Responsável só vê expedições publicadas das turmas dos filhos
+    if (role === 'pais') {
+      const a = ativ.rows[0];
+      if (!a.published || !a.class_id || !(await familyClassIds(req.user!)).includes(a.class_id)) {
         res.status(404).json({ message: 'Atividade não encontrada.' });
         return;
       }
@@ -160,7 +176,7 @@ router.get('/:id', async (req: AuthRequest, res) => {
        WHERE aq.activity_id = $1
        GROUP BY q.id, aq.order_index, aq.score
        ORDER BY aq.order_index`,
-      [id, isStudent]
+      [id, isFamily]
     );
 
     // For student: get their previous result if any
@@ -176,7 +192,7 @@ router.get('/:id', async (req: AuthRequest, res) => {
 
     // Para a equipe: quantos alunos já responderam (com respostas, as questões ficam travadas)
     let resultsCount: number | undefined;
-    if (!isStudent) {
+    if (!isFamily) {
       const rc = await query(`SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1`, [id]);
       resultsCount = rc.rows[0].n;
     }
