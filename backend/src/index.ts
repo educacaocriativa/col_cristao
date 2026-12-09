@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import dotenv from 'dotenv';
 import authRoutes from './routes/auth';
 import turmasRoutes from './routes/turmas';
@@ -26,6 +27,15 @@ import provasRoutes from './routes/provas';
 dotenv.config();
 
 const app = express();
+
+// Cabeçalhos de segurança padrão. A API só devolve JSON e arquivos, então:
+// - sem CSP (não há páginas HTML aqui);
+// - arquivos podem ser lidos pelo frontend, que fica em outro endereço.
+app.use(helmet({
+  contentSecurityPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+}));
+app.disable('x-powered-by');
 const PORT = process.env.PORT || 3001;
 
 app.use(cors({
