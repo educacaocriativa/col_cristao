@@ -4,6 +4,7 @@ import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { syncGradesForActivity } from '../utils/gradebook';
 import { familyClassIds } from '../utils/access';
+import { generateQuestions, GenerationError } from '../utils/questionGenerator';
 
 const router = Router();
 router.use(authenticate);
@@ -419,6 +420,74 @@ router.post('/', authorize('professor', 'admin', 'pedagogico', 'super_admin'), a
     if (err instanceof HttpError) { res.status(err.status).json({ message: err.message }); return; }
     console.error('POST /atividades:', err);
     res.status(500).json({ message: 'Erro ao criar atividade.' });
+  }
+});
+
+// ── POST /api/atividades/gerar-questoes ──────────────────────
+// Gera questões com IA para a turma + disciplina escolhidas. Não grava nada:
+// o professor revisa e adiciona as que quiser à expedição.
+const AI_LIMIT_PER_HOUR = 30;
+const SEGMENT_LABEL: Record<string, string> = {
+  infantil: 'Educação Infantil', fundamental_i: 'Ensino Fundamental I', fundamental_ii: 'Ensino Fundamental II', medio: 'Ensino Médio',
+};
+const aiUsage = new Map<string, number[]>(); // userId → horários das gerações (memória)
+
+router.post('/gerar-questoes', authorize('professor', 'admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const topic = typeof req.body.topic === 'string' ? req.body.topic.trim() : '';
+    if (topic.length < 3) throw new HttpError(400, 'Descreva o tema (pelo menos 3 letras).');
+    if (topic.length > 500) throw new HttpError(400, 'O tema pode ter no máximo 500 caracteres.');
+    const quantity = Number(req.body.quantity ?? 5);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) throw new HttpError(400, 'Escolha de 1 a 10 questões.');
+    const classId = String(req.body.class_id ?? ''), subjectId = String(req.body.subject_id ?? '');
+    if (!UUID_RE.test(classId) || !UUID_RE.test(subjectId)) throw new HttpError(400, 'Escolha a turma e a disciplina antes de gerar.');
+    await checkClassSubject(user, classId, subjectId);
+
+    // Limite por pessoa, para controlar o custo
+    const now = Date.now();
+    const recent = (aiUsage.get(user.id) ?? []).filter((t) => now - t < 3600_000);
+    if (recent.length >= AI_LIMIT_PER_HOUR) {
+      throw new HttpError(429, `Você já gerou ${AI_LIMIT_PER_HOUR} vezes na última hora. Tente de novo mais tarde.`);
+    }
+
+    const info = await query(
+      `SELECT s.name AS subject_name, gl.name AS grade_name, gl.segment
+       FROM classes c
+       JOIN grade_levels gl ON gl.id = c.grade_level_id
+       JOIN subjects s ON s.id = $2
+       WHERE c.id = $1`,
+      [classId, subjectId]
+    );
+    const row = info.rows[0];
+    if (!row) throw new HttpError(404, 'Turma não encontrada.');
+
+    // Habilidades BNCC cadastradas para o ano (e, se der, a área) — vão como referência
+    const hints = await query(
+      `SELECT code, description FROM bncc_skills
+       WHERE grade_level ILIKE $1
+         AND (LOWER(subject_area) = LOWER($2) OR LOWER(component) = LOWER($2))
+       ORDER BY code LIMIT 60`,
+      [row.grade_name, row.subject_name]
+    ).catch(() => ({ rows: [] as { code: string; description: string }[] }));
+
+    recent.push(now);
+    aiUsage.set(user.id, recent);
+
+    const questions = await generateQuestions({
+      topic, quantity,
+      subjectName: row.subject_name,
+      gradeName: row.grade_name,
+      segment: SEGMENT_LABEL[row.segment as string] ?? null,
+      bnccHints: hints.rows,
+    });
+    res.json({ questions });
+  } catch (err) {
+    if (err instanceof HttpError || err instanceof GenerationError) {
+      res.status(err.status).json({ message: err.message }); return;
+    }
+    console.error('POST /atividades/gerar-questoes:', err);
+    res.status(500).json({ message: 'Erro ao gerar questões.' });
   }
 });
 

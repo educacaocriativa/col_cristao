@@ -118,64 +118,45 @@ function blankQuestion(): DraftQuestion {
   };
 }
 
-// ── Mock AI suggestions ────────────────────────────────────────────────────────
+// ── Geração com IA (backend → Claude) ─────────────────────────────────────────
 
-async function fetchAISuggestions(topic: string, subjectName: string): Promise<DraftQuestion[]> {
-  await new Promise((r) => setTimeout(r, 2200));
-  return [
-    {
-      ...blankQuestion(),
-      id: `ai_mc_${Date.now()}`,
-      type: "multipla_escolha",
-      difficulty: "medio",
-      bloomLevel: "Compreensão",
-      bnccCode: "EF04MA01",
-      command: `Qual das afirmações sobre "${topic}" está correta?`,
-      context: `Analise os conceitos de ${subjectName} relacionados ao tema "${topic}".`,
-      score: 10,
-      alternatives: [
-        { id: "a", label: "A", text: `A definição correta de ${topic}`, isCorrect: true,  partialScore: 1.0 },
-        { id: "b", label: "B", text: `Uma interpretação parcial de ${topic}`,   isCorrect: false, partialScore: 0.5  },
-        { id: "c", label: "C", text: `Uma concepção alternativa de ${topic}`,  isCorrect: false, partialScore: 0.25 },
-        { id: "d", label: "D", text: `Uma afirmação incorreta sobre ${topic}`,  isCorrect: false, partialScore: 0.0  },
-      ],
-      matchPairs: [], dragContext: "", dragWords: "", dragOrder: "",
-    },
-    {
-      ...blankQuestion(),
-      id: `ai_vf_${Date.now()}`,
-      type: "verdadeiro_falso",
-      difficulty: "facil",
-      bloomLevel: "Conhecimento",
-      bnccCode: "EF04MA02",
-      command: `É correto afirmar que "${topic}" é um conceito fundamental em ${subjectName}.`,
-      context: "",
-      score: 10,
-      alternatives: [
-        { id: "v", label: "V", text: "Verdadeiro", isCorrect: true,  partialScore: 1.0 },
-        { id: "f", label: "F", text: "Falso",      isCorrect: false, partialScore: 0.0 },
-      ],
-      matchPairs: [], dragContext: "", dragWords: "", dragOrder: "",
-    },
-    {
-      ...blankQuestion(),
-      id: `ai_ligar_${Date.now()}`,
-      type: "ligar",
-      difficulty: "medio",
-      bloomLevel: "Análise",
-      bnccCode: "EF04MA03",
-      command: `Ligue cada conceito relacionado a "${topic}" com sua definição:`,
-      context: "",
-      score: 10,
-      alternatives: [],
-      matchPairs: [
-        { id: "p1", left: `Conceito A de ${topic}`, right: "Definição correspondente A" },
-        { id: "p2", left: `Conceito B de ${topic}`, right: "Definição correspondente B" },
-        { id: "p3", left: `Conceito C de ${topic}`, right: "Definição correspondente C" },
-      ],
-      dragContext: "", dragWords: "", dragOrder: "",
-    },
-  ];
+interface GeneratedQuestion {
+  type: "multipla_escolha" | "verdadeiro_falso";
+  difficulty: Difficulty;
+  bloom_level: string;
+  bncc_code: string | null;
+  context: string | null;
+  command: string;
+  alternatives: { text: string; is_correct: boolean; partial_score: number }[];
+}
+
+/** Pede ao servidor questões geradas por IA para a turma e disciplina escolhidas. */
+async function fetchAISuggestions(
+  params: { topic: string; quantity: number; classId: string; subjectId: string },
+): Promise<DraftQuestion[]> {
+  const res = await atividadesApi.gerarQuestoes({
+    topic: params.topic, quantity: params.quantity, class_id: params.classId, subject_id: params.subjectId,
+  }) as { questions: GeneratedQuestion[] };
+  const stamp = Date.now();
+  return res.questions.map((q, i) => ({
+    ...blankQuestion(),
+    id: `ai_${stamp}_${i}`,
+    type: q.type,
+    difficulty: q.difficulty,
+    bloomLevel: q.bloom_level,
+    bnccCode: q.bncc_code ?? "",
+    context: q.context ?? "",
+    command: q.command,
+    score: 10,
+    alternatives: q.alternatives.map((a, j) => ({
+      id: `${stamp}_${i}_${j}`,
+      label: q.type === "verdadeiro_falso" ? (j === 0 ? "V" : "F") : String.fromCharCode(65 + j),
+      text: a.text,
+      isCorrect: a.is_correct,
+      partialScore: a.is_correct ? 1 : a.partial_score,
+    })),
+    matchPairs: [],
+  }));
 }
 
 // ── Expedição salva → rascunho do formulário (modo edição) ─────────────────────
@@ -303,6 +284,8 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
   const [aiOpen,    setAiOpen]    = useState(false);
   const [aiTopic,   setAiTopic]   = useState("");
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiQuantity, setAiQuantity] = useState(5);
+  const [aiError,   setAiError]   = useState<string | null>(null);
   const [aiResults, setAiResults] = useState<DraftQuestion[]>([]);
 
   const allSubjects = useMemo(() =>
@@ -425,12 +408,20 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
 
   // ── AI generation ────────────────────────────────────────
   async function handleAIGenerate() {
-    if (!aiTopic.trim()) return;
+    if (!aiTopic.trim() || aiLoading) return;
     setAiLoading(true);
+    setAiError(null);
     setAiResults([]);
-    const results = await fetchAISuggestions(aiTopic, subject.name);
-    setAiResults(results.filter((r) => SUPPORTED_Q_TYPES.includes(r.type)));
-    setAiLoading(false);
+    try {
+      const results = await fetchAISuggestions({
+        topic: aiTopic.trim(), quantity: aiQuantity, classId: draft.classId, subjectId: draft.subjectId,
+      });
+      setAiResults(results.filter((r) => SUPPORTED_Q_TYPES.includes(r.type)));
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "Não foi possível gerar as questões.");
+    } finally {
+      setAiLoading(false);
+    }
   }
   function addAISuggestion(q: DraftQuestion) {
     setQuestions((prev) => [...prev, { ...q, id: `q_${Date.now()}` }]);
@@ -721,10 +712,10 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                 style={{ background: "rgba(240,192,64,0.1)", color: "#f0c040", border: "1px solid rgba(240,192,64,0.25)" }}>
                 + Questão Manual
               </button>
-              <button onClick={() => { setAiOpen(true); setAiResults([]); setAiTopic(""); }}
+              <button onClick={() => { setAiOpen(true); setAiResults([]); setAiTopic(""); setAiError(null); }}
                 className="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold transition-all duration-150"
                 style={{ background: "rgba(139,92,246,0.12)", color: "#a78bfa", border: "1px solid rgba(139,92,246,0.3)" }}>
-                ✨ Gerar com IA (Gemini)
+                ✨ Gerar com IA
               </button>
               </>}
 
@@ -783,10 +774,10 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                   <div className="flex items-center justify-between">
                     <div>
                       <h2 className="text-base font-bold text-white flex items-center gap-2">
-                        ✨ Gerador com IA — Gemini
+                        ✨ Gerador com IA
                       </h2>
                       <p className="text-xs mt-0.5" style={{ color: "rgba(139,92,246,0.8)" }}>
-                        Descreva o tópico e a IA criará questões com TRI, Bloom's e BNCC
+                        Descreva o tema e a IA sugere questões para {subject.name} — revise antes de adicionar
                       </p>
                     </div>
                     <button onClick={() => setAiOpen(false)}
@@ -807,9 +798,28 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                         value={aiTopic}
                         onChange={(e) => setAiTopic(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") handleAIGenerate(); }}
+                        maxLength={500}
                         className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
                         style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(139,92,246,0.3)" }}
                       />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>
+                        Quantas questões
+                      </label>
+                      <div className="flex gap-2">
+                        {[3, 5, 8, 10].map((n) => (
+                          <button key={n} onClick={() => setAiQuantity(n)} disabled={aiLoading}
+                            className="flex-1 py-2 rounded-lg text-xs font-bold transition-all duration-150"
+                            style={{
+                              background: aiQuantity === n ? "rgba(139,92,246,0.3)" : "rgba(255,255,255,0.05)",
+                              color: aiQuantity === n ? "#c4b5fd" : "rgba(255,255,255,0.45)",
+                              border: `1px solid ${aiQuantity === n ? "rgba(139,92,246,0.5)" : "rgba(255,255,255,0.08)"}`,
+                            }}>
+                            {n}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <button onClick={handleAIGenerate} disabled={!aiTopic.trim() || aiLoading}
                       className="w-full py-3 rounded-xl font-bold text-sm transition-all duration-200 flex items-center justify-center gap-2"
@@ -823,7 +833,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                       {aiLoading ? (
                         <>
                           <span className="animate-spin text-lg">⚙️</span>
-                          Gerando questões com Gemini...
+                          Gerando questões…
                         </>
                       ) : "✨ Gerar Questões"}
                     </button>
@@ -835,10 +845,17 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                         style={{ background: "rgba(139,92,246,0.15)" }}>
                         🤖
                       </div>
-                      <p className="text-sm font-semibold text-white">Gemini está pensando...</p>
+                      <p className="text-sm font-semibold text-white">A IA está criando as questões…</p>
                       <p className="text-xs text-center" style={{ color: "rgba(255,255,255,0.35)" }}>
-                        Analisando BNCC, aplicando Bloom's Taxonomy<br />e calculando parâmetros TRI
+                        Costuma levar de 15 a 40 segundos
                       </p>
+                    </div>
+                  )}
+
+                  {aiError && !aiLoading && (
+                    <div className="px-4 py-3 rounded-xl text-xs"
+                      style={{ background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", color: "#fca5a5" }}>
+                      {aiError}
                     </div>
                   )}
 
@@ -860,10 +877,12 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                                 style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.45)" }}>
                                 {q.bloomLevel}
                               </span>
+                              {q.bnccCode && (
                               <span className="text-xs px-2 py-0.5 rounded-full"
                                 style={{ background: "rgba(96,165,250,0.1)", color: "#60a5fa" }}>
                                 {q.bnccCode}
                               </span>
+                              )}
                               <span className="ml-auto text-xs font-bold" style={{ color: "#f0c040" }}>
                                 {q.score} pts
                               </span>
@@ -875,7 +894,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                               </p>
                             )}
                             <p className="text-sm font-semibold text-white mb-3">{q.command}</p>
-                            {q.type === "multipla_escolha" && (
+                            {(q.type === "multipla_escolha" || q.type === "verdadeiro_falso") && (
                               <div className="space-y-1">
                                 {q.alternatives.map((a) => (
                                   <div key={a.id} className="flex items-center gap-2 text-xs">
@@ -1237,7 +1256,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                       style={{ background: "rgba(240,192,64,0.15)", color: "#f0c040", border: "1px solid rgba(240,192,64,0.3)" }}>
                       + Manual
                     </button>
-                    <button onClick={() => { setAiOpen(true); setAiResults([]); setAiTopic(""); }}
+                    <button onClick={() => { setAiOpen(true); setAiResults([]); setAiTopic(""); setAiError(null); }}
                       className="px-5 py-3 rounded-xl font-bold text-sm"
                       style={{ background: "rgba(139,92,246,0.15)", color: "#a78bfa", border: "1px solid rgba(139,92,246,0.3)" }}>
                       ✨ Gerar com IA

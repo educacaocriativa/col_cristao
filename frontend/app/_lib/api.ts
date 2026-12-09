@@ -171,6 +171,8 @@ export const atividadesApi = {
     api.post('/api/atividades', body),
   update: (id: string, body: unknown) =>
     api.put(`/api/atividades/${id}`, body),
+  gerarQuestoes: (body: unknown) =>
+    api.post('/api/atividades/gerar-questoes', body),
   submeter: (id: string, body: unknown) =>
     api.post(`/api/atividades/${id}/submeter`, body),
   delete: (id: string) =>
