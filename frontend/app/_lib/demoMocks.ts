@@ -119,6 +119,37 @@ const DEMO_TURMAS = TEACHER_CLASSES.map((t) => ({
   }],
 }));
 
+// ── Agenda da semana do professor (mesmo formato do GET /api/schedule/week) ──
+const DEMO_WEEK_SLOTS = TEACHER_CLASSES.flatMap((t, i) =>
+  [1, 2, 3, 4, 5]
+    .filter((day) => (day + i) % 2 === 0 || day === 5)
+    .map((day) => ({
+      day_of_week:   day,
+      period:        i + 1,
+      subject_id:    t.subjectId,
+      subject_name:  t.subjectName,
+      subject_color: t.subjectColor,
+      subject_icon:  t.subjectIcon,
+      class_id:      t.id,
+      class_name:    t.name,
+    }))
+);
+
+// ── Boletim do filho/aluno (mesmo formato do GET /api/alunos/:id/notas) ──
+const DEMO_STUDENT_GRADES = [
+  { subject_id: "s1", subject_name: "Matemática", subject_color: "#3b82f6", scores: [72, 78] },
+  { subject_id: "s2", subject_name: "Português",  subject_color: "#8b5cf6", scores: [85, 88] },
+  { subject_id: "s3", subject_name: "Ciências",   subject_color: "#10b981", scores: [90, 86] },
+  { subject_id: "s4", subject_name: "História",   subject_color: "#f59e0b", scores: [64, 70] },
+].flatMap((s) => s.scores.map((score, i) => ({
+  bimester:      i + 1,
+  score,
+  final_score:   score,
+  subject_id:    s.subject_id,
+  subject_name:  s.subject_name,
+  subject_color: s.subject_color,
+})));
+
 // ── Alunos (flatten CLASS_STUDENTS) ──────────────────────────
 const DEMO_ALUNOS = Object.entries(CLASS_STUDENTS).flatMap(([classId, students]) =>
   students.map((s) => {
@@ -352,7 +383,7 @@ export function getDemoMockFor(path: string): any {
   // Alunos
   if (pathOnly === "/api/alunos")          return DEMO_ALUNOS;
   if (pathOnly === "/api/alunos/filhos")   return [DEMO_ALUNOS[0]];
-  if (/^\/api\/alunos\/[^/]+\/notas$/.test(pathOnly))      return DEMO_ALUNOS[0] ? CLASS_GRADES["t1"] ?? [] : [];
+  if (/^\/api\/alunos\/[^/]+\/notas$/.test(pathOnly))      return DEMO_STUDENT_GRADES;
   if (/^\/api\/alunos\/[^/]+\/frequencia$/.test(pathOnly)) return [];
   if (/^\/api\/alunos\/[^/]+\/disciplinas$/.test(pathOnly)) return [];
   if (/^\/api\/alunos\/[^/]+\/atividades$/.test(pathOnly)) return DEMO_ATIVIDADES;
@@ -390,9 +421,8 @@ export function getDemoMockFor(path: string): any {
   if (pathOnly === "/api/calendar") return DEMO_CALENDAR;
 
   // Schedule
-  if (pathOnly === "/api/schedule" || pathOnly === "/api/schedule/week") {
-    return { slots: [], academic_year_id: null };
-  }
+  if (pathOnly === "/api/schedule/week") return DEMO_WEEK_SLOTS;
+  if (pathOnly === "/api/schedule") return { slots: [], academic_year_id: null };
   if (pathOnly === "/api/schedule/frequencia") return [];
 
   // Relatórios
