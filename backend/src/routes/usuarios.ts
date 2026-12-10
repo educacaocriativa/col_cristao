@@ -249,8 +249,8 @@ router.put('/:id', async (req: AuthRequest, res) => {
     if (active !== undefined) { params.push(active === true); updates.push(`active = $${params.length}`); }
     if (password) {
       // Senha definida por outra pessoa é provisória: a equipe troca no próximo acesso
-      params.push(await bcrypt.hash(password, 10)); updates.push(`password_hash = ${params.length}`);
-      if (target.id !== req.user!.id) { params.push(mustChangeOnFirstAccess(target.role)); updates.push(`must_change_password = ${params.length}`); }
+      params.push(await bcrypt.hash(password, 10)); updates.push(`password_hash = $${params.length}`);
+      if (target.id !== req.user!.id) { params.push(mustChangeOnFirstAccess(target.role)); updates.push(`must_change_password = $${params.length}`); }
     }
 
     if (!updates.length) { res.status(400).json({ message: 'Nenhum campo para atualizar.' }); return; }
