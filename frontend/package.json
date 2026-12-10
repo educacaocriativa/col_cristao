@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "unset __NEXT_PRIVATE_STANDALONE_CONFIG; next dev --webpack",
-    "build": "unset __NEXT_PRIVATE_STANDALONE_CONFIG; next build --webpack",
+    "dev": "node scripts/next.mjs dev --webpack",
+    "build": "node scripts/next.mjs build --webpack",
     "start": "next start",
     "lint": "eslint"
   },
