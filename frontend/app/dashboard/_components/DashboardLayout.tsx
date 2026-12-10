@@ -34,6 +34,16 @@ export default function DashboardLayout({
   const [user, setUser]           = useState<AuthUser | null>(null);
   const [impersonating, setImpersonating] = useState(false);
   const [originalUser, setOriginalUser]   = useState<AuthUser | null>(null);
+  // Celular: menu lateral em gaveta. Fecha ao trocar de tela e com Esc.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPath, setMenuPath] = useState(pathname);
+  if (menuPath !== pathname) { setMenuPath(pathname); setMenuOpen(false); }
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
 
   useEffect(() => {
     const stored = getStoredUser();
@@ -115,8 +125,10 @@ export default function DashboardLayout({
         userName={user.name}
         schoolName={user.schoolName}
         avatarInitials={getInitials(user.name)}
+        mobileOpen={menuOpen}
+        onClose={() => setMenuOpen(false)}
       />
-      <div className="flex flex-col flex-1 overflow-hidden">
+      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         {impersonating && (
           <div className="flex items-center justify-between px-4 py-2 shrink-0"
             style={{ background: "rgba(248,113,113,0.15)", borderBottom: "1px solid rgba(248,113,113,0.3)" }}>
@@ -135,6 +147,8 @@ export default function DashboardLayout({
           title={pageInfo.title}
           subtitle={pageInfo.subtitle}
           notificationsCount={notificationsCount}
+          onMenuClick={() => setMenuOpen(true)}
+          menuOpen={menuOpen}
         />
         <main
           className="flex-1 overflow-y-auto"

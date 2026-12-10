@@ -6,14 +6,17 @@ interface TopBarProps {
   title: string;
   subtitle?: string;
   notificationsCount?: number;
+  /** Celular: abre o menu lateral (gaveta) */
+  onMenuClick?: () => void;
+  menuOpen?: boolean;
 }
 
-export default function TopBar({ title, subtitle, notificationsCount = 0 }: TopBarProps) {
+export default function TopBar({ title, subtitle, notificationsCount = 0, onMenuClick, menuOpen = false }: TopBarProps) {
   const [showNotifications, setShowNotifications] = useState(false);
 
   return (
     <header
-      className="flex items-center justify-between px-6 py-4 shrink-0 relative"
+      className="flex items-center justify-between gap-3 px-4 md:px-6 py-3 md:py-4 shrink-0 relative"
       style={{
         background: "rgba(10,22,56,0.8)",
         backdropFilter: "blur(12px)",
@@ -21,23 +24,37 @@ export default function TopBar({ title, subtitle, notificationsCount = 0 }: TopB
         zIndex: 40,
       }}
     >
+      {/* Menu (só no celular) */}
+      {onMenuClick && (
+        <button
+          onClick={onMenuClick}
+          className="md:hidden w-10 h-10 -ml-1 rounded-xl flex items-center justify-center text-xl shrink-0"
+          style={{ background: "rgba(255,255,255,0.06)", color: "#f0c040" }}
+          aria-label="Abrir menu"
+          aria-expanded={menuOpen}
+          aria-controls="menu-principal"
+        >
+          ☰
+        </button>
+      )}
+
       {/* Title */}
-      <div>
+      <div className="min-w-0 flex-1">
         <h1
-          className="text-lg font-bold"
+          className="text-base md:text-lg font-bold truncate"
           style={{ color: "#ffffff", fontFamily: "'Space Grotesk', sans-serif" }}
         >
           {title}
         </h1>
         {subtitle && (
-          <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
+          <p className="text-xs mt-0.5 truncate" style={{ color: "rgba(255,255,255,0.4)" }}>
             {subtitle}
           </p>
         )}
       </div>
 
       {/* Actions */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 shrink-0">
         {/* Search */}
         <button
           className="w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-150"

@@ -18,6 +18,9 @@ interface SidebarNavProps {
   userName: string;
   schoolName?: string;
   avatarInitials: string;
+  /** Celular: a gaveta está aberta? (no computador o menu fica sempre visível) */
+  mobileOpen?: boolean;
+  onClose?: () => void;
 }
 
 export default function SidebarNav({
@@ -26,6 +29,8 @@ export default function SidebarNav({
   userName,
   schoolName,
   avatarInitials,
+  mobileOpen = false,
+  onClose,
 }: SidebarNavProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -42,8 +47,15 @@ export default function SidebarNav({
   }
 
   return (
+    <>
+    {/* Fundo escuro atrás da gaveta (só no celular) */}
+    {mobileOpen && (
+      <div className="md:hidden fixed inset-0 z-[60] bg-black/60" onClick={onClose} aria-hidden />
+    )}
     <aside
-      className="flex flex-col h-full w-64 shrink-0"
+      id="menu-principal"
+      aria-label="Menu principal"
+      className={`flex flex-col h-full w-64 max-w-[85vw] shrink-0 fixed inset-y-0 left-0 z-[70] transition-transform duration-200 md:static md:z-auto md:translate-x-0 ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`}
       style={{
         background: "linear-gradient(180deg, #0a1638 0%, #0d1f4a 100%)",
         borderRight: "1px solid rgba(240,192,64,0.12)",
@@ -99,6 +111,7 @@ export default function SidebarNav({
             <Link
               key={item.href}
               href={item.href}
+              onClick={onClose}
               className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-150 group relative"
               style={{
                 background: isActive ? "rgba(240,192,64,0.12)" : "transparent",
@@ -129,7 +142,7 @@ export default function SidebarNav({
 
       {/* Conta + Logout */}
       <div className="px-3 pb-5" style={{ borderTop: "1px solid rgba(240,192,64,0.08)" }}>
-        <Link href="/trocar-senha"
+        <Link href="/trocar-senha" onClick={onClose}
           className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors duration-150 mt-3 hover:bg-white/5"
           style={{ color: "rgba(255,255,255,0.45)" }}>
           <span className="text-lg">🔒</span>
@@ -153,5 +166,6 @@ export default function SidebarNav({
         </button>
       </div>
     </aside>
+    </>
   );
 }
