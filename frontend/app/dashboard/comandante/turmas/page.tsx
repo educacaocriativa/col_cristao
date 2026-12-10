@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "../../../_lib/useQuery";
 import { alunosApi, turmasApi, schoolsApi, subjectsApi } from "../../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 const SHIFT_LABEL: Record<string, string> = {
   manha: "Manhã", tarde: "Tarde", noturno: "Noturno", integral: "Integral",
@@ -89,6 +90,12 @@ export default function TurmasAdminPage() {
   const { data: turmas, loading, refetch } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
   );
+  // Turmas desativadas (arquivadas): ficam fora da lista principal
+  const [showInactive, setShowInactive] = useState(false);
+  const [statusId, setStatusId] = useState<string | null>(null);
+  const { data: inactiveTurmas, refetch: refetchInactive } = useQuery<Turma[]>(
+    () => turmasApi.list({ inativas: "1" }) as Promise<Turma[]>, []
+  );
   const { data: gradeLevels } = useQuery<GradeLevel[]>(
     () => schoolsApi.gradeLevels() as Promise<GradeLevel[]>, []
   );
@@ -96,7 +103,7 @@ export default function TurmasAdminPage() {
     () => subjectsApi.list() as Promise<Subject[]>, []
   );
 
-  const list = (turmas ?? []).filter((t) =>
+  const list = ((showInactive ? inactiveTurmas : turmas) ?? []).filter((t) =>
     t.full_name.toLowerCase().includes(search.toLowerCase()) ||
     t.grade_level_name.toLowerCase().includes(search.toLowerCase())
   );
@@ -171,7 +178,7 @@ export default function TurmasAdminPage() {
       const lines = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
         .map((l, i) => ({ text: l, num: i + 1 }))
         .filter(l => l.text.trim() && !l.text.trim().startsWith('#'));
-      if (lines.length < 2) { alert('Arquivo CSV vazio ou sem dados.'); return; }
+      if (lines.length < 2) { notify('Arquivo CSV vazio ou sem dados.'); return; }
       const delim = detectDelimiter(lines[0].text);
       const headers = parseCsvLine(lines[0].text, delim).map(h => h.toLowerCase().trim().replace(/^\uFEFF/, ''));
       const rows = lines.slice(1).map(({ text: line, num }) => {
@@ -216,7 +223,7 @@ export default function TurmasAdminPage() {
       setCsvResults([...results, ...ignoredResults].sort((a, b) => (a.lines[0] ?? 0) - (b.lines[0] ?? 0)));
       if (res.successCount > 0) refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro na importação.');
+      notify(err instanceof Error ? err.message : 'Erro na importação.');
     } finally {
       setCsvImporting(false);
     }
@@ -226,7 +233,7 @@ export default function TurmasAdminPage() {
 
   async function handleDelete(t: Turma) {
     if (t.student_count > 0) {
-      alert(`Não dá para excluir ${t.full_name}: ela tem ${t.student_count} aluno(s). Só turmas vazias (criadas por engano) podem ser excluídas.`);
+      notify(`Não dá para excluir ${t.full_name}: ela tem ${t.student_count} aluno(s). Só turmas vazias (criadas por engano) podem ser excluídas. Para tirar a turma das listas e guardar o histórico, use Desativar (📦).`);
       return;
     }
     if (!confirm(`Excluir a turma ${t.full_name}?\n\nAs disciplinas, professores e o cronograma ligados a ela também saem. Isso não pode ser desfeito.`)) return;
@@ -235,9 +242,27 @@ export default function TurmasAdminPage() {
       await turmasApi.remove(t.id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao excluir turma.");
+      notify(err instanceof Error ? err.message : "Erro ao excluir turma.");
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function handleStatus(t: Turma, active: boolean) {
+    const msg = active
+      ? `Reativar a turma ${t.full_name}?\n\nEla volta para as listas e para as telas de professores, alunos e responsáveis.`
+      : `Desativar a turma ${t.full_name}?\n\nEla sai das listas e das telas de professores, alunos e responsáveis. Nada é apagado: alunos, notas, chamadas, diário e expedições ficam guardados, e você pode reativar depois em "Turmas desativadas".`;
+    if (!confirm(msg)) return;
+    setStatusId(t.id);
+    try {
+      const r = await turmasApi.setStatus(t.id, active) as { message?: string };
+      notify(r?.message ?? (active ? "Turma reativada." : "Turma desativada."), "success");
+      refetch();
+      refetchInactive();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao alterar a situação da turma.");
+    } finally {
+      setStatusId(null);
     }
   }
 
@@ -288,7 +313,7 @@ export default function TurmasAdminPage() {
         refetch();
       }
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar turma.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar turma.");
     } finally {
       setSaving(false);
     }
@@ -312,7 +337,7 @@ export default function TurmasAdminPage() {
   return (
     <div className="p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>
             Turmas
@@ -362,6 +387,22 @@ export default function TurmasAdminPage() {
         />
       </div>
 
+      {/* Alternar entre turmas ativas e desativadas */}
+      {(showInactive || (inactiveTurmas?.length ?? 0) > 0) && (
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          {showInactive ? (
+            <p className="text-sm font-semibold" style={{ color: "rgba(255,255,255,0.7)" }}>
+              📦 Turmas desativadas: nada foi apagado. Reative para voltarem às listas.
+            </p>
+          ) : <span />}
+          <button onClick={() => setShowInactive((v) => !v)}
+            className="px-3 py-2 rounded-xl text-xs font-semibold"
+            style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.75)", border: "1px solid rgba(255,255,255,0.12)" }}>
+            {showInactive ? "← Voltar às turmas ativas" : `📦 Turmas desativadas (${inactiveTurmas?.length ?? 0})`}
+          </button>
+        </div>
+      )}
+
       {/* List */}
       {loading ? (
         <div className="flex items-center justify-center py-16">
@@ -372,10 +413,14 @@ export default function TurmasAdminPage() {
         <div className="text-center py-12 rounded-2xl"
           style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
           <div className="text-3xl mb-3">🚀</div>
-          <p className="text-sm text-white font-semibold">Nenhuma turma encontrada.</p>
-          <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.4)" }}>
-            Clique em &quot;+ Nova Turma&quot; para criar a primeira.
+          <p className="text-sm text-white font-semibold">
+            {showInactive ? "Nenhuma turma desativada." : "Nenhuma turma encontrada."}
           </p>
+          {!showInactive && (
+            <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.4)" }}>
+              Clique em &quot;+ Nova Turma&quot; para criar a primeira.
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-3">
@@ -385,10 +430,10 @@ export default function TurmasAdminPage() {
               <div key={tc.id} className="rounded-2xl overflow-hidden"
                 style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                 {/* Top bar */}
-                <div className="px-5 py-4 flex items-center gap-4"
+                <div className="px-5 py-4 flex flex-wrap items-center gap-x-4 gap-y-3"
                   style={{ background: `linear-gradient(135deg, ${segColor}18, ${segColor}08)`, borderBottom: `1px solid ${segColor}20` }}>
                   <span className="text-3xl">🚀</span>
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 basis-40">
                     <h3 className="font-bold text-white">{tc.full_name}</h3>
                     <p className="text-xs" style={{ color: segColor }}>
                       {SHIFT_LABEL[tc.shift] ?? tc.shift} · {tc.student_count ?? 0} alunos
@@ -398,12 +443,27 @@ export default function TurmasAdminPage() {
                     style={{ background: `${segColor}20`, color: segColor }}>
                     {tc.grade_level_name}
                   </span>
+                  {showInactive ? (
+                    <button onClick={() => handleStatus(tc, true)} disabled={statusId === tc.id}
+                      className="px-3 py-2 rounded-xl text-xs font-bold shrink-0 disabled:opacity-50"
+                      style={{ background: "rgba(52,211,153,0.12)", color: "#34d399", border: "1px solid rgba(52,211,153,0.3)" }}>
+                      {statusId === tc.id ? "…" : "↩ Reativar"}
+                    </button>
+                  ) : (<>
                   {/* Edit button */}
                   <button onClick={() => openEdit(tc)}
                     title="Editar turma"
                     className="w-8 h-8 rounded-xl flex items-center justify-center text-sm shrink-0"
                     style={{ background: "rgba(240,192,64,0.12)", color: "#f0c040", border: "1px solid rgba(240,192,64,0.2)" }}>
                     ✏️
+                  </button>
+                  {/* Desativar (arquivar) — guarda todo o histórico */}
+                  <button onClick={() => handleStatus(tc, false)} disabled={statusId === tc.id}
+                    title="Desativar turma (sai das listas, nada é apagado)"
+                    aria-label={`Desativar ${tc.full_name}`}
+                    className="w-8 h-8 rounded-xl flex items-center justify-center text-sm shrink-0 disabled:opacity-50"
+                    style={{ background: "rgba(148,163,184,0.12)", color: "#cbd5e1", border: "1px solid rgba(148,163,184,0.25)" }}>
+                    {statusId === tc.id ? "…" : "📦"}
                   </button>
                   {/* Delete button — só turmas vazias (o servidor confere) */}
                   <button onClick={() => handleDelete(tc)} disabled={deletingId === tc.id}
@@ -412,10 +472,11 @@ export default function TurmasAdminPage() {
                     style={{ background: "rgba(248,113,113,0.1)", color: "#f87171", border: "1px solid rgba(248,113,113,0.2)" }}>
                     {deletingId === tc.id ? "…" : "🗑️"}
                   </button>
+                  </>)}
                 </div>
 
-                {/* Action buttons */}
-                <div className="px-5 py-4">
+                {/* Action buttons (turma desativada não abre as telas da turma) */}
+                {!showInactive && <div className="px-5 py-4">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {[
                       { href: `/dashboard/comandante/turmas/${tc.id}`,        icon: "📊", label: "Visão Geral", color: "#60a5fa", bg: "rgba(59,130,246,0.12)" },
@@ -431,7 +492,7 @@ export default function TurmasAdminPage() {
                       </Link>
                     ))}
                   </div>
-                </div>
+                </div>}
               </div>
             );
           })}

@@ -1,5 +1,6 @@
 import { clearSession, getToken, isDemoSession, isImpersonating, stopImpersonation, updateStoredUser } from './auth';
 import { getDemoMockFor } from './demoMocks';
+import { notify } from "@/app/_lib/notify";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -34,7 +35,7 @@ async function apiFetch<T = unknown>(
     // Qualquer mutação em demo bloqueia com alert padronizado
     if (method !== 'GET') {
       if (typeof window !== 'undefined') {
-        window.alert(DEMO_READONLY_MESSAGE);
+        notify(DEMO_READONLY_MESSAGE);
       }
       throw new Error('DEMO_READONLY');
     }
@@ -80,6 +81,9 @@ export const api = {
   put: <T = unknown>(path: string, body: unknown) =>
     apiFetch<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
 
+  patch: <T = unknown>(path: string, body: unknown) =>
+    apiFetch<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+
   delete: <T = unknown>(path: string) =>
     apiFetch<T>(path, { method: 'DELETE' }),
 };
@@ -109,6 +113,8 @@ export const turmasApi = {
     api.put(`/api/turmas/${id}`, body),
   remove: (id: string) =>
     api.delete(`/api/turmas/${id}`),
+  setStatus: (id: string, active: boolean) =>
+    api.patch(`/api/turmas/${id}/status`, { active }),
   get: (id: string) =>
     api.get(`/api/turmas/${id}`),
   addAluno: (classId: string, userId: string) =>
@@ -193,7 +199,7 @@ export const materiaisApi = {
   /** Envia um PDF (FormData com file, title, subject_id, bimester?, description?). */
   upload: async (form: FormData) => {
     if (isDemoSession()) {
-      if (typeof window !== 'undefined') window.alert(DEMO_READONLY_MESSAGE);
+      if (typeof window !== 'undefined') notify(DEMO_READONLY_MESSAGE);
       throw new Error('DEMO_READONLY');
     }
     const token = getToken();

@@ -297,6 +297,8 @@ router.post('/', authorize('admin', 'super_admin'), async (req: AuthRequest, res
 router.get('/', async (req: AuthRequest, res) => {
   try {
     const { role, id: userId, schoolId } = req.user!;
+    // ?inativas=1: lista as turmas desativadas (só admin e admin geral)
+    const inactive = req.query.inativas === '1' && (role === 'admin' || role === 'super_admin');
 
     let sql: string;
     let params: unknown[];
@@ -347,7 +349,7 @@ router.get('/', async (req: AuthRequest, res) => {
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         LEFT JOIN class_students cs2 ON cs2.class_id = c.id AND cs2.active = true
         JOIN schools s ON s.id = c.school_id
-        WHERE c.active = true
+        WHERE c.active = ${inactive ? 'false' : 'true'}
         GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name
         ORDER BY s.name, gl.order_index, c.name`;
       params = [];
@@ -367,7 +369,7 @@ router.get('/', async (req: AuthRequest, res) => {
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         LEFT JOIN class_students cs2 ON cs2.class_id = c.id AND cs2.active = true
         JOIN schools s ON s.id = c.school_id
-        WHERE c.school_id = $1 AND c.active = true
+        WHERE c.school_id = $1 AND c.active = ${inactive ? 'false' : 'true'}
           AND ($2::uuid[] IS NULL OR c.id = ANY($2::uuid[]))
         GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name
         ORDER BY gl.order_index, c.name`;
@@ -439,6 +441,57 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
   }
 });
 
+// ── PATCH /api/turmas/:id/status ─────────────────────────────
+// Desativa (arquiva) ou reativa uma turma. Nada é apagado: alunos, notas,
+// chamadas, diário e expedições continuam guardados. Desativada, a turma some
+// das listas e das telas de professores, alunos e responsáveis.
+router.patch('/:id/status', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const { role, schoolId } = req.user!;
+    const id = String(req.params.id);
+    if (!TURMA_UUID_RE.test(id)) return res.status(404).json({ message: 'Turma não encontrada.' });
+    if (typeof req.body?.active !== 'boolean') {
+      return res.status(400).json({ message: 'Informe se a turma fica ativa ou não.' });
+    }
+    const active = req.body.active as boolean;
+
+    const found = await query(
+      `SELECT id, school_id, academic_year_id, grade_level_id, name, shift, full_name, active
+       FROM classes WHERE id = $1`,
+      [id]
+    );
+    const turma = found.rows[0];
+    if (!turma || (role !== 'super_admin' && turma.school_id !== schoolId)) {
+      return res.status(404).json({ message: 'Turma não encontrada.' });
+    }
+    if (turma.active === active) {
+      return res.json({ message: active ? 'A turma já está ativa.' : 'A turma já está desativada.' });
+    }
+
+    // Reativar não pode criar duas turmas ativas iguais
+    if (active) {
+      const dup = await query(
+        `SELECT 1 FROM classes
+         WHERE school_id = $1 AND academic_year_id = $2 AND grade_level_id = $3
+           AND LOWER(TRIM(name)) = LOWER(TRIM($4)) AND shift = $5 AND active = true AND id <> $6
+         LIMIT 1`,
+        [turma.school_id, turma.academic_year_id, turma.grade_level_id, turma.name, turma.shift, id]
+      );
+      if (dup.rows.length) {
+        return res.status(409).json({
+          message: `Não dá para reativar ${turma.full_name}: já existe uma turma ativa com o mesmo nome, ano e turno.`,
+        });
+      }
+    }
+
+    await query(`UPDATE classes SET active = $1 WHERE id = $2`, [active, id]);
+    res.json({ message: active ? `Turma ${turma.full_name} reativada.` : `Turma ${turma.full_name} desativada.` });
+  } catch (err) {
+    console.error('PATCH /turmas/:id/status:', err);
+    res.status(500).json({ message: 'Erro ao alterar a situação da turma.' });
+  }
+});
+
 // ── DELETE /api/turmas/:id ───────────────────────────────────
 // Só para turma criada por engano: sem alunos ativos e sem nada lançado
 // (notas, chamadas, diário, expedições, avaliações, posts, materiais, trilhas).
@@ -481,7 +534,7 @@ router.delete('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest
     if (blockers.length) {
       return res.status(409).json({
         message: `Não dá para excluir ${turma.full_name}: ela tem ${blockers.join(', ')}. `
-          + 'Só turmas vazias (criadas por engano) podem ser excluídas.',
+          + 'Só turmas vazias (criadas por engano) podem ser excluídas. Para tirar a turma das listas e guardar o histórico, use Desativar.',
       });
     }
 

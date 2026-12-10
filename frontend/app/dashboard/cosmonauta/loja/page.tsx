@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { lojaApi, coinsApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 interface Product {
   id: string;
@@ -48,7 +49,7 @@ export default function LojaPage() {
     if (buying) return;
     const balance = coins?.balance ?? 0;
     if (balance < product.coin_price) {
-      alert(`Você precisa de ${product.coin_price} Estelares, mas tem apenas ${balance}.`);
+      notify(`Você precisa de ${product.coin_price} Estelares, mas tem apenas ${balance}.`);
       return;
     }
     if (!confirm(`Confirmar compra de "${product.name}" por ${product.coin_price} Estelares?`)) return;
@@ -60,7 +61,7 @@ export default function LojaPage() {
       refetchProducts();
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao comprar.");
+      notify(err instanceof Error ? err.message : "Erro ao comprar.");
       refetchProducts();
       refetchCoins();
     } finally {

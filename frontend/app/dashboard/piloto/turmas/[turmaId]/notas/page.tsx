@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { turmasApi, gradeItemsApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
 import { getInitials, getScoreColor } from "../../../../_lib/dashboardUtils";
+import { notify } from "@/app/_lib/notify";
 
 const BIMESTERS = [1, 2, 3, 4];
 
@@ -144,7 +145,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
       setItemForm({ ...BLANK_ITEM });
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar avaliação.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar avaliação.");
     } finally {
       setSavingItem(false);
     }
@@ -156,7 +157,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
       await gradeItemsApi.delete(turmaId, id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao remover avaliação.");
+      notify(err instanceof Error ? err.message : "Erro ao remover avaliação.");
     }
   }
 
@@ -172,7 +173,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
       await gradeItemsApi.saveScores(turmaId, itemId, scores);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar notas.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar notas.");
     } finally {
       setSavingScores(null);
     }

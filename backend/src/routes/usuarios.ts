@@ -5,7 +5,7 @@ import { authenticate, authorize, AuthRequest, forgetUserStatus } from '../middl
 import { sendWelcomeEmail } from '../config/mailer';
 import { generateToken } from '../config/jwt';
 import type { PoolClient } from 'pg';
-import { generateTempPassword, isStaffRole } from '../utils/passwords';
+import { generateTempPassword, mustChangeOnFirstAccess } from '../utils/passwords';
 import { initialPassword, prefixForRole, uniqueViolationMessage, withProfileCode } from '../utils/profileCode';
 import { describeLinkIssues, linkTeacherToClass } from '../utils/teacherLinks';
 
@@ -115,7 +115,7 @@ router.post('/', async (req: AuthRequest, res) => {
       const result = await (db ? db.query.bind(db) : query)(
         `INSERT INTO users (school_id, name, email, password_hash, role, whatsapp, cpf, profile_code, must_change_password)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-        [targetSchool, name.trim(), email.toLowerCase().trim(), hash, role, whatsapp || null, cpf || null, profileCode, isStaffRole(role)]
+        [targetSchool, name.trim(), email.toLowerCase().trim(), hash, role, whatsapp || null, cpf || null, profileCode, mustChangeOnFirstAccess(role)]
       );
       return { userId: result.rows[0].id as string, profileCode, finalPassword };
     };
@@ -250,7 +250,7 @@ router.put('/:id', async (req: AuthRequest, res) => {
     if (password) {
       // Senha definida por outra pessoa é provisória: a equipe troca no próximo acesso
       params.push(await bcrypt.hash(password, 10)); updates.push(`password_hash = ${params.length}`);
-      if (target.id !== req.user!.id) { params.push(isStaffRole(target.role)); updates.push(`must_change_password = ${params.length}`); }
+      if (target.id !== req.user!.id) { params.push(mustChangeOnFirstAccess(target.role)); updates.push(`must_change_password = ${params.length}`); }
     }
 
     if (!updates.length) { res.status(400).json({ message: 'Nenhum campo para atualizar.' }); return; }
@@ -286,7 +286,7 @@ router.post('/:id/reset-password', async (req: AuthRequest, res) => {
     const password = generateTempPassword();
     await query(
       `UPDATE users SET password_hash = $1, must_change_password = $2, updated_at = NOW() WHERE id = $3`,
-      [await bcrypt.hash(password, 10), isStaffRole(target.role), target.id]
+      [await bcrypt.hash(password, 10), mustChangeOnFirstAccess(target.role), target.id]
     );
     forgetUserStatus(target.id);
     const info = await query(
@@ -300,7 +300,7 @@ router.post('/:id/reset-password', async (req: AuthRequest, res) => {
       name: u.name,
       login: u.email || u.internal_enrollment || null,
       profileCode: u.profile_code,
-      mustChange: isStaffRole(target.role),
+      mustChange: mustChangeOnFirstAccess(target.role),
     });
   } catch (err) {
     console.error('POST /usuarios/:id/reset-password:', err);

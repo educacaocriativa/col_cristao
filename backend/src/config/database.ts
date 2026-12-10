@@ -14,6 +14,13 @@ export const pool = new Pool({
   connectionTimeoutMillis: 2000,
 });
 
+// Conexão ociosa derrubada pelo banco (reinício, manutenção, rede): o pg emite
+// 'error' no pool. Sem este tratamento o processo inteiro cai. A conexão ruim é
+// descartada pelo pool e a próxima consulta abre uma nova.
+pool.on('error', (err) => {
+  console.error('[banco] conexão ociosa perdida (o pool reconecta sozinho):', err.message);
+});
+
 export const query = (text: string, params?: unknown[]) => pool.query(text, params);
 
 /**

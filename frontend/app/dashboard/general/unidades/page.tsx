@@ -16,6 +16,7 @@ import {
   type UserRole,
 } from "../../../_lib/auth";
 import Papa from "papaparse";
+import { notify } from "@/app/_lib/notify";
 
 interface School {
   id: string;
@@ -275,7 +276,7 @@ export default function UnidadesPage() {
           .replace(/^\uFEFF/, ""),
       complete: (results: any) => {
         if (results.errors.length > 0) {
-          alert(
+          notify(
             "Erro ao analisar o CSV: " +
               results.errors.map((e: any) => e.message).join(", "),
           );
@@ -288,7 +289,7 @@ export default function UnidadesPage() {
         setCsvResults(null);
       },
       error: (error: any) => {
-        alert("Erro ao ler o arquivo CSV: " + error.message);
+        notify("Erro ao ler o arquivo CSV: " + error.message);
       },
     });
   }
@@ -319,7 +320,7 @@ export default function UnidadesPage() {
       setCsvResults(res.results);
       if (res.successCount > 0) refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro na importação.");
+      notify(err instanceof Error ? err.message : "Erro na importação.");
     } finally {
       setCsvImporting(false);
     }
@@ -383,7 +384,7 @@ export default function UnidadesPage() {
   async function handleSaveSchool() {
     const missing = validateSchoolForm(schoolForm);
     if (missing.length > 0) {
-      alert(`Preencha os campos obrigatórios:\n• ${missing.join("\n• ")}`);
+      notify(`Preencha os campos obrigatórios:\n• ${missing.join("\n• ")}`);
       return;
     }
     setSaving(true);
@@ -392,7 +393,7 @@ export default function UnidadesPage() {
       setSchoolId(res.id);
       setStep(2);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao criar unidade.");
+      notify(err instanceof Error ? err.message : "Erro ao criar unidade.");
     } finally {
       setSaving(false);
     }
@@ -585,7 +586,7 @@ export default function UnidadesPage() {
       setEditModal(null);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar.");
     } finally {
       setSaving(false);
     }
@@ -602,7 +603,7 @@ export default function UnidadesPage() {
       await schoolsApi.deactivate(s.id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao desativar.");
+      notify(err instanceof Error ? err.message : "Erro ao desativar.");
     }
   }
 
@@ -617,7 +618,7 @@ export default function UnidadesPage() {
       await schoolsApi.activate(s.id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao reativar.");
+      notify(err instanceof Error ? err.message : "Erro ao reativar.");
     }
   }
 
@@ -635,7 +636,7 @@ export default function UnidadesPage() {
   async function handleCopyPassword(s: School) {
     const pwd = getAdminPassword(s);
     await navigator.clipboard.writeText(pwd);
-    alert(
+    notify(
       `Senha inicial copiada: ${pwd}\n\nSe o administrador já trocou a senha, esta não funciona mais.`,
     );
   }
@@ -650,7 +651,7 @@ export default function UnidadesPage() {
       startImpersonation(res.token, res.user);
       router.push(ROLE_DASHBOARD[res.user.role as UserRole]);
     } catch (err) {
-      alert(
+      notify(
         err instanceof Error
           ? err.message
           : "Erro ao acessar como administrador.",

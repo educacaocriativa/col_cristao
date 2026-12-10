@@ -3,6 +3,7 @@
 import { useState, useRef, useCallback } from "react";
 import { bnccApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 interface Skill {
   id: string; code: string; description: string;
@@ -90,7 +91,7 @@ export default function BNCCPage() {
       }
       setModal(null); refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar.");
     } finally { setSaving(false); }
   }
 
@@ -107,14 +108,14 @@ export default function BNCCPage() {
     reader.onload = async (ev) => {
       const text = ev.target?.result as string;
       const skills = parseCSV(text);
-      if (!skills.length) { alert("Nenhuma habilidade válida encontrada no CSV."); return; }
+      if (!skills.length) { notify("Nenhuma habilidade válida encontrada no CSV."); return; }
       setImporting(true);
       try {
         const res = await bnccApi.bulk(skills) as { inserted: number; skipped: number };
         setImportResult(res);
         refetch();
       } catch (err) {
-        alert(err instanceof Error ? err.message : "Erro na importação.");
+        notify(err instanceof Error ? err.message : "Erro na importação.");
       } finally { setImporting(false); if (fileRef.current) fileRef.current.value = ""; }
     };
     reader.readAsText(file, "utf-8");

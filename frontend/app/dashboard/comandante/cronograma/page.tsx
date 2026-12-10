@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
 import { turmasApi, scheduleApi } from "../../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 // ── Constantes ────────────────────────────────────────────────
 const DAYS = [
@@ -216,9 +217,9 @@ export default function CronogramaPage() {
         return { subject_id: cell.subjectId, teacher_id: cell.teacherId, day_of_week: day, period };
       });
       await scheduleApi.save(classId, classDetail?.academic_year_id ?? null, slots);
-      alert("Cronograma salvo com sucesso! ✅");
+      notify("Cronograma salvo com sucesso! ✅");
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar.");
     } finally {
       setSaving(false);
     }

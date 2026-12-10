@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useQuery } from "../../../_lib/useQuery";
 import { atividadesApi } from "../../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 const TYPE_CONFIG: Record<string, { label: string; color: string; bg: string; icon: string }> = {
   atividade: { label: "Atividade", color: "#60a5fa", bg: "rgba(59,130,246,0.12)",  icon: "📝" },
@@ -47,7 +48,7 @@ export default function AtividadesPage() {
       await atividadesApi.delete(act.id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao excluir a expedição.");
+      notify(err instanceof Error ? err.message : "Erro ao excluir a expedição.");
     } finally {
       setDeletingId(null);
     }
@@ -63,7 +64,7 @@ export default function AtividadesPage() {
 
   return (
     <div className="p-6 space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>
             Expedições
@@ -121,7 +122,7 @@ export default function AtividadesPage() {
             const cfg = TYPE_CONFIG[act.activity_type] ?? TYPE_CONFIG.atividade;
             return (
               <div key={act.id}
-                className="flex items-center gap-4 px-5 py-4 rounded-2xl transition-all duration-150"
+                className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4 rounded-2xl transition-all duration-150"
                 style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}
                 onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.06)"; }}
                 onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.03)"; }}>
@@ -129,8 +130,8 @@ export default function AtividadesPage() {
                   style={{ background: cfg.bg }}>
                   {cfg.icon}
                 </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
+                <div className="flex-1 min-w-0 basis-40">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <p className="text-sm font-semibold text-white">{act.title}</p>
                     {!act.published && (
                       <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.4)" }}>

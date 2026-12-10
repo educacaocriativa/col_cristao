@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { schoolsApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 interface DeletedSchool {
   id: string; name: string; city: string; state: string;
@@ -32,7 +33,7 @@ export default function UnidadesExcluidasPage() {
       await schoolsApi.restore(s.id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao restaurar unidade.");
+      notify(err instanceof Error ? err.message : "Erro ao restaurar unidade.");
     } finally {
       setRestoring(null);
     }

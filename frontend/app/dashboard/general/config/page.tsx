@@ -4,6 +4,7 @@ import { useState } from "react";
 import { subjectsApi, schoolsApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 import { subjectStyle } from "../../_lib/subjectStyle";
+import { notify } from "@/app/_lib/notify";
 
 interface Subject {
   id: string; name: string; code: string | null; color: string | null;
@@ -79,7 +80,7 @@ export default function ConfigPage() {
       setSubjectModal(null);
       refetchSub();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar disciplina.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar disciplina.");
     } finally { setSavingSub(false); }
   }
 

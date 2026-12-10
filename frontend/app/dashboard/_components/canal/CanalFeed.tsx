@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getStoredUser, isDemoUser } from "../../../_lib/auth";
 import { socialApi } from "../../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 /* ── Paleta de perfis ─────────────────────────────────────── */
 const ROLE_COLOR: Record<string, string> = {
@@ -395,7 +396,7 @@ export default function CanalFeed() {
       await loadPosts();
       return true;
     } catch (e) {
-      if (!(e instanceof Error && e.message === "DEMO_READONLY")) alert(errMsg(e, "Erro ao publicar."));
+      if (!(e instanceof Error && e.message === "DEMO_READONLY")) notify(errMsg(e, "Erro ao publicar."));
       return false;
     }
   }
@@ -405,7 +406,7 @@ export default function CanalFeed() {
       const r = await socialApi.like(id) as { liked: boolean; likes_count: number };
       setPosts((p) => p.map((x) => (x.id === id ? { ...x, liked_by_me: r.liked, likes_count: r.likes_count } : x)));
     } catch (e) {
-      if (!(e instanceof Error && e.message === "DEMO_READONLY")) alert(errMsg(e, "Erro ao curtir."));
+      if (!(e instanceof Error && e.message === "DEMO_READONLY")) notify(errMsg(e, "Erro ao curtir."));
     }
   }
 
@@ -416,7 +417,7 @@ export default function CanalFeed() {
       await loadPosts();
       return true;
     } catch (e) {
-      if (!(e instanceof Error && e.message === "DEMO_READONLY")) alert(errMsg(e, "Erro ao comentar."));
+      if (!(e instanceof Error && e.message === "DEMO_READONLY")) notify(errMsg(e, "Erro ao comentar."));
       return false;
     }
   }
@@ -427,7 +428,7 @@ export default function CanalFeed() {
       await socialApi.deletePost(id);
       setPosts((p) => p.filter((x) => x.id !== id));
     } catch (e) {
-      if (!(e instanceof Error && e.message === "DEMO_READONLY")) alert(errMsg(e, "Erro ao excluir."));
+      if (!(e instanceof Error && e.message === "DEMO_READONLY")) notify(errMsg(e, "Erro ao excluir."));
     }
   }
 
@@ -442,7 +443,7 @@ export default function CanalFeed() {
       else await socialApi.moderarComentario(id, { status, reason });
       await Promise.all([loadQueue(), loadPosts()]);
     } catch (e) {
-      alert(errMsg(e, "Erro ao moderar."));
+      notify(errMsg(e, "Erro ao moderar."));
     }
   }
 

@@ -4,6 +4,12 @@ import { randomInt } from 'crypto';
 export const STAFF_ROLES = ['super_admin', 'admin', 'pedagogico', 'professor'];
 export const isStaffRole = (role: string) => STAFF_ROLES.includes(role);
 
+/**
+ * Perfis que recebem uma senha inicial previsível e precisam criar uma senha
+ * própria no primeiro acesso: a equipe e os alunos.
+ */
+export const mustChangeOnFirstAccess = (role: string) => isStaffRole(role) || role === 'aluno';
+
 /** Regra da senha escolhida pelo usuário. Devolve a mensagem de erro, ou null se estiver ok. */
 export function passwordProblem(pw: unknown): string | null {
   if (typeof pw !== 'string' || pw.length < 8) return 'A nova senha precisa ter pelo menos 8 caracteres.';

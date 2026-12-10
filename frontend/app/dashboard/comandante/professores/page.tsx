@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
 import { usuariosApi, turmasApi, subjectsApi } from "../../../_lib/api";
 import ResetPasswordButton from "../../_components/ResetPasswordButton";
+import { notify } from "@/app/_lib/notify";
 
 interface Professor {
   id: string; name: string; email: string; role: string;
@@ -158,7 +159,7 @@ export default function ProfessoresPage() {
       setModalStep(2);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao criar professor.");
+      notify(err instanceof Error ? err.message : "Erro ao criar professor.");
     } finally {
       setSaving(false);
     }
@@ -205,7 +206,7 @@ export default function ProfessoresPage() {
 
   async function copyPassword(password: string) {
     try { await navigator.clipboard.writeText(password); } catch { /* sem permissão: só mostra */ }
-    alert(`Senha inicial copiada: ${password}\n\nSe o professor já trocou a senha, esta não funciona mais.`);
+    notify(`Senha inicial copiada: ${password}\n\nSe o professor já trocou a senha, esta não funciona mais.`);
   }
 
   // ── Editar / desativar handlers ───────────────────────────────
@@ -227,7 +228,7 @@ export default function ProfessoresPage() {
       setEditing(null);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar professor.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar professor.");
     } finally {
       setEditSaving(false);
     }
@@ -240,7 +241,7 @@ export default function ProfessoresPage() {
       await usuariosApi.update(t.id, { active: !t.active });
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao alterar o status do professor.");
+      notify(err instanceof Error ? err.message : "Erro ao alterar o status do professor.");
     } finally {
       setBusyId(null);
     }
@@ -288,7 +289,7 @@ export default function ProfessoresPage() {
       const text = (e.target?.result as string) ?? '';
       const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim().split('\n')
         .filter(l => l.trim() && !l.trim().startsWith('#'));
-      if (lines.length < 2) { alert('Arquivo CSV vazio ou sem dados.'); return; }
+      if (lines.length < 2) { notify('Arquivo CSV vazio ou sem dados.'); return; }
       const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase().trim().replace(/^\uFEFF/, ''));
       const rows = lines.slice(1).map(line => {
         const vals = parseCsvLine(line);
@@ -334,7 +335,7 @@ export default function ProfessoresPage() {
       }));
       if (res.successCount > 0) refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro na importação.');
+      notify(err instanceof Error ? err.message : 'Erro na importação.');
     } finally {
       setCsvImporting(false);
     }

@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { materiaisApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 import MaterialViewer, { formatSize, type MaterialItem } from "../../_components/MaterialViewer";
+import { notify } from "@/app/_lib/notify";
 
 interface Subject { subject_id: string; name: string; color: string | null; icon: string | null; }
 
@@ -87,7 +88,7 @@ export default function MateriaisPage() {
       refetch();
     } catch (err) {
       if (err instanceof Error && err.message === "DEMO_READONLY") return;
-      alert(err instanceof Error ? err.message : "Erro ao salvar material.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar material.");
     } finally {
       setSaving(false);
     }
@@ -99,7 +100,7 @@ export default function MateriaisPage() {
       await materiaisApi.delete(m.id);
     } catch (err) {
       if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
-        alert(err instanceof Error ? err.message : "Erro ao remover material.");
+        notify(err instanceof Error ? err.message : "Erro ao remover material.");
       }
     }
     refetch();
@@ -359,7 +360,7 @@ export default function MateriaisPage() {
                       <input type="file" accept="application/pdf,.pdf" className="hidden"
                         onChange={(e) => {
                           const f = e.target.files?.[0] ?? null;
-                          if (f && f.size > 50 * 1024 * 1024) { alert("Arquivo muito grande. Limite: 50 MB."); return; }
+                          if (f && f.size > 50 * 1024 * 1024) { notify("Arquivo muito grande. Limite: 50 MB."); return; }
                           setFile(f);
                           if (f && !form.title.trim()) setForm((p) => ({ ...p, title: f.name.replace(/\.pdf$/i, "") }));
                         }} />

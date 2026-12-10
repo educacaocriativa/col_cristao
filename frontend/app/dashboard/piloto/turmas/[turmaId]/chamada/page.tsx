@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { turmasApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
 import { getInitials, turmaAreaBase } from "../../../../_lib/dashboardUtils";
+import { notify } from "@/app/_lib/notify";
 
 type AttendanceStatus = "presente" | "falta" | "justificada";
 
@@ -119,7 +120,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
       setShowDiaryPrompt(true);
       setTimeout(() => setSaved(false), 4000);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar chamada.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar chamada.");
     } finally {
       setSaving(false);
     }
@@ -154,7 +155,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
             value={date}
             max={today}
             onChange={(e) => {
-              if (e.target.value > today) { alert("Não é possível lançar chamada em data futura."); return; }
+              if (e.target.value > today) { notify("Não é possível lançar chamada em data futura."); return; }
               setDate(e.target.value); setSaved(false);
             }}
             className="px-4 py-2 rounded-xl text-sm text-white outline-none"

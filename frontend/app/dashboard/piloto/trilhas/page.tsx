@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { trilhasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 interface Trail {
   id: string;
@@ -61,7 +62,7 @@ export default function TrilhasPage() {
       setForm({ title: "", description: "", subject_id: "", class_id: "", bimester: "" });
       router.push(`/dashboard/piloto/trilhas/${created.id}`);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao criar trilha.");
+      notify(err instanceof Error ? err.message : "Erro ao criar trilha.");
     } finally {
       setSaving(false);
     }
@@ -72,7 +73,7 @@ export default function TrilhasPage() {
       await trilhasApi.update(trail.id, { published: !trail.published });
     } catch (err) {
       if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
-        alert(err instanceof Error ? err.message : "Erro ao atualizar trilha.");
+        notify(err instanceof Error ? err.message : "Erro ao atualizar trilha.");
       }
     }
     refetch();
@@ -84,7 +85,7 @@ export default function TrilhasPage() {
       await trilhasApi.delete(id);
     } catch (err) {
       if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
-        alert(err instanceof Error ? err.message : "Erro ao remover trilha.");
+        notify(err instanceof Error ? err.message : "Erro ao remover trilha.");
       }
     }
     refetch();
@@ -93,7 +94,7 @@ export default function TrilhasPage() {
   return (
     <div className="p-6 space-y-5">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>
             Trilhas de Aprendizagem
@@ -152,13 +153,13 @@ export default function TrilhasPage() {
       {!loading && trails && trails.length > 0 && (
         <div className="space-y-3">
           {trails.map((trail) => (
-            <div key={trail.id} className="flex items-center gap-4 px-4 py-4 rounded-2xl transition-all duration-150"
+            <div key={trail.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-4 rounded-2xl transition-all duration-150"
               style={{ background: "rgba(255,255,255,0.03)", border: `1px solid ${trail.subject_color}20` }}>
               <div className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0"
                 style={{ background: `${trail.subject_color}20` }}>
                 {trail.subject_icon || "🛤️"}
               </div>
-              <div className="flex-1 min-w-0">
+              <div className="flex-1 min-w-0 basis-40">
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="text-sm font-bold text-white">{trail.title}</p>
                   <span className="text-xs px-2 py-0.5 rounded-full"

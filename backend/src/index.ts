@@ -36,6 +36,12 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 app.disable('x-powered-by');
+
+// Atrás de um proxy com HTTPS, usa o IP real do visitante (X-Forwarded-For)
+// em vez do IP do proxy. TRUST_PROXY = número de proxies na frente (ex.: 1).
+const trustProxy = (process.env.TRUST_PROXY || '').trim();
+if (/^\d+$/.test(trustProxy)) app.set('trust proxy', Number(trustProxy));
+else if (trustProxy) app.set('trust proxy', trustProxy);
 const PORT = process.env.PORT || 3001;
 
 app.use(cors({
