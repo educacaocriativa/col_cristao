@@ -1,11 +1,11 @@
 import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
-import path from 'path';
 import fs from 'fs';
 import { randomUUID } from 'crypto';
 import { query } from '../config/database';
 import { authenticate, authenticateFile, authorize, AuthRequest } from '../middleware/auth';
 import { canAccessClass } from '../utils/access';
+import { openUpload, removeUpload, sendUpload, storeUpload, uploadDir } from '../utils/storage';
 import { parseVimeo, vimeoCanonicalUrl, vimeoHashFromUrl } from '../utils/vimeo';
 
 const router = Router();
@@ -22,9 +22,8 @@ function sendError(res: Response, err: unknown, fallback: string, tag: string) {
   res.status(500).json({ message: fallback });
 }
 
-// ── Armazenamento de PDFs (mesmo esquema dos livros: disco local, leitura protegida) ──
-const UPLOAD_DIR = path.resolve(process.env.UPLOADS_DIR || './uploads', 'materials');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+// ── Armazenamento de PDFs (mesmo esquema dos livros: utils/storage, leitura protegida) ──
+const UPLOAD_DIR = uploadDir('materials');
 const MAX_MATERIAL_MB = Number(process.env.MAX_MATERIAL_MB || 50);
 
 const upload = multer({
@@ -49,12 +48,6 @@ function uploadPdf(req: AuthRequest, res: Response, next: NextFunction): void {
     }
     res.status(400).json({ message: err instanceof Error ? err.message : 'Erro no upload.' });
   });
-}
-
-function removeFile(name: string | null | undefined) {
-  if (!name) return;
-  const p = path.join(UPLOAD_DIR, path.basename(name));
-  fs.unlink(p, () => {});
 }
 
 // ── Regras de visibilidade ────────────────────────────────────
@@ -251,6 +244,7 @@ router.post('/upload', authenticate, authorize('professor', 'admin', 'super_admi
     fs.closeSync(fd);
     if (head.toString('latin1') !== '%PDF') throw new HttpError(400, 'O arquivo enviado não é um PDF válido.');
 
+    await storeUpload('materials', file);
     const result = await query(
       `INSERT INTO materials (school_id, class_id, subject_id, creator_id, title, description,
         material_type, s3_key, file_size_bytes, bimester, published)
@@ -260,7 +254,7 @@ router.post('/upload', authenticate, authorize('professor', 'admin', 'super_admi
     );
     res.status(201).json({ id: result.rows[0].id, message: 'Material adicionado.' });
   } catch (err) {
-    if (file) removeFile(file.filename);
+    await removeUpload('materials', file?.filename);
     sendError(res, err, 'Erro ao enviar material.', 'POST /materiais/upload:');
   }
 });
@@ -276,14 +270,14 @@ router.get('/:id/file', authenticateFile, async (req: AuthRequest, res) => {
     );
     const key = r.rows[0]?.s3_key as string | undefined;
     if (!key) throw new HttpError(404, 'Material não encontrado.');
-    const filePath = path.join(UPLOAD_DIR, path.basename(key));
-    if (!fs.existsSync(filePath)) throw new HttpError(404, 'Arquivo do material não encontrado.');
+    const file = await openUpload('materials', key);
+    if (!file) throw new HttpError(404, 'Arquivo do material não encontrado.');
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Download-Options', 'noopen');
-    fs.createReadStream(filePath).pipe(res);
+    await sendUpload(res, file);
   } catch (err) {
     sendError(res, err, 'Erro ao carregar arquivo.', 'GET /materiais/:id/file:');
   }
@@ -298,7 +292,7 @@ router.delete('/:id', authenticate, authorize('professor', 'admin', 'super_admin
     if (!m || (!canDelete(user, m) && user.role !== 'professor')) throw new HttpError(404, 'Material não encontrado.');
     if (!canDelete(user, m)) throw new HttpError(403, 'Só quem criou o material pode removê-lo.');
     await query(`DELETE FROM materials WHERE id = $1`, [m.id]);
-    removeFile(m.s3_key);
+    await removeUpload('materials', m.s3_key);
     res.json({ message: 'Material removido.' });
   } catch (err) {
     sendError(res, err, 'Erro ao remover material.', 'DELETE /materiais/:id:');

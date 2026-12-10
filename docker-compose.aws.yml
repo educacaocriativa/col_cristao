@@ -1,0 +1,87 @@
+# ─────────────────────────────────────────────────────────────
+# Produção na AWS: um servidor EC2, banco no RDS e arquivos no S3.
+# Para desenvolvimento, use o docker-compose.yml.
+#
+# Antes: copie .env.aws.example para .env e preencha.
+#   Subir / atualizar:   docker compose -f docker-compose.aws.yml up -d --build
+#   Criar as tabelas:    docker compose -f docker-compose.aws.yml run --rm banco
+# ─────────────────────────────────────────────────────────────
+
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+services:
+
+  # ── HTTPS (certificado automático) ────────────────────────────
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMINIO: ${DOMINIO:?Defina DOMINIO no .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on: [backend, frontend]
+    logging: *logs
+
+  # ── Backend (Express API) ─────────────────────────────────────
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      DB_HOST: ${DB_HOST:?Defina DB_HOST (endpoint do RDS) no .env}
+      DB_NAME: ${DB_NAME:-colegio_cristao}
+      DB_USER: ${DB_USER:-cc_user}
+      DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD no .env}
+      # O RDS só aceita conexão com SSL; o certificado é conferido com a CA da AWS.
+      PGSSLMODE: require
+      NODE_EXTRA_CA_CERTS: /app/rds-ca.pem
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET (valor aleatorio, 32+ caracteres) no .env}
+      FRONTEND_URL: https://${DOMINIO}
+      TRUST_PROXY: 1
+      # Sem chaves da AWS aqui: o acesso ao S3 vem do papel (IAM role) do servidor.
+      AWS_REGION: ${AWS_REGION:-us-east-2}
+      S3_BUCKET: ${S3_BUCKET:?Defina S3_BUCKET no .env}
+      UPLOADS_DIR: /app/uploads
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-400}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-noreply@colegiocristao.edu.br}
+    logging: *logs
+
+  # ── Frontend (Next.js) ────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Fica gravado no frontend: se o domínio mudar, gere de novo com --build.
+        NEXT_PUBLIC_API_URL: https://${DOMINIO}
+    restart: unless-stopped
+    logging: *logs
+
+  # ── Cria as tabelas num banco vazio (só roda quando chamado) ──
+  banco:
+    image: postgres:16-alpine
+    profiles: [setup]
+    environment:
+      PGHOST: ${DB_HOST}
+      PGDATABASE: ${DB_NAME:-colegio_cristao}
+      PGUSER: ${DB_USER:-cc_user}
+      PGPASSWORD: ${DB_PASSWORD}
+      PGSSLMODE: require
+    volumes:
+      - ./backend/src/config:/sql:ro
+      - ./docker-compose.yml:/docker-compose.yml:ro
+      - ./scripts/criar-tabelas.sh:/criar-tabelas.sh:ro
+    entrypoint: ["sh", "/criar-tabelas.sh"]
+
+volumes:
+  caddy_data:

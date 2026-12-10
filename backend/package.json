@@ -9,6 +9,8 @@
     "db:init": "psql -U postgres -d colegio_cristao -f src/config/schema.sql",
     "db:seed": "ts-node src/seeds/seed.ts",
     "db:seed:prod": "node dist/seeds/seed.js",
+    "admin:create": "ts-node src/scripts/createAdmin.ts",
+    "admin:create:prod": "node dist/scripts/createAdmin.js",
     "students:reset-passwords:preview": "ts-node src/scripts/resetStudentPasswordsFromMother.ts",
     "students:reset-passwords": "ts-node src/scripts/resetStudentPasswordsFromMother.ts --apply",
     "students:reset-passwords:prod:preview": "node dist/scripts/resetStudentPasswordsFromMother.js",
@@ -40,6 +42,8 @@
   "description": "",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@aws-sdk/lib-storage": "^3.1188.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
