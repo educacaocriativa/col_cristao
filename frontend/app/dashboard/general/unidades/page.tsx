@@ -274,21 +274,21 @@ export default function UnidadesPage() {
           .trim()
           .toLowerCase()
           .replace(/^\uFEFF/, ""),
-      complete: (results: any) => {
+      complete: (results: Papa.ParseResult<Record<string, string>>) => {
         if (results.errors.length > 0) {
           notify(
             "Erro ao analisar o CSV: " +
-              results.errors.map((e: any) => e.message).join(", "),
+              results.errors.map((e) => e.message).join(", "),
           );
           return;
         }
-        const rows = (results.data as Record<string, string>[]).filter((r) =>
+        const rows = results.data.filter((r) =>
           Object.values(r).some((v) => String(v ?? "").trim()),
         );
         setCsvRows(rows);
         setCsvResults(null);
       },
-      error: (error: any) => {
+      error: (error: Error) => {
         notify("Erro ao ler o arquivo CSV: " + error.message);
       },
     });
@@ -696,7 +696,9 @@ export default function UnidadesPage() {
 
   // ── Wizard steps content ─────────────────────────────────────
 
-  function StepIndicator() {
+  // Funções de desenho (não componentes): chamadas como {renderX()} para o
+  // React não recriar o componente a cada render.
+  function renderStepIndicator() {
     return (
       <div className="flex items-center justify-between mb-6">
         {WIZARD_STEPS.map((s, i) => {
@@ -765,7 +767,7 @@ export default function UnidadesPage() {
     );
   }
 
-  function WizardActions({
+  function renderWizardActions({
     onSave,
     saveLabel,
     canSave = true,
@@ -1240,7 +1242,7 @@ export default function UnidadesPage() {
               </div>
             )}
 
-            <StepIndicator />
+            {renderStepIndicator()}
 
             {/* ── Step 1: Unidade ── */}
             {step === 1 && (
@@ -1342,12 +1344,7 @@ export default function UnidadesPage() {
                     Pendente: {schoolFormMissing.join(", ")}
                   </p>
                 )}
-                <WizardActions
-                  onSave={handleSaveSchool}
-                  saveLabel="Criar Unidade →"
-                  canSave={schoolFormMissing.length === 0}
-                  canSkip={false}
-                />
+                {renderWizardActions({ onSave: handleSaveSchool, saveLabel: "Criar Unidade →", canSave: schoolFormMissing.length === 0, canSkip: false })}
               </div>
             )}
 
@@ -1398,10 +1395,7 @@ export default function UnidadesPage() {
                     onChange={(v) => setAdminForm((p) => ({ ...p, cpf: v }))}
                   />
                 </div>
-                <WizardActions
-                  onSave={handleSaveAdmin}
-                  saveLabel="Salvar Administrador →"
-                />
+                {renderWizardActions({ onSave: handleSaveAdmin, saveLabel: "Salvar Administrador →" })}
               </div>
             )}
 
@@ -1479,10 +1473,7 @@ export default function UnidadesPage() {
                 >
                   + Adicionar Turma
                 </button>
-                <WizardActions
-                  onSave={handleSaveTurmas}
-                  saveLabel="Salvar Turmas →"
-                />
+                {renderWizardActions({ onSave: handleSaveTurmas, saveLabel: "Salvar Turmas →" })}
               </div>
             )}
 
@@ -1624,8 +1615,7 @@ export default function UnidadesPage() {
                 >
                   + Adicionar Coordenador
                 </button>
-                <WizardActions
-                  onSave={() =>
+                {renderWizardActions({ onSave: () =>
                     handleSaveUsers(
                       pedagogicos,
                       setPedagogicos,
@@ -1633,10 +1623,7 @@ export default function UnidadesPage() {
                       4,
                       "pedagogicos",
                       turmasApi.addPedagogico,
-                    )
-                  }
-                  saveLabel="Salvar Pedagógico →"
-                />
+                    ), saveLabel: "Salvar Pedagógico →" })}
               </div>
             )}
 
@@ -1777,8 +1764,7 @@ export default function UnidadesPage() {
                 >
                   + Adicionar Professor
                 </button>
-                <WizardActions
-                  onSave={() =>
+                {renderWizardActions({ onSave: () =>
                     handleSaveUsers(
                       professores,
                       setProfessores,
@@ -1786,10 +1772,7 @@ export default function UnidadesPage() {
                       5,
                       "professores",
                       turmasApi.addProfessor,
-                    )
-                  }
-                  saveLabel="Salvar Professores →"
-                />
+                    ), saveLabel: "Salvar Professores →" })}
               </div>
             )}
 
@@ -1894,10 +1877,7 @@ export default function UnidadesPage() {
                 >
                   + Adicionar Aluno
                 </button>
-                <WizardActions
-                  onSave={handleSaveAlunos}
-                  saveLabel="Salvar Alunos →"
-                />
+                {renderWizardActions({ onSave: handleSaveAlunos, saveLabel: "Salvar Alunos →" })}
               </div>
             )}
 

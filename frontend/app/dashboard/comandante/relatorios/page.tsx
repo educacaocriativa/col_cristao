@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { getStoredUser, isDemoUser, type AuthUser } from "../../../_lib/auth";
+import { useMemo } from "react";
+import { isDemoUser } from "../../../_lib/auth";
+import { useStoredUser } from "../../../_lib/useStoredUser";
 import { TEACHER_CLASSES, CLASS_GRADES, CLASS_STUDENTS } from "../../_components/teacherMockData";
-import { MOCK_SUBJECTS } from "../../_components/mockData";
 import RealRelatorios from "./RealRelatorios";
 
 function scoreColor(v: number) {
@@ -11,13 +11,8 @@ function scoreColor(v: number) {
 }
 
 export default function RelatoriosPage() {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const { user, hydrated } = useStoredUser();
 
-  useEffect(() => {
-    setUser(getStoredUser());
-    setHydrated(true);
-  }, []);
 
   const allGrades = useMemo(() => Object.values(CLASS_GRADES).flat(), []);
   const allStudents = useMemo(() => Object.values(CLASS_STUDENTS).flat(), []);

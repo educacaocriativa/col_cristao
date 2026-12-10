@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
-import { TEACHER_CLASSES, CLASS_GRADES, CLASS_STUDENTS } from "../_components/teacherMockData";
+import { isDemoUser } from "../../_lib/auth";
+import { useStoredUser } from "../../_lib/useStoredUser";
 import RedeHome from "./RedeHome";
 
 function scoreColor(v: number) {
@@ -27,13 +26,8 @@ const BNCC_SKILLS = [
 ];
 
 export default function GeneralPage() {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const { user, hydrated } = useStoredUser();
 
-  useEffect(() => {
-    setUser(getStoredUser());
-    setHydrated(true);
-  }, []);
 
   const networkStudents = MOCK_UNITS.reduce((s, u) => s + u.students, 0);
   const networkTeachers = MOCK_UNITS.reduce((s, u) => s + u.teachers, 0);

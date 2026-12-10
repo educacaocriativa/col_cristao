@@ -2,7 +2,8 @@
 
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getStoredUser, isDemoUser, type AuthUser } from "../../../../_lib/auth";
+import { isDemoUser } from "../../../../_lib/auth";
+import { useStoredUser } from "../../../../_lib/useStoredUser";
 import { FULL_ACTIVITIES, type Question } from "../../../_components/activityMockData";
 import MultipleChoice from "../../../_components/questions/MultipleChoice";
 import TrueFalse from "../../../_components/questions/TrueFalse";
@@ -76,13 +77,8 @@ export default function ActivityPage({ params }: { params: Promise<{ id: string 
   const { id } = use(params);
   const router  = useRouter();
 
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const { user, hydrated } = useStoredUser();
 
-  useEffect(() => {
-    setUser(getStoredUser());
-    setHydrated(true);
-  }, []);
 
   const activity = FULL_ACTIVITIES[id];
 

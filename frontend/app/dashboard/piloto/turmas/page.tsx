@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "../../../_lib/useQuery";
+import { useHydrated } from "../../../_lib/useStoredUser";
 import { turmasApi, scheduleApi } from "../../../_lib/api";
 import { turmaAreaBase } from "../../_lib/dashboardUtils";
 
@@ -51,13 +52,14 @@ export default function TurmasPage() {
   const isTeacher = base === "/dashboard/piloto";
   const [tab, setTab] = useState<"semana" | "turmas">(isTeacher ? "semana" : "turmas");
 
-  // Read ?tab= from URL on mount
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const sp = new URLSearchParams(window.location.search);
-    const t = sp.get("tab");
+  // Read ?tab= from URL once, já no navegador (durante o render, sem efeito)
+  const hydrated = useHydrated();
+  const [urlRead, setUrlRead] = useState(false);
+  if (hydrated && !urlRead) {
+    setUrlRead(true);
+    const t = new URLSearchParams(window.location.search).get("tab");
     if (t === "turmas" || (t === "semana" && isTeacher)) setTab(t);
-  }, []);
+  }
   const [search, setSearch] = useState("");
 
   const { data, loading } = useQuery<Turma[]>(

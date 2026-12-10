@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { getStoredUser, isDemoUser } from "../../../_lib/auth";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { isDemoUser } from "../../../_lib/auth";
+import { useStoredUser } from "../../../_lib/useStoredUser";
 import { socialApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
 
@@ -345,8 +346,12 @@ function ModerationQueue({ queue, onDecide }: {
 
 /* ── Página ───────────────────────────────────────────────── */
 export default function CanalFeed() {
-  const [me, setMe] = useState<{ id: string; name: string; role: string } | null>(null);
-  const [demo, setDemo] = useState(false);
+  const { user: storedUser } = useStoredUser();
+  const me = useMemo(
+    () => (storedUser ? { id: storedUser.id, name: storedUser.name, role: storedUser.role } : null),
+    [storedUser],
+  );
+  const demo = isDemoUser(storedUser);
   const [info, setInfo] = useState<CanalInfo>({ classes: [], canModerate: false, readOnly: false });
   const [classFilter, setClassFilter] = useState("");
   const [posts, setPosts] = useState<ApiPost[]>([]);
@@ -360,29 +365,49 @@ export default function CanalFeed() {
   const isStaff = ["professor", "pedagogico", "admin", "super_admin"].includes(me?.role ?? "");
 
   useEffect(() => {
-    const u = getStoredUser();
-    if (u) setMe({ id: u.id, name: u.name, role: u.role });
-    setDemo(isDemoUser(u));
     socialApi.turmas().then((d) => setInfo(d as CanalInfo)).catch(() => {});
   }, []);
+
+  const filterParams = useMemo(() => (classFilter ? { class_id: classFilter } : undefined), [classFilter]);
 
   const loadPosts = useCallback(async () => {
     setLoading(true);
     try {
-      const d = await socialApi.getPosts(classFilter ? { class_id: classFilter } : undefined);
+      const d = await socialApi.getPosts(filterParams);
       setPosts(d as ApiPost[]);
     } catch { setPosts([]); }
     finally { setLoading(false); }
-  }, [classFilter]);
+  }, [filterParams]);
 
   const loadQueue = useCallback(async () => {
     if (!info.canModerate) return;
-    try { setQueue(await socialApi.moderacao(classFilter ? { class_id: classFilter } : undefined) as Queue); }
-    catch { /* fila indisponível: mantém a anterior */ }
-  }, [classFilter, info.canModerate]);
+    try {
+      const q = await socialApi.moderacao(filterParams);
+      setQueue(q as Queue);
+    } catch { /* fila indisponível: mantém a anterior */ }
+  }, [filterParams, info.canModerate]);
 
-  useEffect(() => { loadPosts(); }, [loadPosts]);
-  useEffect(() => { loadQueue(); }, [loadQueue]);
+  // Trocou a turma do filtro: mostra "carregando" até a nova lista chegar.
+  const [loadedFilter, setLoadedFilter] = useState(classFilter);
+  if (loadedFilter !== classFilter) { setLoadedFilter(classFilter); setLoading(true); }
+
+  // Carga inicial e ao trocar o filtro (o estado só muda quando a resposta chega).
+  useEffect(() => {
+    let alive = true;
+    socialApi.getPosts(filterParams)
+      .then((d) => { if (alive) setPosts(d as ApiPost[]); })
+      .catch(() => { if (alive) setPosts([]); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [filterParams]);
+  useEffect(() => {
+    if (!info.canModerate) return;
+    let alive = true;
+    socialApi.moderacao(filterParams)
+      .then((q) => { if (alive) setQueue(q as Queue); })
+      .catch(() => { /* fila indisponível: mantém a anterior */ });
+    return () => { alive = false; };
+  }, [filterParams, info.canModerate]);
 
   function flash(msg: string) {
     setToast(msg);

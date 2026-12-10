@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
 import { turmasApi, scheduleApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
@@ -139,23 +139,27 @@ export default function CronogramaPage() {
     [classId, bimester, tab]
   );
 
-  // When class changes: reset configs and grid
-  useEffect(() => {
-    if (!classDetail) return;
-    const subs = classDetail.subjects ?? [];
-    setConfigs(subs.map(s => ({
-      subjectId: s.subject_id, teacherId: s.teacher_id,
-      subjectName: s.name, color: s.color, icon: s.icon,
-      weeklyCount: 0, availableDays: [],
-    })));
-    setGrid({});
-    setScheduleLoaded(false);
-  }, [classDetail]);
+  // When class changes: reset configs and grid (ajuste durante o render, sem efeito)
+  const [seenClassDetail, setSeenClassDetail] = useState(classDetail);
+  if (classDetail !== seenClassDetail) {
+    setSeenClassDetail(classDetail);
+    if (classDetail) {
+      const subs = classDetail.subjects ?? [];
+      setConfigs(subs.map(s => ({
+        subjectId: s.subject_id, teacherId: s.teacher_id,
+        subjectName: s.name, color: s.color, icon: s.icon,
+        weeklyCount: 0, availableDays: [],
+      })));
+      setGrid({});
+      setScheduleLoaded(false);
+    }
+  }
 
   // Load existing schedule when slots arrive (só se forem da turma selecionada)
-  useEffect(() => {
-    if (!existingSlots || scheduleLoaded) return;
-    if (existingSlots.classId !== classId || classDetail?.id !== classId) return;
+  if (
+    existingSlots && !scheduleLoaded &&
+    existingSlots.classId === classId && classDetail?.id === classId
+  ) {
     const g: Record<string, SlotCell> = {};
     for (const s of existingSlots.slots) {
       g[`${s.day_of_week}-${s.period}`] = {
@@ -175,7 +179,7 @@ export default function CronogramaPage() {
       return { ...c, weeklyCount: Math.min(6, mine.length), availableDays: days };
     }));
     setScheduleLoaded(true);
-  }, [existingSlots, scheduleLoaded, classId, classDetail]);
+  }
 
   function updateConfig(subjectId: string, field: "weeklyCount" | "availableDays", value: number | number[]) {
     setConfigs(prev => prev.map(c => c.subjectId === subjectId ? { ...c, [field]: value } : c));

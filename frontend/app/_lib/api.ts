@@ -16,9 +16,12 @@ function endInactiveSession(motivo: 'unidade-inativa' | 'conta-inativa'): void {
   endingSession = true;
   if (isImpersonating()) {
     stopImpersonation();
+    // Recarga completa de propósito: zera todo o estado da sessão que caiu.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.href = '/dashboard/general/unidades';
   } else {
     clearSession();
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.href = `/login?motivo=${motivo}`;
   }
 }
@@ -61,6 +64,8 @@ async function apiFetch<T = unknown>(
     if (res.status === 403 && err.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined'
         && !window.location.pathname.startsWith('/trocar-senha')) {
       updateStoredUser({ mustChangePassword: true });
+      // Recarga completa de propósito (fora de componente, sem router).
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = '/trocar-senha';
     }
     throw new Error(err.message || `HTTP ${res.status}`);

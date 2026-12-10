@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useHydrated } from "../../_lib/useStoredUser";
 import { useRouter, usePathname } from "next/navigation";
 import { getStoredUser, updateStoredUser, isImpersonating, getOriginalUser, stopImpersonation, isDemoSession, ROLE_DASHBOARD, type AuthUser, type UserRole } from "../../_lib/auth";
 import { authApi } from "../../_lib/api";
@@ -29,9 +30,6 @@ export default function DashboardLayout({
 }: DashboardLayoutProps) {
   const router   = useRouter();
   const pathname = usePathname();
-  const [user, setUser]           = useState<AuthUser | null>(null);
-  const [impersonating, setImpersonating] = useState(false);
-  const [originalUser, setOriginalUser]   = useState<AuthUser | null>(null);
   // Celular: menu lateral em gaveta. Fecha ao trocar de tela e com Esc.
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPath, setMenuPath] = useState(pathname);
@@ -43,26 +41,34 @@ export default function DashboardLayout({
     return () => document.removeEventListener("keydown", onKey);
   }, [menuOpen]);
 
-  useEffect(() => {
+  // Sessão lida do navegador após a hidratação e relida a cada troca de tela
+  // (ex.: nome alterado no perfil). Usuário sem acesso a esta área é
+  // redirecionado e não chega a ver o painel.
+  const hydrated = useHydrated();
+  const session = useMemo(() => {
+    if (!hydrated) return null;
+    void pathname;
     const stored = getStoredUser();
-    if (!stored) {
-      router.replace("/login");
-      return;
-    }
+    let redirectTo: string | null = null;
+    if (!stored) redirectTo = "/login";
     // Equipe com senha inicial/provisória troca antes de usar o sistema
-    if (stored.mustChangePassword && !isImpersonating() && !isDemoSession()) {
-      router.replace("/trocar-senha");
-      return;
-    }
-    if (!allowedRoles.includes(stored.role as UserRole)) {
-      // Logado, mas sem permissão para esta área: volta para a própria área.
-      router.replace(ROLE_DASHBOARD[stored.role as UserRole] ?? "/login");
-      return;
-    }
-    setUser(stored);
-    setImpersonating(isImpersonating());
-    setOriginalUser(getOriginalUser());
-  }, [router, allowedRoles]);
+    else if (stored.mustChangePassword && !isImpersonating() && !isDemoSession()) redirectTo = "/trocar-senha";
+    // Logado, mas sem permissão para esta área: volta para a própria área.
+    else if (!allowedRoles.includes(stored.role as UserRole)) redirectTo = ROLE_DASHBOARD[stored.role as UserRole] ?? "/login";
+    return {
+      redirectTo,
+      user: redirectTo ? null : stored,
+      impersonating: isImpersonating(),
+      originalUser: getOriginalUser(),
+    };
+  }, [hydrated, pathname, allowedRoles]);
+  const redirectTo = session?.redirectTo ?? null;
+  useEffect(() => {
+    if (redirectTo) router.replace(redirectTo);
+  }, [redirectTo, router]);
+  const user: AuthUser | null = session?.user ?? null;
+  const impersonating = session?.impersonating ?? false;
+  const originalUser = session?.originalUser ?? null;
 
   // Confere no servidor se a sessão ainda vale (ex.: unidade desativada com o
   // usuário logado). Telas com dados fixos não consultam a API, então sem isso
@@ -94,7 +100,6 @@ export default function DashboardLayout({
 
   function handleStopImpersonation() {
     stopImpersonation();
-    const orig = getOriginalUser() ?? getStoredUser();
     // After stop, stored user is restored — navigate to super_admin dashboard
     router.push(ROLE_DASHBOARD["super_admin"]);
   }

@@ -29,10 +29,6 @@ const STATUS_CHAR: Record<string, string> = {
   justificada: "J",
 };
 
-function fmt(date: string) {
-  // date is "YYYY-MM-DD"
-  return new Date(date + "T12:00:00").toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-}
 function fmtFull(date: string) {
   return new Date(date + "T12:00:00").toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" });
 }
@@ -41,7 +37,7 @@ export default function ListaChamadaPage() {
   const [selectedTurma, setSelectedTurma] = useState<string>("");
   const [selectedSubject, setSelectedSubject] = useState<string>("");
 
-  const { data: turmas, loading: turmasLoading } = useQuery<Turma[]>(
+  const { data: turmas } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>,
     []
   );
@@ -69,8 +65,8 @@ export default function ListaChamadaPage() {
     return m;
   }, [historico]);
 
-  const students = historico?.students ?? [];
-  const sessions = historico?.sessions ?? [];
+  const students = useMemo(() => historico?.students ?? [], [historico]);
+  const sessions = useMemo(() => historico?.sessions ?? [], [historico]);
 
   // Per-student stats
   const studentStats = useMemo(() => {

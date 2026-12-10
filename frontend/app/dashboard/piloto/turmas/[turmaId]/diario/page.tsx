@@ -1,9 +1,10 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { diarioApi, turmasApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
+import { useHydrated } from "../../../../../_lib/useStoredUser";
 import { notify } from "@/app/_lib/notify";
 
 interface Subject { id: string; subject_id: string; name: string; color: string; }
@@ -52,12 +53,15 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
   );
 
   // Auto-open from chamada redirect (reads ?date=&subject_id= on client)
-  useEffect(() => {
-    if (typeof window === "undefined" || editing) return;
+  // (lido uma vez, já no navegador, durante o render — sem efeito)
+  const hydrated = useHydrated();
+  const [urlRead, setUrlRead] = useState(false);
+  if (hydrated && !urlRead) {
+    setUrlRead(true);
     const sp = new URLSearchParams(window.location.search);
     const preDate = sp.get("date");
     const preSubjectId = sp.get("subject_id");
-    if (preDate && preSubjectId) {
+    if (preDate && preSubjectId && !editing) {
       setEditing({
         date: preDate,
         subject_id: preSubjectId,
@@ -67,8 +71,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
         resources: "",
       });
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }
 
   const { data: entries, loading, refetch } = useQuery<DiaryEntry[]>(
     () => diarioApi.list({ class_id: turmaId }) as Promise<DiaryEntry[]>,

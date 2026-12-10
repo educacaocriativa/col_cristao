@@ -40,7 +40,7 @@ export default function LojaPage() {
     []
   );
 
-  const { data: purchases, loading: purchasesLoading, refetch: refetchPurchases } = useQuery<Purchase[]>(
+  const { data: purchases, loading: purchasesLoading } = useQuery<Purchase[]>(
     tab === "historico" ? () => lojaApi.getCompras() as Promise<Purchase[]> : null,
     [tab]
   );

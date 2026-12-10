@@ -27,11 +27,17 @@ export default function VincularAlunosPage() {
   const { data: alunos, loading } = useQuery<Aluno[]>(() => alunosApi.list() as Promise<Aluno[]>, []);
 
   // Quando muda a turma, carrega quem já está nela e pré-marca
-  useEffect(() => {
+  // (limpa a seleção já no render da troca; o efeito só busca a lista)
+  const [seenTurma, setSeenTurma] = useState(selectedTurma);
+  if (seenTurma !== selectedTurma) {
+    setSeenTurma(selectedTurma);
     setChecked(new Set());
     setSavedMsg("");
-    if (!selectedTurma) { setAlunosNaTurma(new Set()); return; }
-    setLoadingTurma(true);
+    if (!selectedTurma) setAlunosNaTurma(new Set());
+    else setLoadingTurma(true);
+  }
+  useEffect(() => {
+    if (!selectedTurma) return;
     (turmasApi.getAlunos(selectedTurma) as Promise<AlunoTurma[]>)
       .then(lista => {
         const ids = new Set(lista.map(a => a.id));

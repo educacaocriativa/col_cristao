@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useMemo, useState } from "react";
+import { use, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { turmasApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
@@ -48,11 +48,10 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   );
 
   // Auto-select first subject
-  useEffect(() => {
-    if (turma?.subjects.length && !subjectId) {
-      setSubjectId(turma.subjects[0].subject_id);
-    }
-  }, [turma, subjectId]);
+  // (ajuste durante o render: a condição deixa de valer logo após a escolha)
+  if (turma?.subjects.length && !subjectId) {
+    setSubjectId(turma.subjects[0].subject_id);
+  }
 
   // Load chamada whenever date or subjectId changes
   const { data: chamada, loading: chamadaLoading } = useQuery<AttendanceData>(
@@ -63,20 +62,24 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   );
 
   // Sync records from API response
-  useEffect(() => {
-    if (!chamada?.records) return;
+  const [seenChamada, setSeenChamada] = useState(chamada);
+  if (seenChamada !== chamada) {
+    setSeenChamada(chamada);
+    if (chamada?.records) syncFrom(chamada.records);
+  }
+  function syncFrom(rows: AttendanceData["records"]) {
     const init: Record<string, AttendanceStatus> = {};
     const initNotes: Record<string, string> = {};
-    chamada.records.forEach((r) => {
+    rows.forEach((r) => {
       init[r.student_id] = (r.status as AttendanceStatus) || "presente";
       if (r.note) initNotes[r.student_id] = r.note;
     });
     setRecords(init);
     setNotes(initNotes);
     setSaved(false);
-  }, [chamada]);
+  }
 
-  const students = chamada?.records ?? [];
+  const students = useMemo(() => chamada?.records ?? [], [chamada]);
 
   const counts = useMemo(() => ({
     presente:    Object.values(records).filter((v) => v === "presente").length,

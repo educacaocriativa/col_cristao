@@ -49,7 +49,8 @@ export default function ProvasView({ canUpload }: { canUpload: boolean }) {
   }
 
   useEffect(() => {
-    refetch()
+    provasApi.list()
+      .then((data) => setProvas(data as ProvaPdf[]))
       .catch((err) => setError(err instanceof Error ? err.message : "Erro ao carregar provas."))
       .finally(() => setLoading(false));
   }, []);

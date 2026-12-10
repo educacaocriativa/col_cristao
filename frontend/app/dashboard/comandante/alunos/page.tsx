@@ -63,9 +63,6 @@ const EMPTY_FORM = {
 function getInitials(name: string) {
   return name.split(" ").map(n => n[0]).join("").slice(0, 2).toUpperCase();
 }
-function formatPhone(v: string | null) {
-  return v ? v.replace(/\D/g, "").replace(/(\d{2})(\d{5})(\d{4})/, "($1) $2-$3") : "";
-}
 
 // ── página ─────────────────────────────────────────────────────
 export default function AlunosAdminPage() {

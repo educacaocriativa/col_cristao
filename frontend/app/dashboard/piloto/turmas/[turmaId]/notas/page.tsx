@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { turmasApi, gradeItemsApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
@@ -59,11 +59,10 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
     [turmaId]
   );
 
-  useEffect(() => {
-    if (turma?.subjects.length && !subjectId) {
-      setSubjectId(turma.subjects[0].subject_id);
-    }
-  }, [turma, subjectId]);
+  // (ajuste durante o render: a condição deixa de valer logo após a escolha)
+  if (turma?.subjects.length && !subjectId) {
+    setSubjectId(turma.subjects[0].subject_id);
+  }
 
   const { data: gradeData, loading, refetch } = useQuery<GradeData>(
     subjectId
@@ -81,8 +80,12 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
   );
 
   // Sync manual score edits
-  useEffect(() => {
-    if (!gradeData) return;
+  const [seenGradeData, setSeenGradeData] = useState(gradeData);
+  if (seenGradeData !== gradeData) {
+    setSeenGradeData(gradeData);
+    if (gradeData) setScoreEdits(scoreEditsFrom(gradeData));
+  }
+  function scoreEditsFrom(gradeData: NonNullable<typeof seenGradeData>) {
     const edits: Record<string, Record<string, string>> = {};
     gradeData.items
       .filter((i) => i.item_type === "sala")
@@ -92,8 +95,8 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
           .filter((s) => s.item_id === item.id)
           .forEach((s) => { edits[item.id][s.student_id] = s.score !== null ? String(s.score) : ""; });
       });
-    setScoreEdits(edits);
-  }, [gradeData]);
+    return edits;
+  }
 
   const students = turma?.students ?? [];
   const items = gradeData?.items ?? [];

@@ -17,7 +17,7 @@ export default function BibliotecaAlunoPage() {
     () => materiaisApi.list() as Promise<MaterialItem[]>,
     []
   );
-  const materials = data ?? [];
+  const materials = useMemo(() => data ?? [], [data]);
 
   const subjects = useMemo(() => {
     const map = new Map<string, { id: string; name: string; color: string; icon: string; count: number }>();

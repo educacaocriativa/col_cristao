@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
-import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
+import { isDemoUser } from "../../_lib/auth";
+import { useStoredUser } from "../../_lib/useStoredUser";
 import { MOCK_GRADES, MOCK_ANNOUNCEMENTS, MOCK_SUBJECTS } from "../_components/mockData";
 import { CLASS_GRADES, CLASS_STUDENTS } from "../_components/teacherMockData";
 import RealHome from "./RealHome";
@@ -17,16 +18,8 @@ function scoreColor(v: number) {
 }
 
 export default function ControlePage() {
-  const [parentName, setParentName] = useState("Responsável");
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
-
-  useEffect(() => {
-    const u = getStoredUser();
-    setUser(u);
-    if (u) setParentName(u.name.split(" ")[0]);
-    setHydrated(true);
-  }, []);
+  const { user, hydrated } = useStoredUser();
+  const parentName = user ? user.name.split(" ")[0] : "Responsável";
 
   const avgGrade = useMemo(() => {
     const vals = [MY_GRADES?.bimester1, MY_GRADES?.bimester2].filter((v): v is number => v !== undefined);

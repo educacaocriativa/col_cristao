@@ -1,20 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { getStoredUser, isDemoUser, type AuthUser } from "../../../_lib/auth";
+import { isDemoUser } from "../../../_lib/auth";
+import { useStoredUser } from "../../../_lib/useStoredUser";
 import { TEACHER_CLASSES, DIARY_ENTRIES } from "../../_components/teacherMockData";
 import RealDiario from "../RealDiario";
 
 export default function DiarioGlobalPage() {
   const [filterClass, setFilterClass] = useState<string>("all");
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const { user, hydrated } = useStoredUser();
 
-  useEffect(() => {
-    setUser(getStoredUser());
-    setHydrated(true);
-  }, []);
 
   const filtered = useMemo(() =>
     filterClass === "all"

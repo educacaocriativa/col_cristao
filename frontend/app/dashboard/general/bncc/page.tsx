@@ -181,7 +181,7 @@ export default function BNCCPage() {
           code,description,subject_area,grade_level,component
         </p>
         <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.3)" }}>
-          Exemplo: EF04MA01,"Resolver problemas de adição…",Matemática,4º Ano,Números e Operações
+          Exemplo: EF04MA01,&quot;Resolver problemas de adição…&quot;,Matemática,4º Ano,Números e Operações
         </p>
       </div>
 

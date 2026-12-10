@@ -16,12 +16,6 @@ interface FreqRow {
   percentual: number;
 }
 
-const STATUS_CONFIG = {
-  presente:    { label: "Presente",    color: "#34d399", bg: "rgba(52,211,153,0.12)",  icon: "✅" },
-  falta:       { label: "Falta",       color: "#f87171", bg: "rgba(248,113,113,0.12)", icon: "❌" },
-  justificada: { label: "Justificada", color: "#fbbf24", bg: "rgba(251,191,36,0.12)",  icon: "📝" },
-};
-
 export default function FrequenciaPage() {
   const { filho } = useFilho();
 

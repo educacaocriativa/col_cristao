@@ -12,18 +12,38 @@ interface Star {
   opacity: number;
 }
 
+/**
+ * Sorteio com semente fixa (mulberry32): as estrelas parecem aleatórias, mas
+ * saem iguais no servidor e no navegador. Com Math.random() cada lado sorteava
+ * posições diferentes e o React avisava que o HTML não batia (hidratação).
+ */
+function seededRandom(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeStars(count: number): Star[] {
+  const rnd = seededRandom(20260101 + count);
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  return Array.from({ length: count }, (_, i) => ({
+    id: i,
+    x: round(rnd() * 100),
+    y: round(rnd() * 100),
+    size: round(rnd() * 2.5 + 0.5),
+    duration: round(rnd() * 4 + 2),
+    delay: round(rnd() * 5),
+    opacity: round(rnd() * 0.7 + 0.3),
+  }));
+}
+
 export default function StarField({ count = 80 }: { count?: number }) {
-  const stars = useMemo<Star[]>(() => {
-    return Array.from({ length: count }, (_, i) => ({
-      id: i,
-      x: Math.random() * 100,
-      y: Math.random() * 100,
-      size: Math.random() * 2.5 + 0.5,
-      duration: Math.random() * 4 + 2,
-      delay: Math.random() * 5,
-      opacity: Math.random() * 0.7 + 0.3,
-    }));
-  }, [count]);
+  const stars = useMemo(() => makeStars(count), [count]);
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none">

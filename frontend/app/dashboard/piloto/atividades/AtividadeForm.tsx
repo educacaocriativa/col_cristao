@@ -19,17 +19,6 @@ const DIFFICULTIES = [
   { key: "dificil" as const, label: "Difícil", color: "#f87171" },
 ];
 
-const SUBJECTS = [
-  { id: "mat",  name: "Matemática",        color: "#3b82f6", icon: "🔢" },
-  { id: "por",  name: "Língua Portuguesa", color: "#8b5cf6", icon: "📖" },
-  { id: "cien", name: "Ciências",          color: "#10b981", icon: "🔬" },
-  { id: "hist", name: "História",          color: "#f59e0b", icon: "🏛" },
-  { id: "geo",  name: "Geografia",         color: "#ef4444", icon: "🌍" },
-  { id: "ing",  name: "Inglês",            color: "#6366f1", icon: "🌐" },
-  { id: "art",  name: "Arte",              color: "#ec4899", icon: "🎨" },
-  { id: "ef",   name: "Ed. Física",        color: "#14b8a6", icon: "⚽" },
-];
-
 const ACTIVITY_TYPES = [
   { key: "atividade" as const, label: "Atividade", icon: "📝" },
   { key: "prova"     as const, label: "Prova",     icon: "📋" },
@@ -1014,7 +1003,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>
-                        Nível Bloom's
+                        Nível Bloom&apos;s
                       </label>
                       <select value={editingQ.bloomLevel}
                         onChange={(e) => setQField("bloomLevel", e.target.value)}
@@ -1249,7 +1238,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                   <span className="text-5xl">✏️</span>
                   <p className="text-base font-semibold text-white">Adicione questões à sua atividade</p>
                   <p className="text-sm" style={{ color: "rgba(255,255,255,0.35)" }}>
-                    Crie manualmente ou use a IA para gerar questões com Bloom's, BNCC e TRI automáticos
+                    Crie manualmente ou use a IA para gerar questões com Bloom&apos;s, BNCC e TRI automáticos
                   </p>
                   <div className="flex gap-3 mt-2">
                     <button onClick={openNewQuestion}

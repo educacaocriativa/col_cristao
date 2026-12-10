@@ -15,7 +15,7 @@ interface Entry {
 export default function RealDiario() {
   const [classFilter, setClassFilter] = useState("all");
   const { data, loading, error } = useQuery<Entry[]>(() => diarioApi.list() as Promise<Entry[]>, []);
-  const entries = data ?? [];
+  const entries = useMemo(() => data ?? [], [data]);
 
   const classes = useMemo(() => {
     const map = new Map<string, { id: string; name: string; count: number }>();
