@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { resetPasswordApi } from "../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 interface ResetResult { password: string; name: string; login: string | null; profileCode: string | null; mustChange: boolean }
 
@@ -23,7 +24,7 @@ export default function ResetPasswordButton({
       setResult(await resetPasswordApi.reset(userId) as ResetResult);
       setCopied(false);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao gerar nova senha.");
+      notify(err instanceof Error ? err.message : "Erro ao gerar nova senha.");
     } finally {
       setBusy(false);
     }

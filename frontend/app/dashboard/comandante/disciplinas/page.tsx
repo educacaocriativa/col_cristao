@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
 import { subjectsApi } from "../../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 interface Subject {
   id: string; name: string; code: string | null; color: string;
@@ -85,7 +86,7 @@ export default function DisciplinasPage() {
       closeModal();
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar disciplina.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar disciplina.");
     } finally {
       setSaving(false);
     }
@@ -98,7 +99,7 @@ export default function DisciplinasPage() {
       await subjectsApi.delete(id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao desativar disciplina.");
+      notify(err instanceof Error ? err.message : "Erro ao desativar disciplina.");
     } finally {
       setDeleting(null);
     }
@@ -110,7 +111,7 @@ export default function DisciplinasPage() {
       await subjectsApi.reactivate(id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao reativar disciplina.");
+      notify(err instanceof Error ? err.message : "Erro ao reativar disciplina.");
     } finally {
       setReactivating(null);
     }

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "../../_lib/useQuery";
 import { comunicadosApi, turmasApi } from "../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 const PRIORITY_CONFIG = {
   urgente:     { label: "Urgente",     color: "#f87171", bg: "rgba(248,113,113,0.1)",  icon: "🚨" },
@@ -90,7 +91,7 @@ export default function ComunicadosManager({ canCreate = true }: Props) {
       setCreating(false);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao publicar comunicado.");
+      notify(err instanceof Error ? err.message : "Erro ao publicar comunicado.");
     } finally {
       setSaving(false);
     }
@@ -103,7 +104,7 @@ export default function ComunicadosManager({ canCreate = true }: Props) {
     try {
       await comunicadosApi.delete(ann.id);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao remover comunicado.");
+      notify(err instanceof Error ? err.message : "Erro ao remover comunicado.");
     } finally {
       setBusyId(null);
       refetch();

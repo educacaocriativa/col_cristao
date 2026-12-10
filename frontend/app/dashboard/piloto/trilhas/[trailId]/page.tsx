@@ -4,6 +4,7 @@ import { use, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { trilhasApi, atividadesApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 type StepType = "video" | "pdf" | "activity" | "text";
 
@@ -83,7 +84,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
       setStepForm({ ...BLANK_STEP });
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao adicionar etapa.");
+      notify(err instanceof Error ? err.message : "Erro ao adicionar etapa.");
     } finally {
       setSaving(false);
     }
@@ -107,7 +108,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
       setStepForm({ ...BLANK_STEP });
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao atualizar etapa.");
+      notify(err instanceof Error ? err.message : "Erro ao atualizar etapa.");
     } finally {
       setSaving(false);
     }
@@ -119,7 +120,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
       await trilhasApi.deleteStep(trailId, stepId);
     } catch (err) {
       if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
-        alert(err instanceof Error ? err.message : "Erro ao remover etapa.");
+        notify(err instanceof Error ? err.message : "Erro ao remover etapa.");
       }
     }
     refetch();
@@ -132,7 +133,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
       await trilhasApi.update(trailId, { published: !trail.published });
     } catch (err) {
       if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
-        alert(err instanceof Error ? err.message : "Erro ao atualizar trilha.");
+        notify(err instanceof Error ? err.message : "Erro ao atualizar trilha.");
       }
     }
     refetch();

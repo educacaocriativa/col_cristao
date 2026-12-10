@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { calendarApi, turmasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 const TYPE_CONFIG: Record<string, { label: string; color: string; bg: string; icon: string }> = {
   prova:      { label: "Prova",        color: "#f87171", bg: "rgba(248,113,113,0.12)", icon: "📋" },
@@ -95,7 +96,7 @@ export default function CalendarioPage() {
       setAdding(false);
       if (y !== year) setYear(y); else refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao criar evento.");
+      notify(err instanceof Error ? err.message : "Erro ao criar evento.");
     } finally {
       setSaving(false);
     }
@@ -108,7 +109,7 @@ export default function CalendarioPage() {
     try {
       await calendarApi.delete(e.id);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao remover evento.");
+      notify(err instanceof Error ? err.message : "Erro ao remover evento.");
     } finally {
       setBusyId(null);
       refetch();

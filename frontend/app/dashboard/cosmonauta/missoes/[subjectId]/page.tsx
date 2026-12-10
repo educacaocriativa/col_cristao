@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { trilhasApi, coinsApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 interface TrailStep {
   id: string; step_order: number;
@@ -83,7 +84,7 @@ function StepModal({ step, trailId, color, onComplete, onClose }: {
       const res = await trilhasApi.completarStep(trailId, step.id) as { coinsAwarded: number };
       onComplete(res.coinsAwarded ?? 0);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao concluir etapa.");
+      notify(err instanceof Error ? err.message : "Erro ao concluir etapa.");
     }
     finally { setCompleting(false); }
   }
@@ -184,7 +185,7 @@ function GroupModal({ node, trailId, color, onComplete, onClose }: {
       setLocalDone((prev) => new Set([...prev, step.id]));
       onComplete(res.coinsAwarded ?? 0);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao concluir etapa.");
+      notify(err instanceof Error ? err.message : "Erro ao concluir etapa.");
     }
     finally { setCompleting(null); }
   }

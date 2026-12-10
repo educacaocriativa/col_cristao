@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "../../../_lib/useQuery";
 import { alunosApi, turmasApi, schoolsApi, subjectsApi } from "../../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 const SHIFT_LABEL: Record<string, string> = {
   manha: "Manhã", tarde: "Tarde", noturno: "Noturno", integral: "Integral",
@@ -171,7 +172,7 @@ export default function TurmasAdminPage() {
       const lines = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
         .map((l, i) => ({ text: l, num: i + 1 }))
         .filter(l => l.text.trim() && !l.text.trim().startsWith('#'));
-      if (lines.length < 2) { alert('Arquivo CSV vazio ou sem dados.'); return; }
+      if (lines.length < 2) { notify('Arquivo CSV vazio ou sem dados.'); return; }
       const delim = detectDelimiter(lines[0].text);
       const headers = parseCsvLine(lines[0].text, delim).map(h => h.toLowerCase().trim().replace(/^\uFEFF/, ''));
       const rows = lines.slice(1).map(({ text: line, num }) => {
@@ -216,7 +217,7 @@ export default function TurmasAdminPage() {
       setCsvResults([...results, ...ignoredResults].sort((a, b) => (a.lines[0] ?? 0) - (b.lines[0] ?? 0)));
       if (res.successCount > 0) refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro na importação.');
+      notify(err instanceof Error ? err.message : 'Erro na importação.');
     } finally {
       setCsvImporting(false);
     }
@@ -226,7 +227,7 @@ export default function TurmasAdminPage() {
 
   async function handleDelete(t: Turma) {
     if (t.student_count > 0) {
-      alert(`Não dá para excluir ${t.full_name}: ela tem ${t.student_count} aluno(s). Só turmas vazias (criadas por engano) podem ser excluídas.`);
+      notify(`Não dá para excluir ${t.full_name}: ela tem ${t.student_count} aluno(s). Só turmas vazias (criadas por engano) podem ser excluídas.`);
       return;
     }
     if (!confirm(`Excluir a turma ${t.full_name}?\n\nAs disciplinas, professores e o cronograma ligados a ela também saem. Isso não pode ser desfeito.`)) return;
@@ -235,7 +236,7 @@ export default function TurmasAdminPage() {
       await turmasApi.remove(t.id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao excluir turma.");
+      notify(err instanceof Error ? err.message : "Erro ao excluir turma.");
     } finally {
       setDeletingId(null);
     }
@@ -288,7 +289,7 @@ export default function TurmasAdminPage() {
         refetch();
       }
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar turma.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar turma.");
     } finally {
       setSaving(false);
     }

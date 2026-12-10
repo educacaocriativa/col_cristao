@@ -31,3 +31,6 @@ npm-debug.log*
 
 # Arquivos enviados pelos usuários (livros, provas, materiais)
 backend/uploads/
+
+# Backups locais (scripts/backup.sh)
+backups/

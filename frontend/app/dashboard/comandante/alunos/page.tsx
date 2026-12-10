@@ -5,6 +5,7 @@ import { useQuery } from "../../../_lib/useQuery";
 import { alunosApi, turmasApi, usuariosApi } from "../../../_lib/api";
 import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import React from "react";
+import { notify } from "@/app/_lib/notify";
 
 // ── tipos ──────────────────────────────────────────────────────
 interface Aluno {
@@ -160,7 +161,7 @@ export default function AlunosAdminPage() {
       setActiveSection(6);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao matricular aluno.");
+      notify(err instanceof Error ? err.message : "Erro ao matricular aluno.");
     } finally {
       setSaving(false);
     }
@@ -175,7 +176,7 @@ export default function AlunosAdminPage() {
       refetch();
     } catch (err) {
       // Fica no passo da turma para tentar de novo ou pular
-      alert(`Não foi possível vincular à turma: ${err instanceof Error ? err.message : "erro desconhecido"}`);
+      notify(`Não foi possível vincular à turma: ${err instanceof Error ? err.message : "erro desconhecido"}`);
     } finally {
       setLinkingClass(false);
     }
@@ -200,7 +201,7 @@ export default function AlunosAdminPage() {
       setEditing(null);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar aluno.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar aluno.");
     } finally {
       setEditSaving(false);
     }
@@ -213,7 +214,7 @@ export default function AlunosAdminPage() {
       await usuariosApi.update(a.id, { active: !a.active });
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao alterar o status do aluno.");
+      notify(err instanceof Error ? err.message : "Erro ao alterar o status do aluno.");
     } finally {
       setBusyId(null);
     }
@@ -230,7 +231,7 @@ export default function AlunosAdminPage() {
       setParentResult(r);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao criar o acesso do responsável.");
+      notify(err instanceof Error ? err.message : "Erro ao criar o acesso do responsável.");
     } finally {
       setParentBusy(null);
     }
@@ -239,8 +240,8 @@ export default function AlunosAdminPage() {
   async function copyParentAccess() {
     if (!parentResult) return;
     const text = `Acesso ao Colégio Cristão\nE-mail: ${parentResult.email}\nSenha: ${parentResult.password}`;
-    try { await navigator.clipboard.writeText(text); alert("Dados de acesso copiados."); }
-    catch { alert(text); }
+    try { await navigator.clipboard.writeText(text); notify("Dados de acesso copiados."); }
+    catch { notify(text, "info", { sticky: true }); }
   }
 
   // Lista de acessos gerados na importação → CSV para entregar aos alunos
@@ -293,7 +294,7 @@ export default function AlunosAdminPage() {
       const text = (e.target?.result as string) ?? '';
       const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim().split('\n')
         .filter(l => l.trim() && !l.trim().startsWith('#'));
-      if (lines.length < 2) { alert('Arquivo CSV vazio ou sem dados.'); return; }
+      if (lines.length < 2) { notify('Arquivo CSV vazio ou sem dados.'); return; }
       const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase().trim().replace(/^\uFEFF/, ''));
       const rows = lines.slice(1).map(line => {
         const vals = parseCsvLine(line);
@@ -342,7 +343,7 @@ export default function AlunosAdminPage() {
       })));
       if (res.successCount > 0) refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro na importação.');
+      notify(err instanceof Error ? err.message : 'Erro na importação.');
     } finally {
       setCsvImporting(false);
     }
@@ -871,7 +872,7 @@ export default function AlunosAdminPage() {
                   <div className="rounded-xl px-4 py-3 text-xs"
                     style={{ background: "rgba(240,192,64,0.08)", border: "1px solid rgba(240,192,64,0.2)", color: "#f0c040" }}>
                     🔑 Senha gerada: <strong>ALU25XXX@{form.cpf.replace(/\D/g,"").substring(0,3) || "???"}</strong>
-                    <br /><span style={{ color: "rgba(255,255,255,0.35)" }}>Formato: Código@3primeirosDigitosCPF</span>
+                    <br /><span style={{ color: "rgba(255,255,255,0.35)" }}>Formato: Código@3primeirosDigitosCPF · vale só para o primeiro acesso, quando o aluno cria uma senha própria</span>
                   </div>
                 </div>
               )}

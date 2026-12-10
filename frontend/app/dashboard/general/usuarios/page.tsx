@@ -6,6 +6,7 @@ import { usuariosApi, schoolsApi, impersonateApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import { startImpersonation, ROLE_DASHBOARD, type AuthUser, type UserRole } from "../../../_lib/auth";
+import { notify } from "@/app/_lib/notify";
 
 const ROLE_CONFIG = {
   super_admin: { label: "Comandante Geral", color: "#f87171", bg: "rgba(248,113,113,0.12)", icon: "🌌" },
@@ -109,7 +110,7 @@ export default function UsuariosPage() {
       setShowCreate(false);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar usuário.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar usuário.");
     } finally {
       setSaving(false);
     }
@@ -132,7 +133,7 @@ export default function UsuariosPage() {
       startImpersonation(res.token, res.user);
       router.push(ROLE_DASHBOARD[res.user.role as UserRole]);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao acessar como este usuário.");
+      notify(err instanceof Error ? err.message : "Erro ao acessar como este usuário.");
     }
   }
 

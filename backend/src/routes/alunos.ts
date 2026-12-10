@@ -159,8 +159,8 @@ router.post('/matricular', authorize('admin', 'super_admin'), async (req: AuthRe
         const password = initialPassword(profileCode, cpfDigits);
         const hash = await bcrypt.hash(password, 10);
         const userRes = await client.query(
-          `INSERT INTO users (school_id, name, email, password_hash, role, cpf, whatsapp, profile_code, active)
-           VALUES ($1,$2,$3,$4,'aluno',$5,$6,$7,true) RETURNING id`,
+          `INSERT INTO users (school_id, name, email, password_hash, role, cpf, whatsapp, profile_code, active, must_change_password)
+           VALUES ($1,$2,$3,$4,'aluno',$5,$6,$7,true,true) RETURNING id`,
           [targetSchool, name, email.toLowerCase().trim(), hash, cpfDigits || null, whatsapp || null, profileCode]
         );
         return { userId: userRes.rows[0].id as string, profileCode, password };
@@ -255,8 +255,8 @@ router.post('/import-bulk', authorize('admin', 'super_admin'), async (req: AuthR
             const password = initialPassword(profileCode, cpfDigits);
             const hash = await bcrypt.hash(password, 10);
             const userRes = await client.query(
-              `INSERT INTO users (school_id, name, email, password_hash, role, cpf, whatsapp, profile_code, active)
-               VALUES ($1,$2,$3,$4,'aluno',$5,$6,$7,true) RETURNING id`,
+              `INSERT INTO users (school_id, name, email, password_hash, role, cpf, whatsapp, profile_code, active, must_change_password)
+               VALUES ($1,$2,$3,$4,'aluno',$5,$6,$7,true,true) RETURNING id`,
               [targetSchool, s.name.trim(), s.email?.trim() ? s.email.toLowerCase().trim() : null, hash, cpfDigits || null, s.whatsapp?.trim() || null, profileCode]
             );
             const userId = userRes.rows[0].id as string;

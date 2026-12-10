@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { trilhasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 interface Trail {
   id: string;
@@ -61,7 +62,7 @@ export default function TrilhasPage() {
       setForm({ title: "", description: "", subject_id: "", class_id: "", bimester: "" });
       router.push(`/dashboard/piloto/trilhas/${created.id}`);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao criar trilha.");
+      notify(err instanceof Error ? err.message : "Erro ao criar trilha.");
     } finally {
       setSaving(false);
     }
@@ -72,7 +73,7 @@ export default function TrilhasPage() {
       await trilhasApi.update(trail.id, { published: !trail.published });
     } catch (err) {
       if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
-        alert(err instanceof Error ? err.message : "Erro ao atualizar trilha.");
+        notify(err instanceof Error ? err.message : "Erro ao atualizar trilha.");
       }
     }
     refetch();
@@ -84,7 +85,7 @@ export default function TrilhasPage() {
       await trilhasApi.delete(id);
     } catch (err) {
       if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
-        alert(err instanceof Error ? err.message : "Erro ao remover trilha.");
+        notify(err instanceof Error ? err.message : "Erro ao remover trilha.");
       }
     }
     refetch();

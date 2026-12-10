@@ -4,6 +4,7 @@ import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { diarioApi, turmasApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 interface Subject { id: string; subject_id: string; name: string; color: string; }
 interface TurmaBase { full_name: string; subjects: Subject[]; }
@@ -129,7 +130,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
       refetch();
       setTimeout(() => { setSaved(false); setEditing(null); }, 1200);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar.");
     } finally {
       setSaving(false);
     }
@@ -140,7 +141,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
     try {
       await diarioApi.delete(id);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao remover registro.");
+      notify(err instanceof Error ? err.message : "Erro ao remover registro.");
     }
     refetch();
   }

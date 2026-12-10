@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { lojaApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { notify } from "@/app/_lib/notify";
 
 interface Product {
   id: string;
@@ -81,7 +82,7 @@ export default function AdminLojaPage() {
       setShowModal(false);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar produto.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar produto.");
     } finally {
       setSaving(false);
     }
@@ -92,7 +93,7 @@ export default function AdminLojaPage() {
     try {
       await lojaApi.delete(id);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao remover produto.");
+      notify(err instanceof Error ? err.message : "Erro ao remover produto.");
     }
     refetch();
   }
@@ -103,7 +104,7 @@ export default function AdminLojaPage() {
     try {
       await lojaApi.entregar(purchaseId);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao marcar entrega.");
+      notify(err instanceof Error ? err.message : "Erro ao marcar entrega.");
     } finally {
       setBusyId(null);
       refetchPurchases();
@@ -118,9 +119,9 @@ ${pur.coins_spent} Estelares voltam para o aluno e o item volta ao estoque.`)) r
     setBusyId(pur.id);
     try {
       const r = (await lojaApi.cancelar(pur.id)) as { message?: string };
-      if (r?.message) alert(r.message);
+      if (r?.message) notify(r.message);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao cancelar pedido.");
+      notify(err instanceof Error ? err.message : "Erro ao cancelar pedido.");
     } finally {
       setBusyId(null);
       refetchPurchases();

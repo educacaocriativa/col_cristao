@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { turmasApi, atividadesApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 import type { QuestionType, Alternative, MatchPair } from "../../_components/activityMockData";
+import { notify } from "@/app/_lib/notify";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -1380,7 +1381,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
               <button onClick={async () => {
                   const unsupported = questions.findIndex((q) => !SUPPORTED_Q_TYPES.includes(q.type));
                   if (unsupported >= 0) {
-                    alert(`A questão ${unsupported + 1} é de um tipo que ainda não pode ser publicado. Use Múltipla Escolha ou Verdadeiro/Falso.`);
+                    notify(`A questão ${unsupported + 1} é de um tipo que ainda não pode ser publicado. Use Múltipla Escolha ou Verdadeiro/Falso.`);
                     return;
                   }
                   setPublishing(true);
@@ -1426,7 +1427,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                     else await atividadesApi.create(payload);
                     router.push("/dashboard/piloto/atividades");
                   } catch (err) {
-                    alert(err instanceof Error ? err.message : isEdit ? "Erro ao salvar." : "Erro ao publicar.");
+                    notify(err instanceof Error ? err.message : isEdit ? "Erro ao salvar." : "Erro ao publicar.");
                   } finally {
                     setPublishing(false);
                   }

@@ -1,5 +1,6 @@
 import { clearSession, getToken, isDemoSession, isImpersonating, stopImpersonation, updateStoredUser } from './auth';
 import { getDemoMockFor } from './demoMocks';
+import { notify } from "@/app/_lib/notify";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -34,7 +35,7 @@ async function apiFetch<T = unknown>(
     // Qualquer mutação em demo bloqueia com alert padronizado
     if (method !== 'GET') {
       if (typeof window !== 'undefined') {
-        window.alert(DEMO_READONLY_MESSAGE);
+        notify(DEMO_READONLY_MESSAGE);
       }
       throw new Error('DEMO_READONLY');
     }
@@ -193,7 +194,7 @@ export const materiaisApi = {
   /** Envia um PDF (FormData com file, title, subject_id, bimester?, description?). */
   upload: async (form: FormData) => {
     if (isDemoSession()) {
-      if (typeof window !== 'undefined') window.alert(DEMO_READONLY_MESSAGE);
+      if (typeof window !== 'undefined') notify(DEMO_READONLY_MESSAGE);
       throw new Error('DEMO_READONLY');
     }
     const token = getToken();

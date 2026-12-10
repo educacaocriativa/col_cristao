@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useQuery } from "../../../_lib/useQuery";
 import { atividadesApi } from "../../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 const TYPE_CONFIG: Record<string, { label: string; color: string; bg: string; icon: string }> = {
   atividade: { label: "Atividade", color: "#60a5fa", bg: "rgba(59,130,246,0.12)",  icon: "📝" },
@@ -47,7 +48,7 @@ export default function AtividadesPage() {
       await atividadesApi.delete(act.id);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao excluir a expedição.");
+      notify(err instanceof Error ? err.message : "Erro ao excluir a expedição.");
     } finally {
       setDeletingId(null);
     }
