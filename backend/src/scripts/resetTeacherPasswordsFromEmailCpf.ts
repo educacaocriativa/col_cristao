@@ -1,4 +1,4 @@
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { pool, query } from '../config/database';
 
 type TeacherRow = {

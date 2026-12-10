@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { query } from '../config/database';
 import { generateToken, UserRole } from '../config/jwt';
 import { SCHOOL_INACTIVE_CODE, SCHOOL_INACTIVE_MESSAGE, forgetUserStatus } from '../middleware/auth';

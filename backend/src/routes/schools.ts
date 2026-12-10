@@ -1,5 +1,5 @@
 import { Router, Response } from 'express';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest, forgetSchoolStatus } from '../middleware/auth';
 import { sendWelcomeEmail } from '../config/mailer';

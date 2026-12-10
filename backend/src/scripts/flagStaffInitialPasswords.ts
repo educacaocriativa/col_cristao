@@ -12,7 +12,7 @@
  *   npm run staff:flag-initial-passwords:preview   (só lista)
  *   npm run staff:flag-initial-passwords           (aplica)
  */
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { pool, query } from '../config/database';
 import { initialPassword } from '../utils/profileCode';
 
