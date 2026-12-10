@@ -16,7 +16,6 @@ interface DashboardLayoutProps {
   fallbackTitleKey: string;
   loadingEmoji: string;
   loadingText: string;
-  notificationsCount?: number;
 }
 
 export default function DashboardLayout({
@@ -27,7 +26,6 @@ export default function DashboardLayout({
   fallbackTitleKey,
   loadingEmoji,
   loadingText,
-  notificationsCount = 0,
 }: DashboardLayoutProps) {
   const router   = useRouter();
   const pathname = usePathname();
@@ -146,7 +144,8 @@ export default function DashboardLayout({
         <TopBar
           title={pageInfo.title}
           subtitle={pageInfo.subtitle}
-          notificationsCount={notificationsCount}
+          userId={user.id}
+          comunicadosHref={navItems.find((i) => i.href.endsWith("/comunicados"))?.href}
           onMenuClick={() => setMenuOpen(true)}
           menuOpen={menuOpen}
         />

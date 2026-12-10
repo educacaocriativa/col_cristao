@@ -337,7 +337,7 @@ export default function TurmasAdminPage() {
   return (
     <div className="p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>
             Turmas
@@ -430,10 +430,10 @@ export default function TurmasAdminPage() {
               <div key={tc.id} className="rounded-2xl overflow-hidden"
                 style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                 {/* Top bar */}
-                <div className="px-5 py-4 flex items-center gap-4"
+                <div className="px-5 py-4 flex flex-wrap items-center gap-x-4 gap-y-3"
                   style={{ background: `linear-gradient(135deg, ${segColor}18, ${segColor}08)`, borderBottom: `1px solid ${segColor}20` }}>
                   <span className="text-3xl">🚀</span>
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 basis-40">
                     <h3 className="font-bold text-white">{tc.full_name}</h3>
                     <p className="text-xs" style={{ color: segColor }}>
                       {SHIFT_LABEL[tc.shift] ?? tc.shift} · {tc.student_count ?? 0} alunos

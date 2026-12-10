@@ -358,7 +358,7 @@ export default function AlunosAdminPage() {
   return (
     <div className="p-6 space-y-5">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>
             Cosmonautas
@@ -454,13 +454,13 @@ export default function AlunosAdminPage() {
             </div>
           )}
           {filtered.map(a => (
-            <div key={a.id} className="flex items-center gap-3 px-4 py-3 rounded-xl"
+            <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 rounded-xl"
               style={{ background: "rgba(255,255,255,0.03)", border: `1px solid ${a.active ? "rgba(255,255,255,0.06)" : "rgba(248,113,113,0.15)"}` }}>
               <div className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
                 style={{ background: "rgba(52,211,153,0.12)", color: "#34d399" }}>
                 {getInitials(a.name)}
               </div>
-              <div className="flex-1 min-w-0">
+              <div className="flex-1 min-w-0 basis-40">
                 <p className="text-sm font-semibold text-white">{a.name}</p>
                 <p className="text-xs truncate" style={{ color: "rgba(255,255,255,0.35)" }}>
                   {a.email}
