@@ -97,6 +97,9 @@ router.post('/bulk', async (req: AuthRequest, res) => {
 router.put('/:id', async (req: AuthRequest, res) => {
   try {
     const { code, description, subject_area, grade_level, component } = req.body;
+    if (typeof code !== 'string' || typeof description !== 'string' || !code.trim() || !description.trim()) {
+      return res.status(400).json({ message: 'Código e descrição são obrigatórios.' });
+    }
     await query(
       `UPDATE bncc_skills SET code=$1, description=$2, subject_area=$3, grade_level=$4, component=$5 WHERE id=$6`,
       [code.trim().toUpperCase(), description.trim(), subject_area || null, grade_level || null, component || null, req.params.id]
