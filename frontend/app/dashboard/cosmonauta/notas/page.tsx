@@ -15,6 +15,12 @@ interface GradeRow {
   class_name: string;
 }
 
+interface SubjectRow {
+  subject_id: string;
+  subject_name: string;
+  subject_color: string;
+}
+
 interface SubjectSummary {
   subject_id: string;
   subject_name: string;
@@ -48,10 +54,23 @@ export default function NotasPage() {
     () => alunosApi.getNotas("me") as Promise<GradeRow[]>,
     []
   );
+  // Todas as disciplinas das turmas do aluno, para listar também as que ainda não têm nota
+  const { data: mySubjects } = useQuery<SubjectRow[]>(
+    () => alunosApi.getDisciplinas("me") as Promise<SubjectRow[]>,
+    []
+  );
 
   const subjects = useMemo<SubjectSummary[]>(() => {
     if (!grades) return [];
     const map = new Map<string, SubjectSummary>();
+    (mySubjects ?? []).forEach((sub) => {
+      map.set(sub.subject_id, {
+        subject_id: sub.subject_id,
+        subject_name: sub.subject_name,
+        subject_color: sub.subject_color,
+        b1: null, b2: null, b3: null, b4: null, average: null,
+      });
+    });
     grades.forEach((g) => {
       if (!map.has(g.subject_id)) {
         map.set(g.subject_id, {
@@ -73,23 +92,39 @@ export default function NotasPage() {
       const vals = [s.b1, s.b2, s.b3, s.b4].filter((v): v is number => v !== null);
       s.average = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
     });
-    return [...map.values()];
-  }, [grades]);
+    return [...map.values()].sort((a, b) => a.subject_name.localeCompare(b.subject_name, "pt-BR"));
+  }, [grades, mySubjects]);
 
   const stats = useMemo(() => {
     if (!subjects.length) return [];
-    const avgs = subjects.map((s) => s.average).filter((v): v is number => v !== null);
-    const overall = avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : 0;
-    const best = subjects.reduce((a, b) => ((a.average ?? 0) > (b.average ?? 0) ? a : b), subjects[0]);
-    const b1vals = subjects.map((s) => s.b1).filter((v): v is number => v !== null);
-    const b2vals = subjects.map((s) => s.b2).filter((v): v is number => v !== null);
-    const b1avg = b1vals.length ? b1vals.reduce((a, b) => a + b, 0) / b1vals.length : 0;
-    const b2avg = b2vals.length ? b2vals.reduce((a, b) => a + b, 0) / b2vals.length : 0;
+    const mean = (vals: (number | null)[]) => {
+      const v = vals.filter((x): x is number => x !== null);
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+    };
+    const NONE = "rgba(255,255,255,0.3)";
+    const overall = mean(subjects.map((s) => s.average));
+    const graded = subjects.filter((s) => s.average !== null);
+    const best = graded.length
+      ? graded.reduce((a, b) => ((a.average ?? 0) >= (b.average ?? 0) ? a : b))
+      : null;
+
+    // Mostra os 2 bimestres mais recentes que já têm nota (ou 1º e 2º, se nenhum tiver)
+    const bimAvg = [1, 2, 3, 4].map((b) => mean(subjects.map((s) => (b === 1 ? s.b1 : b === 2 ? s.b2 : b === 3 ? s.b3 : s.b4))));
+    const withGrades = [1, 2, 3, 4].filter((b) => bimAvg[b - 1] !== null);
+    const shown = withGrades.length >= 2 ? withGrades.slice(-2) : withGrades.length === 1
+      ? (withGrades[0] === 1 ? [1, 2] : [withGrades[0] - 1, withGrades[0]])
+      : [1, 2];
+
     return [
-      { label: "Média Geral",    value: overall.toFixed(1),       icon: "⭐", color: "#34d399" },
-      { label: "Melhor Missão",  value: best?.subject_name ?? "—", icon: "🏆", color: "#f0c040" },
-      { label: "1º Bimestre",   value: b1avg.toFixed(1),          icon: "📊", color: "#60a5fa" },
-      { label: "2º Bimestre",   value: b2avg.toFixed(1),          icon: "📈", color: "#a78bfa" },
+      { label: "Média Geral", value: overall !== null ? overall.toFixed(1) : "—", icon: "⭐",
+        color: overall !== null ? getScoreColor(overall) : NONE },
+      { label: "Melhor Missão", value: best?.subject_name ?? "—", icon: "🏆",
+        color: best ? "#f0c040" : NONE },
+      ...shown.map((b, i) => {
+        const v = bimAvg[b - 1];
+        return { label: `${b}º Bimestre`, value: v !== null ? v.toFixed(1) : "—", icon: i === 0 ? "📊" : "📈",
+          color: v !== null ? getScoreColor(v) : NONE };
+      }),
     ];
   }, [subjects]);
 
@@ -156,7 +191,7 @@ export default function NotasPage() {
       {subjects.length === 0 ? (
         <div className="flex flex-col items-center gap-3 py-16 text-center">
           <span className="text-4xl">📊</span>
-          <p className="text-sm font-semibold text-white">Nenhuma nota lançada ainda.</p>
+          <p className="text-sm font-semibold text-white">Você ainda não está matriculado em nenhuma disciplina.</p>
         </div>
       ) : (
         <div className="rounded-2xl overflow-hidden" style={{ border: "1px solid rgba(255,255,255,0.07)" }}>
@@ -175,12 +210,9 @@ export default function NotasPage() {
             <span className="text-center">Média</span>
           </div>
 
-          <div className="divide-y" style={{ borderColor: "rgba(255,255,255,0.04)" }}>
+          <div className="divide-y divide-white/5">
             {subjects.map((s) => {
-              const bimVal = activeBimester === "all" ? null : (
-                activeBimester === 1 ? s.b1 : activeBimester === 2 ? s.b2 : activeBimester === 3 ? s.b3 : s.b4
-              );
-              if (activeBimester !== "all" && bimVal === null) return null;
+              const dim = (b: number) => (activeBimester !== "all" && activeBimester !== b ? { opacity: 0.3 } : undefined);
               return (
                 <div key={s.subject_id}
                   className="grid px-5 py-4 items-center transition-colors duration-150"
@@ -189,15 +221,18 @@ export default function NotasPage() {
                   onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "transparent"; }}>
                   <div className="flex items-center gap-3">
                     <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: s.subject_color }} />
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-white">{s.subject_name}</p>
+                      {s.average === null && (
+                        <p className="text-[11px]" style={{ color: "rgba(255,255,255,0.3)" }}>Sem notas ainda</p>
+                      )}
                       <ProgressBar value={s.average} />
                     </div>
                   </div>
-                  <span className="text-sm text-center"><ScoreCell value={s.b1} /></span>
-                  <span className="text-sm text-center"><ScoreCell value={s.b2} /></span>
-                  <span className="text-sm text-center"><ScoreCell value={s.b3} /></span>
-                  <span className="text-sm text-center"><ScoreCell value={s.b4} /></span>
+                  <span className="text-sm text-center" style={dim(1)}><ScoreCell value={s.b1} /></span>
+                  <span className="text-sm text-center" style={dim(2)}><ScoreCell value={s.b2} /></span>
+                  <span className="text-sm text-center" style={dim(3)}><ScoreCell value={s.b3} /></span>
+                  <span className="text-sm text-center" style={dim(4)}><ScoreCell value={s.b4} /></span>
                   <span className="text-sm text-center"><ScoreCell value={s.average} /></span>
                 </div>
               );

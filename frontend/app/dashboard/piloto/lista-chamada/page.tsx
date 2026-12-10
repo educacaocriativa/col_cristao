@@ -84,7 +84,8 @@ export default function ListaChamadaPage() {
         else if (status === "falta")  faltas++;
         else if (status === "justificada") justificadas++;
       });
-      const pct = total > 0 ? Math.round((presencas / total) * 100) : null;
+      // Falta justificada conta como presença na frequência
+      const pct = total > 0 ? Math.round(((presencas + justificadas) / total) * 100) : null;
       return { ...st, presencas, faltas, justificadas, total, pct };
     });
   }, [students, sessions, statusMap]);
@@ -350,7 +351,10 @@ export default function ListaChamadaPage() {
                   </td>
                   {sessions.map((sess) => {
                     const total = students.length;
-                    const presentes = students.filter((st) => statusMap[`${sess.attendance_id}:${st.id}`] === "presente").length;
+                    const presentes = students.filter((st) => {
+                      const v = statusMap[`${sess.attendance_id}:${st.id}`];
+                      return v === "presente" || v === "justificada";
+                    }).length;
                     return (
                       <td key={sess.attendance_id} className="text-center py-2"
                         style={{ borderLeft: "1px solid rgba(255,255,255,0.05)" }}>
@@ -388,7 +392,7 @@ export default function ListaChamadaPage() {
                 <span className="text-sm text-white">{s.name}</span>
                 <div className="flex items-center gap-3">
                   <span className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>
-                    {s.faltas + s.justificadas} ausências de {s.total} aulas
+                    {s.faltas} falta{s.faltas !== 1 ? "s" : ""} de {s.total} aula{s.total !== 1 ? "s" : ""}
                   </span>
                   <span className="text-sm font-bold px-2.5 py-0.5 rounded-lg"
                     style={{ background: "rgba(248,113,113,0.15)", color: "#f87171" }}>

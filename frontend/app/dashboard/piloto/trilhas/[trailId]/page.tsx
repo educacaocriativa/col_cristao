@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { trilhasApi, atividadesApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
@@ -9,19 +9,21 @@ type StepType = "video" | "pdf" | "activity" | "text";
 
 interface TrailStep {
   id: string; step_order: number; step_type: StepType;
-  title: string; description: string | null; vimeo_id: string | null;
+  title: string; description: string | null; vimeo_id: string | null; vimeo_hash?: string | null;
   file_url: string | null; content: string | null; activity_id: string | null;
   coins_reward: number; required: boolean; completed?: boolean;
 }
 
 interface Trail {
   id: string; title: string; bimester: number | null; published: boolean;
+  class_id: string | null; subject_id: string;
   subject_name: string; subject_color: string; subject_icon: string;
   class_name: string; steps: TrailStep[];
 }
 
 interface Activity {
-  id: string; title: string; activity_type: string;
+  id: string; title: string; activity_type: string; class_id: string | null; subject_id: string;
+  published?: boolean;
   subject_name: string; subject_color: string; question_count: number;
 }
 
@@ -47,16 +49,20 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
   const [editingStep, setEditingStep]     = useState<TrailStep | null>(null);
   const [stepForm, setStepForm]           = useState<typeof BLANK_STEP>({ ...BLANK_STEP });
   const [saving, setSaving]               = useState(false);
+  const pressedOnBackdrop = useRef(false);
 
   const { data: trail, loading, error, refetch } = useQuery<Trail>(
     () => trilhasApi.get(trailId) as Promise<Trail>,
     [trailId]
   );
 
-  const { data: activities } = useQuery<Activity[]>(
+  const { data: allActivities } = useQuery<Activity[]>(
     () => atividadesApi.list() as Promise<Activity[]>,
     []
   );
+  // Só expedições da mesma turma e disciplina da trilha
+  const activities = allActivities?.filter((a) =>
+    !trail || (a.class_id === trail.class_id && a.subject_id === trail.subject_id));
 
   async function handleAddStep() {
     if (!stepForm.title.trim()) return;
@@ -70,7 +76,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
         file_url: stepForm.step_type === "pdf" ? stepForm.file_url || null : null,
         content: stepForm.step_type === "text" ? stepForm.content || null : null,
         activity_id: stepForm.step_type === "activity" ? stepForm.activity_id || null : null,
-        coins_reward: Number(stepForm.coins_reward) || 10,
+        coins_reward: Number.isFinite(Number(stepForm.coins_reward)) ? Number(stepForm.coins_reward) : 10,
         required: stepForm.required,
       });
       setShowAddStep(false);
@@ -94,7 +100,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
         file_url: stepForm.step_type === "pdf" ? stepForm.file_url || null : null,
         content: stepForm.step_type === "text" ? stepForm.content || null : null,
         activity_id: stepForm.step_type === "activity" ? stepForm.activity_id || null : null,
-        coins_reward: Number(stepForm.coins_reward) || 10,
+        coins_reward: Number.isFinite(Number(stepForm.coins_reward)) ? Number(stepForm.coins_reward) : 10,
         required: stepForm.required,
       });
       setEditingStep(null);
@@ -108,19 +114,27 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
   }
 
   async function handleDeleteStep(stepId: string) {
-    if (!confirm("Remover esta etapa?")) return;
-    await trilhasApi.deleteStep(trailId, stepId);
+    if (!confirm("Remover esta etapa? O progresso dos alunos nela também será apagado.")) return;
+    try {
+      await trilhasApi.deleteStep(trailId, stepId);
+    } catch (err) {
+      if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
+        alert(err instanceof Error ? err.message : "Erro ao remover etapa.");
+      }
+    }
     refetch();
   }
 
   async function togglePublish() {
     if (!trail) return;
-    await trilhasApi.update(trailId, {
-      title: trail.title,
-      description: null,
-      bimester: trail.bimester,
-      published: !trail.published,
-    });
+    try {
+      // Envia só a publicação: título, descrição e bimestre ficam como estão.
+      await trilhasApi.update(trailId, { published: !trail.published });
+    } catch (err) {
+      if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
+        alert(err instanceof Error ? err.message : "Erro ao atualizar trilha.");
+      }
+    }
     refetch();
   }
 
@@ -130,7 +144,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
       step_type: step.step_type,
       title: step.title,
       description: step.description ?? "",
-      vimeo_id: step.vimeo_id ?? "",
+      vimeo_id: step.vimeo_id ? (step.vimeo_hash ? `https://vimeo.com/${step.vimeo_id}/${step.vimeo_hash}` : step.vimeo_id) : "",
       file_url: step.file_url ?? "",
       content: step.content ?? "",
       activity_id: step.activity_id ?? "",
@@ -273,7 +287,8 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
       {(showAddStep || editingStep) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}
-          onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
+          onMouseDown={(e) => { pressedOnBackdrop.current = e.target === e.currentTarget; }}
+          onClick={(e) => { if (pressedOnBackdrop.current && e.target === e.currentTarget) closeModal(); }}>
           <div className="w-full max-w-lg rounded-3xl p-6 space-y-5 overflow-y-auto max-h-[92vh]"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>
             <div className="flex items-center justify-between">
@@ -327,21 +342,21 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
               {/* Type-specific fields */}
               {stepForm.step_type === "video" && (
                 <div>
-                  <label className="text-xs font-semibold mb-1.5 block" style={{ color: "#60a5fa" }}>🎬 ID do Vimeo</label>
-                  <input type="text" placeholder="Ex: 824637892"
+                  <label className="text-xs font-semibold mb-1.5 block" style={{ color: "#60a5fa" }}>🎬 ID ou link do Vimeo *</label>
+                  <input type="text" placeholder="Ex: 824637892 ou https://vimeo.com/824637892"
                     value={stepForm.vimeo_id} onChange={(e) => setStepForm((p) => ({ ...p, vimeo_id: e.target.value }))}
                     className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none font-mono"
                     style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(96,165,250,0.25)" }}
                   />
                   <p className="text-xs mt-1.5" style={{ color: "rgba(255,255,255,0.3)" }}>
-                    Cole o ID numérico do vídeo no Vimeo (não a URL completa).
+                    Aceita o número, o link do vídeo ou o link de vídeo não listado.
                   </p>
                 </div>
               )}
 
               {stepForm.step_type === "pdf" && (
                 <div>
-                  <label className="text-xs font-semibold mb-1.5 block" style={{ color: "#f0c040" }}>📄 URL do PDF</label>
+                  <label className="text-xs font-semibold mb-1.5 block" style={{ color: "#f0c040" }}>📄 Link do PDF *</label>
                   <input type="text" placeholder="https://…/documento.pdf"
                     value={stepForm.file_url} onChange={(e) => setStepForm((p) => ({ ...p, file_url: e.target.value }))}
                     className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none font-mono"
@@ -352,7 +367,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
 
               {stepForm.step_type === "text" && (
                 <div>
-                  <label className="text-xs font-semibold mb-1.5 block" style={{ color: "#a78bfa" }}>📖 Conteúdo</label>
+                  <label className="text-xs font-semibold mb-1.5 block" style={{ color: "#a78bfa" }}>📖 Conteúdo *</label>
                   <textarea rows={5} placeholder="Texto explicativo, resumo, teoria…"
                     value={stepForm.content} onChange={(e) => setStepForm((p) => ({ ...p, content: e.target.value }))}
                     className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none resize-none"
@@ -375,9 +390,9 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
                   {(!activities || activities.length === 0) ? (
                     <div className="px-4 py-6 rounded-xl text-center"
                       style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
-                      <p className="text-sm text-white">Nenhuma atividade encontrada.</p>
+                      <p className="text-sm text-white">Nenhuma expedição desta turma e disciplina.</p>
                       <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.35)" }}>
-                        Crie uma atividade primeiro em Expedições, depois vincule aqui.
+                        Crie uma expedição para {trail?.class_name} em {trail?.subject_name} e depois vincule aqui.
                       </p>
                     </div>
                   ) : (
@@ -394,7 +409,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-semibold text-white truncate">{act.title}</p>
                             <p className="text-xs" style={{ color: act.subject_color || "rgba(255,255,255,0.35)" }}>
-                              {act.subject_name} · {act.question_count} questões
+                              {act.subject_name} · {act.question_count} questões{act.published === false ? " · não publicada" : ""}
                             </p>
                           </div>
                           {stepForm.activity_id === act.id && (

@@ -1,10 +1,26 @@
-import { getToken, isDemoSession } from './auth';
+import { clearSession, getToken, isDemoSession, isImpersonating, stopImpersonation, updateStoredUser } from './auth';
 import { getDemoMockFor } from './demoMocks';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 export const DEMO_READONLY_MESSAGE =
   'Você precisa estar logado para realizar essa operação';
+
+// A unidade do usuário (ou a própria conta) foi desativada com ele logado:
+// encerra a sessão. Se era o super admin "acessando como" outra pessoa, volta
+// para a conta do super admin em vez de deslogar.
+let endingSession = false;
+function endInactiveSession(motivo: 'unidade-inativa' | 'conta-inativa'): void {
+  if (typeof window === 'undefined' || endingSession) return;
+  endingSession = true;
+  if (isImpersonating()) {
+    stopImpersonation();
+    window.location.href = '/dashboard/general/unidades';
+  } else {
+    clearSession();
+    window.location.href = `/login?motivo=${motivo}`;
+  }
+}
 
 // ── Core fetch wrapper ────────────────────────────────────────
 async function apiFetch<T = unknown>(
@@ -38,6 +54,14 @@ async function apiFetch<T = unknown>(
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+    if (res.status === 403 && err.code === 'SCHOOL_INACTIVE') endInactiveSession('unidade-inativa');
+    if (res.status === 403 && err.code === 'ACCOUNT_INACTIVE') endInactiveSession('conta-inativa');
+    // Senha inicial/provisória da equipe: só segue depois de trocar
+    if (res.status === 403 && err.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined'
+        && !window.location.pathname.startsWith('/trocar-senha')) {
+      updateStoredUser({ mustChangePassword: true });
+      window.location.href = '/trocar-senha';
+    }
     throw new Error(err.message || `HTTP ${res.status}`);
   }
 
@@ -65,6 +89,8 @@ export const api = {
 // Auth
 export const authApi = {
   me: () => api.get('/api/auth/me'),
+  changePassword: (current_password: string, new_password: string) =>
+    api.post('/api/auth/change-password', { current_password, new_password }),
 };
 
 // Turmas
@@ -81,10 +107,14 @@ export const turmasApi = {
     api.post(`/api/turmas/${classId}/add-professor`, { user_id: userId, subject_ids }),
   update: (id: string, body: unknown) =>
     api.put(`/api/turmas/${id}`, body),
+  remove: (id: string) =>
+    api.delete(`/api/turmas/${id}`),
   get: (id: string) =>
     api.get(`/api/turmas/${id}`),
   addAluno: (classId: string, userId: string) =>
     api.post(`/api/turmas/${classId}/add-aluno`, { user_id: userId }),
+  removeAluno: (classId: string, userId: string) =>
+    api.post(`/api/turmas/${classId}/remove-aluno`, { user_id: userId }),
   addPedagogico: (classId: string, userId: string) =>
     api.post(`/api/turmas/${classId}/add-pedagogico`, { user_id: userId }),
   addProfessor: (classId: string, userId: string) =>
@@ -99,8 +129,6 @@ export const turmasApi = {
     api.post(`/api/turmas/${id}/chamada`, body),
   getNotas: (id: string, params?: Record<string, string>) =>
     api.get(`/api/turmas/${id}/notas${toQuery(params)}`),
-  saveNotas: (id: string, body: unknown) =>
-    api.post(`/api/turmas/${id}/notas`, body),
 };
 
 // Alunos
@@ -111,12 +139,24 @@ export const alunosApi = {
     api.post('/api/alunos/matricular', body),
   importBulk: (alunos: unknown[]) =>
     api.post('/api/alunos/import-bulk', { alunos }),
-  getFilho: () =>
-    api.get('/api/alunos/filho'),
+  update: (id: string, body: unknown) =>
+    api.put(`/api/alunos/${id}`, body),
+  /** Responsável: todos os filhos vinculados à conta (pelo e-mail da mãe/pai). */
+  getFilhos: () =>
+    api.get('/api/alunos/filhos'),
+  /** Admin: cria a conta de acesso da mãe ou do pai a partir do e-mail cadastrado. */
+  criarResponsavel: (id: string, which: 'mae' | 'pai') =>
+    api.post(`/api/alunos/${id}/responsavel`, { which }),
+  /** Admin: gera nova senha para o responsável (mãe/pai) que já tem acesso. */
+  novaSenhaResponsavel: (id: string, which: 'mae' | 'pai') =>
+    api.post(`/api/alunos/${id}/responsavel/nova-senha`, { which }),
   getNotas: (id: string) =>
     api.get(`/api/alunos/${id}/notas`),
   getFrequencia: (id: string) =>
     api.get(`/api/alunos/${id}/frequencia`),
+  /** Disciplinas das turmas ativas do aluno (inclusive sem nota). */
+  getDisciplinas: (id: string) =>
+    api.get(`/api/alunos/${id}/disciplinas`),
   getAtividades: (id: string) =>
     api.get(`/api/alunos/${id}/atividades`),
 };
@@ -129,6 +169,10 @@ export const atividadesApi = {
     api.get(`/api/atividades/${id}`),
   create: (body: unknown) =>
     api.post('/api/atividades', body),
+  update: (id: string, body: unknown) =>
+    api.put(`/api/atividades/${id}`, body),
+  gerarQuestoes: (body: unknown) =>
+    api.post('/api/atividades/gerar-questoes', body),
   submeter: (id: string, body: unknown) =>
     api.post(`/api/atividades/${id}/submeter`, body),
   delete: (id: string) =>
@@ -143,6 +187,38 @@ export const materiaisApi = {
     api.post('/api/materiais', body),
   delete: (id: string) =>
     api.delete(`/api/materiais/${id}`),
+  /** Disciplinas em que o usuário pode publicar material. */
+  disciplinas: () =>
+    api.get('/api/materiais/disciplinas'),
+  /** Envia um PDF (FormData com file, title, subject_id, bimester?, description?). */
+  upload: async (form: FormData) => {
+    if (isDemoSession()) {
+      if (typeof window !== 'undefined') window.alert(DEMO_READONLY_MESSAGE);
+      throw new Error('DEMO_READONLY');
+    }
+    const token = getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const res = await fetch(`${BASE}/api/materiais/upload`, { method: 'POST', body: form, headers });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+      throw new Error(err.message || `HTTP ${res.status}`);
+    }
+    return res.json();
+  },
+  fileUrl: (id: string) => `${BASE}/api/materiais/${id}/file`,
+};
+
+// Painel inicial
+export const painelApi = {
+  professor: () =>
+    api.get('/api/painel/professor'),
+  aluno: () =>
+    api.get('/api/painel/aluno'),
+  admin: (params?: Record<string, string>) =>
+    api.get(`/api/painel/admin${toQuery(params)}`),
+  rede: () =>
+    api.get('/api/painel/rede'),
 };
 
 // Comunicados
@@ -169,6 +245,14 @@ export const socialApi = {
     api.delete(`/api/social/posts/${id}`),
   moderar: (id: string, body: unknown) =>
     api.post(`/api/social/posts/${id}/moderar`, body),
+  /** Turmas que o usuário acompanha no canal + se pode moderar / se é só leitura. */
+  turmas: () =>
+    api.get('/api/social/turmas'),
+  /** Fila de publicações e comentários aguardando aprovação (equipe). */
+  moderacao: (params?: Record<string, string>) =>
+    api.get(`/api/social/moderacao${toQuery(params)}`),
+  moderarComentario: (id: string, body: unknown) =>
+    api.post(`/api/social/comentarios/${id}/moderar`, body),
 };
 
 // Diário
@@ -236,7 +320,9 @@ export const trilhasApi = {
   deleteStep: (trailId: string, stepId: string) =>
     api.delete(`/api/trilhas/${trailId}/steps/${stepId}`),
   completarStep: (trailId: string, stepId: string) =>
-    api.post(`/api/trilhas/${trailId}/steps/${stepId}/completar`, {}),
+    api.post(`/api/trilhas/${trailId}/steps/${stepId}/completar`, {}),  /** Turma + disciplina em que o usuário pode criar trilha. */
+  opcoes: () =>
+    api.get('/api/trilhas/opcoes'),
 };
 
 // Moedas (Estelares)
@@ -265,6 +351,8 @@ export const lojaApi = {
     api.get('/api/loja/admin/compras'),
   entregar: (id: string) =>
     api.put(`/api/loja/admin/compras/${id}/entregar`, {}),
+  cancelar: (id: string) =>
+    api.put(`/api/loja/admin/compras/${id}/cancelar`, {}),
 };
 
 // Cronograma
@@ -303,6 +391,7 @@ export const schoolsApi = {
   importBulk: (schools: unknown[]) => api.post('/api/schools/import', { schools }),
   update: (id: string, body: unknown) => api.put(`/api/schools/${id}`, body),
   deactivate: (id: string) => api.put(`/api/schools/${id}/deactivate`, {}),
+  activate: (id: string) => api.put(`/api/schools/${id}/activate`, {}),
   delete: (id: string) => api.delete(`/api/schools/${id}`),
   restore: (id: string) => api.put(`/api/schools/${id}/restore`, {}),
   gradeLevels: () => api.get('/api/schools/grade-levels'),
@@ -331,6 +420,11 @@ export const subjectsApi = {
 // Impersonação (super_admin)
 export const impersonateApi = {
   start: (userId: string) => api.post(`/api/usuarios/${userId}/impersonate`, {}),
+};
+
+// "Gerar nova senha" (secretaria / Admin geral)
+export const resetPasswordApi = {
+  reset: (userId: string) => api.post(`/api/usuarios/${userId}/reset-password`, {}),
 };
 
 // Livros

@@ -2,6 +2,7 @@
 
 import { use, useState, Fragment } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { trilhasApi, coinsApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
 
@@ -9,7 +10,8 @@ interface TrailStep {
   id: string; step_order: number;
   step_type: "video" | "pdf" | "activity" | "text";
   title: string; description: string | null;
-  vimeo_id: string | null; file_url: string | null; content: string | null;
+  vimeo_id: string | null; vimeo_hash?: string | null; file_url: string | null; content: string | null;
+  activity_id?: string | null; activity_title?: string | null; activity_done?: boolean;
   coins_reward: number; required: boolean;
   completed: boolean; completed_at: string | null;
 }
@@ -80,7 +82,9 @@ function StepModal({ step, trailId, color, onComplete, onClose }: {
     try {
       const res = await trilhasApi.completarStep(trailId, step.id) as { coinsAwarded: number };
       onComplete(res.coinsAwarded ?? 0);
-    } catch { onClose(); }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao concluir etapa.");
+    }
     finally { setCompleting(false); }
   }
 
@@ -107,7 +111,7 @@ function StepModal({ step, trailId, color, onComplete, onClose }: {
           {step.step_type === "video" && step.vimeo_id && (
             <div className="rounded-2xl overflow-hidden" style={{ paddingTop: "56.25%", position: "relative" }}>
               <iframe className="absolute inset-0 w-full h-full"
-                src={`https://player.vimeo.com/video/${step.vimeo_id}?autoplay=0`}
+                src={`https://player.vimeo.com/video/${step.vimeo_id}?autoplay=0${step.vimeo_hash ? `&h=${step.vimeo_hash}` : ""}`}
                 allow="autoplay; fullscreen; picture-in-picture" allowFullScreen title={step.title} />
             </div>
           )}
@@ -179,7 +183,9 @@ function GroupModal({ node, trailId, color, onComplete, onClose }: {
       const res = await trilhasApi.completarStep(trailId, step.id) as { coinsAwarded: number };
       setLocalDone((prev) => new Set([...prev, step.id]));
       onComplete(res.coinsAwarded ?? 0);
-    } catch { /* noop */ }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao concluir etapa.");
+    }
     finally { setCompleting(null); }
   }
 
@@ -212,11 +218,26 @@ function GroupModal({ node, trailId, color, onComplete, onClose }: {
                 <span className="text-xl shrink-0">{done ? "✅" : "✏️"}</span>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-white">{step.title}</p>
-                  <p className="text-xs" style={{ color: "#f0c040" }}>🌟 +{step.coins_reward}</p>
+                  {step.activity_title && (
+                    <p className="text-xs truncate" style={{ color: "rgba(255,255,255,0.45)" }}>📋 {step.activity_title}</p>
+                  )}
+                  <p className="text-xs" style={{ color: "#f0c040" }}>
+                    🌟 +{step.coins_reward}
+                    {!done && !step.activity_done && (
+                      <span style={{ color: "rgba(255,255,255,0.4)" }}> · entregue a expedição para concluir</span>
+                    )}
+                  </p>
                 </div>
-                {!done && (
+                {!done && !step.activity_done && step.activity_id && (
+                  <Link href={`/dashboard/cosmonauta/expedicoes/${step.activity_id}`}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0"
+                    style={{ background: "rgba(96,165,250,0.15)", color: "#60a5fa" }}>
+                    Fazer expedição →
+                  </Link>
+                )}
+                {!done && step.activity_done && (
                   <button onClick={() => handleComplete(step)} disabled={loading}
-                    className="px-3 py-1.5 rounded-xl text-xs font-bold disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold disabled:opacity-50 shrink-0"
                     style={{ background: "rgba(52,211,153,0.15)", color: "#34d399" }}>
                     {loading ? "…" : "Concluir"}
                   </button>

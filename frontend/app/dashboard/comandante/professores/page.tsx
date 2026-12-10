@@ -3,14 +3,59 @@
 import { useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
 import { usuariosApi, turmasApi, subjectsApi } from "../../../_lib/api";
+import ResetPasswordButton from "../../_components/ResetPasswordButton";
 
 interface Professor {
   id: string; name: string; email: string; role: string;
   whatsapp: string | null; active: boolean; created_at: string;
-  school_name: string | null;
+  school_name: string | null; profile_code: string | null; cpf: string | null;
+  links?: { class_id: string; full_name: string; subjects: string[] }[];
 }
 interface Subject { id: string; name: string; color: string; icon: string; }
-interface Turma   { id: string; full_name: string; name: string; grade_level_name: string; }
+interface Turma   {
+  id: string; full_name: string; name: string; grade_level_name: string;
+  subjects?: { subject_id: string; name: string }[];
+}
+type CsvResult = { row: number; name: string; success: boolean; error?: string; warnings?: string[] };
+
+const norm = (v: string) => v.toLowerCase().replace(/\s+/g, " ").trim();
+
+// Lê a célula "turmas" da planilha. O nome completo da turma tem " | "
+// ("2º Ano | Turma Beta"), e "|" também separa várias turmas — então junta
+// pedaços vizinhos até formar o nome de uma turma que existe.
+function resolveTurmasCell(raw: string, turmas: Turma[]): { ids: string[]; unknown: string[] } {
+  const byFull = new Map(turmas.map(t => [norm(t.full_name), t.id]));
+  const byName = new Map<string, string | null>();
+  for (const t of turmas) {
+    const k = norm(t.name);
+    byName.set(k, byName.has(k) ? null : t.id); // nome curto só vale se for único
+  }
+  const find = (v: string) => byFull.get(norm(v)) ?? byName.get(norm(v)) ?? null;
+  const ids: string[] = []; const unknown: string[] = [];
+  for (const chunk of raw.split(";")) {
+    const parts = chunk.split("|").map(x => x.trim()).filter(Boolean);
+    let i = 0;
+    while (i < parts.length) {
+      let matched = false;
+      for (let j = parts.length; j > i; j--) {
+        const id = find(parts.slice(i, j).join(" | "));
+        if (id) { if (!ids.includes(id)) ids.push(id); i = j; matched = true; break; }
+      }
+      if (!matched) { unknown.push(parts[i]); i++; }
+    }
+  }
+  return { ids, unknown };
+}
+
+function resolveSubjectsCell(raw: string, subjects: Subject[]): { ids: string[]; unknown: string[] } {
+  const map = new Map(subjects.map(s => [norm(s.name), s.id]));
+  const ids: string[] = []; const unknown: string[] = [];
+  for (const part of raw.split(/[|;]/).map(x => x.trim()).filter(Boolean)) {
+    const id = map.get(norm(part));
+    if (id) { if (!ids.includes(id)) ids.push(id); } else unknown.push(part);
+  }
+  return { ids, unknown };
+}
 
 const EMPTY_PROF = { name: "", email: "", cpf: "", whatsapp: "" };
 
@@ -31,12 +76,22 @@ export default function ProfessoresPage() {
   const [selSubjects,    setSelSubjects]    = useState<string[]>([]);
   const [selTurmas,      setSelTurmas]      = useState<string[]>([]);
   const [linking,        setLinking]        = useState(false);
+  const [created,        setCreated]        = useState<{ name: string; profileCode: string | null; password: string } | null>(null);
+  const [linkIssues,     setLinkIssues]     = useState<string[]>([]);
+  const [linkTarget,     setLinkTarget]     = useState<Professor | null>(null); // "Vincular turmas" de quem já existe
+  const [linkedCount,    setLinkedCount]    = useState(0); // turmas em que o vínculo deu certo
+
+  // ── Editar / desativar ────────────────────────────────────────
+  const [editing,   setEditing]   = useState<Professor | null>(null);
+  const [editForm,  setEditForm]  = useState({ name: "", email: "", whatsapp: "" });
+  const [editSaving, setEditSaving] = useState(false);
+  const [busyId,    setBusyId]    = useState<string | null>(null);
 
   // CSV import state
   const [csvModal,     setCsvModal]     = useState(false);
   const [csvRows,      setCsvRows]      = useState<Record<string, string>[]>([]);
   const [csvImporting, setCsvImporting] = useState(false);
-  const [csvResults,   setCsvResults]   = useState<{ row: number; name: string; success: boolean; error?: string }[] | null>(null);
+  const [csvResults,   setCsvResults]   = useState<CsvResult[] | null>(null);
 
   const { data: professores, loading, refetch } = useQuery<Professor[]>(
     () => usuariosApi.list({ role: "professor" }) as Promise<Professor[]>, []
@@ -61,14 +116,30 @@ export default function ProfessoresPage() {
     setSelSubjects([]);
     setSelTurmas([]);
     setNewProfId("");
+    setCreated(null);
+    setLinkIssues([]);
     setModalStep(1);
   }
 
+  // Vincular turmas de um professor já cadastrado: reaproveita as etapas 2 e 3
+  function openLinkTurmas(t: Professor) {
+    setLinkTarget(t);
+    setNewProfId(t.id);
+    setCreated(null);
+    setSelSubjects([]);
+    setSelTurmas([]);
+    setLinkIssues([]);
+    setModalStep(2);
+  }
+
   function closeCreateModal() {
+    setLinkTarget(null);
     setModalStep(0);
     setNewProfId("");
     setSelSubjects([]);
     setSelTurmas([]);
+    setCreated(null);
+    setLinkIssues([]);
   }
 
   async function handleCreateProf() {
@@ -81,8 +152,9 @@ export default function ProfessoresPage() {
         cpf: profForm.cpf.trim() || undefined,
         whatsapp: profForm.whatsapp.trim() || undefined,
         role: "professor",
-      }) as { id: string };
+      }) as { id: string; profileCode: string | null; initialPassword: string };
       setNewProfId(res.id);
+      setCreated({ name: profForm.name.trim(), profileCode: res.profileCode, password: res.initialPassword });
       setModalStep(2);
       refetch();
     } catch (err) {
@@ -101,16 +173,77 @@ export default function ProfessoresPage() {
   }
 
   async function handleLinkTurmas() {
-    if (selTurmas.length === 0) { closeCreateModal(); return; }
     setLinking(true);
-    try {
-      for (const classId of selTurmas) {
-        await turmasApi.assignProfessor(classId, newProfId, selSubjects);
+    const issues: string[] = [];
+    let linked = 0;
+    for (const classId of selTurmas) {
+      const turmaName = (turmas ?? []).find(t => t.id === classId)?.full_name ?? "Turma";
+      try {
+        const res = await turmasApi.assignProfessor(classId, newProfId, selSubjects) as { issues?: string[]; classLinked?: boolean };
+        issues.push(...(res.issues ?? []));
+        if (res.classLinked) linked++;
+      } catch (err) {
+        issues.push(`${turmaName}: ${err instanceof Error ? err.message : "erro ao vincular"}`);
       }
-    } catch { /* silencioso */ } finally {
-      setLinking(false);
     }
-    closeCreateModal();
+    setLinking(false);
+    setLinkedCount(linked);
+    setLinkIssues(issues);
+    setModalStep(4);
+    refetch();
+  }
+
+  // Disciplinas escolhidas que a turma tem / não tem (opção: só vincula o que a turma já tem)
+  function turmaFit(tc: Turma) {
+    const have = new Set((tc.subjects ?? []).map(s => s.subject_id));
+    const names = new Map((subjects ?? []).map(s => [s.id, s.name]));
+    return {
+      has: selSubjects.filter(id => have.has(id)).map(id => names.get(id) ?? ""),
+      missing: selSubjects.filter(id => !have.has(id)).map(id => names.get(id) ?? ""),
+    };
+  }
+
+  async function copyPassword(password: string) {
+    try { await navigator.clipboard.writeText(password); } catch { /* sem permissão: só mostra */ }
+    alert(`Senha inicial copiada: ${password}\n\nSe o professor já trocou a senha, esta não funciona mais.`);
+  }
+
+  // ── Editar / desativar handlers ───────────────────────────────
+
+  function openEdit(t: Professor) {
+    setEditing(t);
+    setEditForm({ name: t.name, email: t.email ?? "", whatsapp: t.whatsapp ?? "" });
+  }
+
+  async function handleSaveEdit() {
+    if (!editing) return;
+    setEditSaving(true);
+    try {
+      await usuariosApi.update(editing.id, {
+        name: editForm.name.trim(),
+        email: editForm.email.trim(),
+        whatsapp: editForm.whatsapp.trim() || null,
+      });
+      setEditing(null);
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao salvar professor.");
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function handleToggleActive(t: Professor) {
+    if (t.active && !confirm(`Desativar ${t.name}?\n\nO professor não conseguirá mais entrar no sistema (e sai na hora, se estiver logado). Turmas e lançamentos ficam guardados.`)) return;
+    setBusyId(t.id);
+    try {
+      await usuariosApi.update(t.id, { active: !t.active });
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao alterar o status do professor.");
+    } finally {
+      setBusyId(null);
+    }
   }
 
   // ── CSV handlers ──────────────────────────────────────────────
@@ -172,15 +305,18 @@ export default function ProfessoresPage() {
     if (csvRows.length === 0) return;
     setCsvImporting(true);
     try {
-      const subMap   = new Map((subjects ?? []).map(s => [s.name.toLowerCase().trim(), s.id]));
-      const turmaMap = new Map((turmas   ?? []).map(t => [t.full_name.toLowerCase().trim(), t.id]));
+      const frontWarnings: string[][] = [];
       const payload = csvRows.map(r => {
         const discRaw   = r['disciplinas'] || r['disciplina'] || '';
         const turmaRaw  = r['turmas']      || r['turma']      || '';
-        const discSep  = discRaw.includes('|')  ? '|' : ';';
-        const turmaSep = turmaRaw.includes('|') ? '|' : ';';
-        const subjectIds = discRaw.split(discSep).map(d => subMap.get(d.trim().toLowerCase())).filter(Boolean) as string[];
-        const classIds   = turmaRaw.split(turmaSep).map(d => turmaMap.get(d.trim().toLowerCase())).filter(Boolean) as string[];
+        const subs  = resolveSubjectsCell(discRaw, subjects ?? []);
+        const tms   = resolveTurmasCell(turmaRaw, turmas ?? []);
+        frontWarnings.push([
+          ...subs.unknown.map(x => `Disciplina não encontrada: ${x}`),
+          ...tms.unknown.map(x => `Turma não encontrada: ${x}`),
+        ]);
+        const subjectIds = subs.ids;
+        const classIds   = tms.ids;
         return {
           name:        r['nome']     || r['name']  || '',
           email:       r['email']    || '',
@@ -191,8 +327,11 @@ export default function ProfessoresPage() {
           class_ids:   classIds,
         };
       });
-      const res = await usuariosApi.importBulk(payload) as { results: typeof csvResults; successCount: number };
-      setCsvResults(res.results);
+      const res = await usuariosApi.importBulk(payload) as { results: CsvResult[]; successCount: number };
+      setCsvResults(res.results.map(r => {
+        const warnings = r.success ? [...(frontWarnings[r.row - 1] ?? []), ...(r.warnings ?? [])] : [];
+        return { ...r, warnings };
+      }));
       if (res.successCount > 0) refetch();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erro na importação.');
@@ -304,8 +443,47 @@ export default function ProfessoresPage() {
                           <p className="text-sm text-white">{t.whatsapp}</p>
                         </div>
                       )}
+                      {t.profile_code && (
+                        <div>
+                          <p className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>Código</p>
+                          <p className="text-sm font-mono" style={{ color: "#f0c040" }}>{t.profile_code}</p>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex gap-2">
+                    <div>
+                      <p className="text-xs mb-1" style={{ color: "rgba(255,255,255,0.35)" }}>Turmas</p>
+                      {(t.links ?? []).length === 0 ? (
+                        <p className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>Nenhuma turma vinculada.</p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {t.links!.map(l => (
+                            <span key={l.class_id} className="text-xs px-2.5 py-1 rounded-lg"
+                              style={{ background: "rgba(96,165,250,0.1)", color: "#60a5fa" }}>
+                              🚀 {l.full_name}{l.subjects.length ? ` · ${l.subjects.join(", ")}` : ""}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <ResetPasswordButton userId={t.id} userName={t.name} variant="pill" />
+                      <button onClick={() => openLinkTurmas(t)}
+                        className="text-xs px-3 py-2 rounded-lg font-semibold"
+                        style={{ background: "rgba(139,92,246,0.12)", color: "#a78bfa", border: "1px solid rgba(139,92,246,0.25)" }}>
+                        🔗 Vincular turmas
+                      </button>
+                      <button onClick={() => openEdit(t)}
+                        className="text-xs px-3 py-2 rounded-lg font-semibold"
+                        style={{ background: "rgba(240,192,64,0.12)", color: "#f0c040", border: "1px solid rgba(240,192,64,0.2)" }}>
+                        ✏️ Editar
+                      </button>
+                      <button onClick={() => handleToggleActive(t)} disabled={busyId === t.id}
+                        className="text-xs px-3 py-2 rounded-lg font-semibold disabled:opacity-50"
+                        style={t.active
+                          ? { background: "rgba(248,113,113,0.1)", color: "#f87171", border: "1px solid rgba(248,113,113,0.2)" }
+                          : { background: "rgba(52,211,153,0.1)", color: "#34d399", border: "1px solid rgba(52,211,153,0.2)" }}>
+                        {busyId === t.id ? "…" : t.active ? "🚫 Desativar" : "✅ Reativar"}
+                      </button>
                       {t.whatsapp && (
                         <a href={`https://wa.me/55${t.whatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer"
                           className="text-xs px-3 py-2 rounded-lg font-semibold"
@@ -334,11 +512,12 @@ export default function ProfessoresPage() {
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>
-                  {modalStep === 1 ? "Cadastrar Professor" : modalStep === 2 ? "Disciplinas" : "Turmas"}
+                  {linkTarget ? `Vincular turmas — ${linkTarget.name}` : modalStep === 1 ? "Cadastrar Professor" : modalStep === 2 ? "Disciplinas" : "Turmas"}
                 </h2>
                 <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>
-                  Passo {modalStep} de 3 —{" "}
-                  {modalStep === 1 ? "Dados do professor" : modalStep === 2 ? "Disciplinas que leciona" : "Turmas que vai atender"}
+                  {modalStep === 4 ? (linkTarget ? "Resultado" : "Cadastro concluído") : linkTarget ? <>Passo {modalStep - 1} de 2 —{" "}
+                  {modalStep === 2 ? "Disciplinas que vai lecionar" : "Turmas"}</> : <>Passo {modalStep} de 3 —{" "}
+                  {modalStep === 1 ? "Dados do professor" : modalStep === 2 ? "Disciplinas que leciona" : "Turmas que vai atender"}</>}
                 </p>
               </div>
               <button onClick={closeCreateModal}
@@ -438,25 +617,41 @@ export default function ProfessoresPage() {
               <div className="space-y-4">
                 <p className="text-xs" style={{ color: "rgba(255,255,255,0.45)" }}>
                   Selecione as turmas que este professor vai atender.
+                  {selSubjects.length > 0 && " Só aparecem liberadas as turmas que têm pelo menos uma das disciplinas escolhidas — a grade da turma não é alterada."}
                 </p>
                 {(turmas ?? []).length === 0 ? (
                   <div className="text-center py-6 rounded-2xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                     <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Nenhuma turma cadastrada.</p>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="space-y-2">
                     {(turmas ?? []).map(tc => {
                       const sel = selTurmas.includes(tc.id);
+                      const fit = turmaFit(tc);
+                      const blocked = selSubjects.length > 0 && fit.has.length === 0;
                       return (
-                        <button key={tc.id} type="button" onClick={() => toggleTurma(tc.id)}
-                          className="px-3 py-2 rounded-xl text-xs font-semibold transition-all"
+                        <button key={tc.id} type="button" disabled={blocked}
+                          onClick={() => toggleTurma(tc.id)}
+                          className="w-full px-3 py-2 rounded-xl text-xs font-semibold text-left transition-all disabled:cursor-not-allowed"
                           style={{
                             background: sel ? "rgba(96,165,250,0.18)" : "rgba(255,255,255,0.06)",
-                            color: sel ? "#60a5fa" : "rgba(255,255,255,0.5)",
+                            color: blocked ? "rgba(255,255,255,0.25)" : sel ? "#60a5fa" : "rgba(255,255,255,0.6)",
                             border: `1px solid ${sel ? "rgba(96,165,250,0.4)" : "rgba(255,255,255,0.1)"}`,
                           }}>
-                          🚀 {tc.full_name}
-                          {sel && <span className="ml-1.5">✓</span>}
+                          <span>🚀 {tc.full_name}{sel && <span className="ml-1.5">✓</span>}
+                            {linkTarget?.links?.some(l => l.class_id === tc.id) && (
+                              <span className="ml-2 font-normal" style={{ color: "#34d399" }}>
+                                (já leciona: {linkTarget.links.find(l => l.class_id === tc.id)!.subjects.join(", ") || "sem disciplina"})
+                              </span>
+                            )}
+                          </span>
+                          {selSubjects.length > 0 && (
+                            <span className="block mt-0.5 font-normal" style={{ color: blocked ? "rgba(255,255,255,0.25)" : "rgba(255,255,255,0.4)" }}>
+                              {blocked
+                                ? "A turma não tem nenhuma das disciplinas escolhidas"
+                                : `Vai lecionar: ${fit.has.join(", ")}${fit.missing.length ? ` · a turma não tem ${fit.missing.join(", ")}` : ""}`}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -468,7 +663,7 @@ export default function ProfessoresPage() {
                   </p>
                 )}
                 <div className="flex gap-3 pt-1">
-                  <button onClick={closeCreateModal} disabled={linking}
+                  <button onClick={() => { setSelTurmas([]); setLinkIssues([]); setModalStep(4); }} disabled={linking}
                     className="flex-1 py-3.5 rounded-2xl font-semibold text-sm disabled:opacity-50"
                     style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.5)" }}>
                     Pular
@@ -481,6 +676,110 @@ export default function ProfessoresPage() {
                 </div>
               </div>
             )}
+
+            {/* Step 4: Resumo */}
+            {modalStep === 4 && linkTarget && (() => {
+              // Resumo honesto: tudo, parte ou nada foi vinculado
+              const none = linkedCount === 0;
+              const partial = !none && linkedCount < selTurmas.length;   // alguma turma ficou de fora
+              const withNotes = !none && !partial && linkIssues.length > 0; // todas, mas faltou alguma disciplina
+              const [bg, border, color] = none
+                ? ["rgba(248,113,113,0.06)", "rgba(248,113,113,0.25)", "#f87171"]
+                : partial
+                  ? ["rgba(251,191,36,0.06)", "rgba(251,191,36,0.25)", "#fbbf24"]
+                  : ["rgba(52,211,153,0.06)", "rgba(52,211,153,0.2)", "#34d399"];
+              const text = selTurmas.length === 0 ? "Nenhuma turma selecionada."
+                : none ? `❌ Nenhum vínculo foi feito para ${linkTarget.name}.`
+                : partial ? `⚠️ Vínculos salvos em parte: ${linkedCount} de ${selTurmas.length} turma${selTurmas.length !== 1 ? "s" : ""}.`
+                : `✅ Vínculos de ${linkTarget.name} salvos (${linkedCount} turma${linkedCount !== 1 ? "s" : ""})${withNotes ? " — veja os avisos abaixo." : "."}`;
+              return (
+                <div className="rounded-2xl p-4" style={{ background: bg, border: `1px solid ${border}` }}>
+                  <p className="text-sm font-bold" style={{ color }}>{text}</p>
+                </div>
+              );
+            })()}
+            {modalStep === 4 && (created || linkTarget) && (
+              <div className="space-y-4">
+                {created && (
+                <div className="rounded-2xl p-4 space-y-2" style={{ background: "rgba(52,211,153,0.06)", border: "1px solid rgba(52,211,153,0.2)" }}>
+                  <p className="text-sm font-bold" style={{ color: "#34d399" }}>✅ {created.name} cadastrado(a)</p>
+                  {created.profileCode && (
+                    <p className="text-xs" style={{ color: "rgba(255,255,255,0.6)" }}>
+                      Código de acesso: <span className="font-mono font-bold text-white">{created.profileCode}</span>
+                    </p>
+                  )}
+                  <p className="text-xs" style={{ color: "rgba(255,255,255,0.6)" }}>
+                    Senha inicial: <span className="font-mono font-bold text-white">{created.password}</span>
+                  </p>
+                  <p className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>
+                    O professor entra com o e-mail ou com o código, usando esta senha.
+                  </p>
+                  <button onClick={() => copyPassword(created.password)}
+                    className="text-xs px-3 py-2 rounded-lg font-semibold"
+                    style={{ background: "rgba(96,165,250,0.12)", color: "#60a5fa", border: "1px solid rgba(96,165,250,0.2)" }}>
+                    📋 Copiar senha
+                  </button>
+                </div>
+                )}
+                {linkIssues.length > 0 && (
+                  <div role="alert" className="rounded-2xl p-4 space-y-1" style={{ background: "rgba(251,191,36,0.06)", border: "1px solid rgba(251,191,36,0.25)" }}>
+                    <p className="text-xs font-bold" style={{ color: "#fbbf24" }}>⚠️ Vínculos que não foram feitos:</p>
+                    {linkIssues.map((m, i) => <p key={i} className="text-xs" style={{ color: "rgba(255,255,255,0.6)" }}>• {m}</p>)}
+                  </div>
+                )}
+                <button onClick={closeCreateModal}
+                  className="w-full py-3.5 rounded-2xl font-bold text-sm"
+                  style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" }}>
+                  Concluir ✓
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── EDIT MODAL ── */}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+          onClick={e => { if (e.target === e.currentTarget) setEditing(null); }}>
+          <div className="w-full max-w-md rounded-3xl p-6 space-y-4"
+            style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>✏️ Editar professor</h2>
+              <button onClick={() => setEditing(null)}
+                className="w-8 h-8 rounded-xl flex items-center justify-center"
+                style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.5)" }}>✕</button>
+            </div>
+            {([
+              { key: "name",     label: "Nome *",   type: "text" },
+              { key: "email",    label: "Email *",  type: "email" },
+              { key: "whatsapp", label: "WhatsApp", type: "text" },
+            ] as const).map(field => (
+              <div key={field.key}>
+                <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>{field.label}</label>
+                <input type={field.type} value={editForm[field.key]}
+                  onChange={e => setEditForm(p => ({ ...p, [field.key]: e.target.value }))}
+                  className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none"
+                  style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }} />
+              </div>
+            ))}
+            <p className="text-xs" style={{ color: "rgba(255,255,255,0.3)" }}>
+              Se trocar o e-mail, o professor passa a entrar com o novo e-mail (o código continua valendo).
+            </p>
+            <div className="flex gap-3 pt-1">
+              <button onClick={() => setEditing(null)}
+                className="flex-1 py-3.5 rounded-2xl font-semibold text-sm"
+                style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.5)" }}>
+                Cancelar
+              </button>
+              <button onClick={handleSaveEdit}
+                disabled={!editForm.name.trim() || !editForm.email.trim() || editSaving}
+                className="flex-1 py-3.5 rounded-2xl font-bold text-sm disabled:opacity-50"
+                style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" }}>
+                {editSaving ? "Salvando…" : "Salvar"}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -510,7 +809,7 @@ export default function ProfessoresPage() {
               </div>
               <p className="text-xs" style={{ color: "rgba(255,255,255,0.5)" }}>
                 Obrigatórios: <span style={{ color: "#f0c040" }}>nome, email</span>.
-                Separe múltiplos valores com <span style={{ color: "#f0c040" }}>ponto-e-vírgula (;)</span>
+                Separe várias disciplinas ou turmas com <span style={{ color: "#f0c040" }}>barra (|)</span>; o nome completo da turma pode ser usado (ex.: 2º Ano | Turma Beta).
               </p>
               <button onClick={downloadTemplate}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm"
@@ -595,6 +894,18 @@ export default function ProfessoresPage() {
                         <span style={{ color: "rgba(255,255,255,0.4)" }}>Linha {r.row}</span>
                         <span className="font-semibold text-white">{r.name}</span>
                         <span style={{ color: "#f87171" }}>— {r.error}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {csvResults.some(r => r.success && r.warnings?.length) && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold" style={{ color: "#fbbf24" }}>Importados, mas com vínculos que não foram feitos:</p>
+                    {csvResults.filter(r => r.success && r.warnings?.length).map(r => (
+                      <div key={r.row} className="px-3 py-2 rounded-xl text-xs space-y-0.5"
+                        style={{ background: "rgba(251,191,36,0.06)", border: "1px solid rgba(251,191,36,0.2)" }}>
+                        <p><span style={{ color: "rgba(255,255,255,0.4)" }}>Linha {r.row}</span> <span className="font-semibold text-white">{r.name}</span></p>
+                        {r.warnings!.map((w, i) => <p key={i} style={{ color: "#fbbf24" }}>• {w}</p>)}
                       </div>
                     ))}
                   </div>

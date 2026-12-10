@@ -152,8 +152,12 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
 
   async function handleDeleteItem(id: string) {
     if (!confirm("Remover esta avaliação e todas as notas?")) return;
-    await gradeItemsApi.delete(turmaId, id);
-    refetch();
+    try {
+      await gradeItemsApi.delete(turmaId, id);
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao remover avaliação.");
+    }
   }
 
   async function handleSaveScores(itemId: string) {

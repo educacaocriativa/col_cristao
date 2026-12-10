@@ -57,35 +57,52 @@ export default function VincularAlunosPage() {
   }
 
   function toggleAll() {
-    if (filtered.every(a => checked.has(a.id))) {
-      // desmarcar todos (exceto os já na turma — esses não podemos remover aqui)
-      setChecked(new Set(alunosNaTurma));
-    } else {
-      setChecked(new Set(filtered.map(a => a.id)));
-    }
+    setChecked(prev => {
+      const n = new Set(prev);
+      if (filtered.every(a => prev.has(a.id))) filtered.forEach(a => n.delete(a.id));
+      else filtered.forEach(a => n.add(a.id));
+      return n;
+    });
   }
 
   const novosParaVincular = [...checked].filter(id => !alunosNaTurma.has(id));
+  // Quem já estava na turma e foi desmarcado sai da turma
+  const paraRetirar = [...alunosNaTurma].filter(id => !checked.has(id));
 
   async function handleSave() {
-    if (!selectedTurma || novosParaVincular.length === 0) return;
+    if (!selectedTurma || (novosParaVincular.length === 0 && paraRetirar.length === 0)) return;
+    if (paraRetirar.length > 0) {
+      const nomes = paraRetirar.map(id => (alunos ?? []).find(a => a.id === id)?.name ?? "aluno").join(", ");
+      if (!confirm(`Retirar da turma ${turmaAtual?.full_name}:\n${nomes}\n\nChamadas e notas já lançadas ficam guardadas.`)) return;
+    }
     setSaving(true);
     setSavedMsg("");
-    let ok = 0;
+    let added = 0, removed = 0;
+    const failures: string[] = [];
+    const nameOf = (id: string) => (alunos ?? []).find(a => a.id === id)?.name ?? "aluno";
     try {
       for (const alunoId of novosParaVincular) {
-        try {
-          await turmasApi.addAluno(selectedTurma, alunoId);
-          ok++;
-        } catch { /* pula erros individuais */ }
+        try { await turmasApi.addAluno(selectedTurma, alunoId); added++; }
+        catch (err) { failures.push(`${nameOf(alunoId)}: ${err instanceof Error ? err.message : "erro"}`); }
       }
-      // atualiza lista de quem está na turma
-      setAlunosNaTurma(prev => {
-        const n = new Set(prev);
-        novosParaVincular.forEach(id => n.add(id));
-        return n;
-      });
-      setSavedMsg(`✅ ${ok} aluno${ok !== 1 ? "s" : ""} vinculado${ok !== 1 ? "s" : ""} com sucesso!`);
+      for (const alunoId of paraRetirar) {
+        try { await turmasApi.removeAluno(selectedTurma, alunoId); removed++; }
+        catch (err) { failures.push(`${nameOf(alunoId)}: ${err instanceof Error ? err.message : "erro"}`); }
+      }
+      // Recarrega quem está na turma de fato
+      const lista = await (turmasApi.getAlunos(selectedTurma) as Promise<AlunoTurma[]>).catch(() => null);
+      if (lista) {
+        const ids = new Set(lista.map(a => a.id));
+        setAlunosNaTurma(ids);
+        setChecked(new Set(ids));
+      }
+      const parts = [];
+      if (added)   parts.push(`${added} vinculado${added !== 1 ? "s" : ""}`);
+      if (removed) parts.push(`${removed} retirado${removed !== 1 ? "s" : ""} da turma`);
+      setSavedMsg(
+        (parts.length ? `✅ ${parts.join(" · ")}.` : "") +
+        (failures.length ? ` ⚠️ Não foi possível: ${failures.join("; ")}` : "")
+      );
     } finally {
       setSaving(false);
     }
@@ -101,7 +118,7 @@ export default function VincularAlunosPage() {
           Vincular Alunos
         </h1>
         <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-          Selecione uma turma e os alunos que irão ingressar nela
+          Selecione uma turma, marque quem entra e desmarque quem sai
         </p>
       </div>
 
@@ -178,6 +195,9 @@ export default function VincularAlunosPage() {
             <span className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full" style={{ background: "#f0c040" }} /> Será vinculado
             </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-full" style={{ background: "#f87171" }} /> Sairá da turma
+            </span>
           </div>
 
           {filtered.length === 0 ? (
@@ -186,11 +206,12 @@ export default function VincularAlunosPage() {
             const jaEsta  = alunosNaTurma.has(a.id);
             const marcado = checked.has(a.id);
             const novo    = marcado && !jaEsta;
+            const sai     = jaEsta && !marcado;
             return (
               <label key={a.id} className="flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer"
                 style={{
-                  background: novo ? "rgba(240,192,64,0.06)" : jaEsta ? "rgba(52,211,153,0.05)" : "rgba(255,255,255,0.03)",
-                  border: `1px solid ${novo ? "rgba(240,192,64,0.2)" : jaEsta ? "rgba(52,211,153,0.15)" : "rgba(255,255,255,0.06)"}`,
+                  background: sai ? "rgba(248,113,113,0.06)" : novo ? "rgba(240,192,64,0.06)" : jaEsta ? "rgba(52,211,153,0.05)" : "rgba(255,255,255,0.03)",
+                  border: `1px solid ${sai ? "rgba(248,113,113,0.25)" : novo ? "rgba(240,192,64,0.2)" : jaEsta ? "rgba(52,211,153,0.15)" : "rgba(255,255,255,0.06)"}`,
                 }}>
                 <input type="checkbox" checked={marcado} onChange={() => toggle(a.id)}
                   className="w-4 h-4 rounded accent-yellow-400" />
@@ -204,10 +225,16 @@ export default function VincularAlunosPage() {
                     {a.email}{a.internal_enrollment ? ` · Mat. ${a.internal_enrollment}` : ""}
                   </p>
                 </div>
-                {jaEsta && (
+                {jaEsta && !sai && (
                   <span className="text-xs px-2 py-0.5 rounded-full font-semibold shrink-0"
                     style={{ background: "rgba(52,211,153,0.12)", color: "#34d399" }}>
                     Já na turma
+                  </span>
+                )}
+                {sai && (
+                  <span className="text-xs px-2 py-0.5 rounded-full font-semibold shrink-0"
+                    style={{ background: "rgba(248,113,113,0.12)", color: "#f87171" }}>
+                    Sairá da turma
                   </span>
                 )}
                 {novo && (
@@ -223,12 +250,15 @@ export default function VincularAlunosPage() {
       )}
 
       {/* Footer fixo */}
-      {selectedTurma && novosParaVincular.length > 0 && (
+      {selectedTurma && (novosParaVincular.length > 0 || paraRetirar.length > 0) && (
         <div className="sticky bottom-0 pt-2 pb-1">
           <button onClick={handleSave} disabled={saving}
             className="w-full py-4 rounded-2xl font-bold text-base disabled:opacity-50"
             style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif", boxShadow: "0 8px 32px rgba(240,192,64,0.35)" }}>
-            {saving ? "Vinculando…" : `🔗 Vincular ${novosParaVincular.length} aluno${novosParaVincular.length !== 1 ? "s" : ""} à ${turmaAtual?.full_name}`}
+            {saving ? "Salvando…" : [
+              novosParaVincular.length > 0 && `🔗 Vincular ${novosParaVincular.length}`,
+              paraRetirar.length > 0 && `➖ Retirar ${paraRetirar.length}`,
+            ].filter(Boolean).join(" · ") + ` — ${turmaAtual?.full_name}`}
           </button>
         </div>
       )}

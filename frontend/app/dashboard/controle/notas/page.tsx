@@ -3,9 +3,9 @@
 import { useMemo } from "react";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { FilhoGate, useFilho } from "../_lib/FilhoContext";
 import { getScoreColor } from "../../_lib/dashboardUtils";
 
-interface Filho { id: string; name: string; classes: string; }
 interface GradeRow {
   bimester: number;
   score: number | null;
@@ -28,10 +28,7 @@ function Badge({ v }: { v: number | null }) {
 }
 
 export default function ControleNotasPage() {
-  const { data: filho } = useQuery<Filho>(
-    () => alunosApi.getFilho() as Promise<Filho>,
-    []
-  );
+  const { filho } = useFilho();
 
   const { data: grades, loading } = useQuery<GradeRow[]>(
     filho ? () => alunosApi.getNotas(filho.id) as Promise<GradeRow[]> : null,
@@ -67,12 +64,14 @@ export default function ControleNotasPage() {
   const best  = useMemo(() => [...subjects].sort((a, b) => (b.average ?? 0) - (a.average ?? 0))[0], [subjects]);
   const worst = useMemo(() => [...subjects].filter((s) => s.average !== null).sort((a, b) => (a.average ?? 0) - (b.average ?? 0))[0], [subjects]);
 
+
+  if (!filho) return <FilhoGate title="Boletim Escolar" />;
   return (
     <div className="p-6 space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>Boletim Escolar</h1>
         <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-          {filho ? `${filho.name} — ${filho.classes || "…"}` : "Carregando…"}
+          {filho.name}{filho.classes ? ` — ${filho.classes}` : ""}
         </p>
       </div>
 

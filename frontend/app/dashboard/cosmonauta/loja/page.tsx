@@ -29,7 +29,7 @@ export default function LojaPage() {
   const [success, setSuccess]   = useState<string | null>(null);
   const [tab, setTab]           = useState<"loja" | "historico">("loja");
 
-  const { data: products, loading, error } = useQuery<Product[]>(
+  const { data: products, loading, error, refetch: refetchProducts } = useQuery<Product[]>(
     () => lojaApi.list() as Promise<Product[]>,
     []
   );
@@ -57,9 +57,12 @@ export default function LojaPage() {
       await lojaApi.comprar(product.id);
       setSuccess(product.name);
       refetchCoins();
+      refetchProducts();
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Erro ao comprar.");
+      refetchProducts();
+      refetchCoins();
     } finally {
       setBuying(null);
     }
@@ -242,10 +245,10 @@ export default function LojaPage() {
                     <p className="text-sm font-bold" style={{ color: "#f0c040" }}>-{pur.coins_spent} 🌟</p>
                     <span className="text-xs px-2 py-0.5 rounded-full"
                       style={{
-                        background: pur.status === "delivered" ? "rgba(52,211,153,0.1)" : "rgba(251,191,36,0.1)",
-                        color: pur.status === "delivered" ? "#34d399" : "#fbbf24",
+                        background: pur.status === "delivered" ? "rgba(52,211,153,0.1)" : pur.status === "cancelled" ? "rgba(248,113,113,0.1)" : "rgba(251,191,36,0.1)",
+                        color: pur.status === "delivered" ? "#34d399" : pur.status === "cancelled" ? "#f87171" : "#fbbf24",
                       }}>
-                      {pur.status === "delivered" ? "✓ Entregue" : "⏳ Pendente"}
+                      {pur.status === "delivered" ? "✓ Entregue" : pur.status === "cancelled" ? "✖ Cancelado · Estelares devolvidos" : "⏳ Pendente"}
                     </span>
                   </div>
                 </div>

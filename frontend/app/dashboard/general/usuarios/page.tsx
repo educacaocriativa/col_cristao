@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usuariosApi, schoolsApi, impersonateApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import { startImpersonation, ROLE_DASHBOARD, type AuthUser, type UserRole } from "../../../_lib/auth";
 
 const ROLE_CONFIG = {
@@ -15,15 +16,25 @@ const ROLE_CONFIG = {
   pais:        { label: "Controle Missão",  color: "#fbbf24", bg: "rgba(251,191,36,0.12)",  icon: "🌍" },
 };
 type Role = keyof typeof ROLE_CONFIG;
+// Alunos e responsáveis são cadastrados pela unidade (matrícula); aqui só a equipe
+const CREATABLE_ROLES: { role: Role; hint: string }[] = [
+  { role: "admin",       hint: "Admin da unidade" },
+  { role: "pedagogico",  hint: "Coordenação" },
+  { role: "professor",   hint: "Professor" },
+  { role: "super_admin", hint: "Admin geral da rede" },
+];
 
 interface User {
-  id: string; name: string; email: string; role: Role;
+  id: string; name: string; email: string | null; role: Role;
+  profile_code?: string | null;
   school_name: string | null; active: boolean;
   last_login: string | null; created_at: string;
 }
 interface School { id: string; name: string; city: string; }
 
-const EMPTY_FORM = { name: "", email: "", password: "", role: "professor" as Role, school_id: "", whatsapp: "" };
+const EMPTY_FORM = { name: "", email: "", password: "", role: "professor" as Role, school_id: "", whatsapp: "", cpf: "" };
+const fmtCpf = (v: string) => v.replace(/\D/g, "").slice(0, 11)
+  .replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2");
 
 export default function UsuariosPage() {
   const router = useRouter();
@@ -33,6 +44,12 @@ export default function UsuariosPage() {
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [saving, setSaving]         = useState(false);
   const [form, setForm]             = useState({ ...EMPTY_FORM });
+  const [created, setCreated]       = useState<{ name: string; email: string; profileCode: string | null; password: string } | null>(null);
+  const [copied, setCopied]         = useState(false);
+  // Quem já não tinha e-mail (ex.: aluno) pode ser editado sem informar um
+  const emailRequired = !editingUser || !!editingUser.email;
+  const schoolRequired = !editingUser && form.role !== "super_admin";
+  const canSave = !!form.name.trim() && (!emailRequired || !!form.email.trim()) && (!schoolRequired || !!form.school_id) && !saving;
 
   const { data: users, loading, refetch } = useQuery<User[]>(
     () => usuariosApi.list() as Promise<User[]>, []
@@ -41,11 +58,14 @@ export default function UsuariosPage() {
     () => schoolsApi.list() as Promise<School[]>, []
   );
 
-  const filtered = useMemo(() => (users ?? []).filter((u) =>
-    (roleFilter === "all" || u.role === roleFilter) &&
-    (!search || u.name.toLowerCase().includes(search.toLowerCase()) ||
-     u.email.toLowerCase().includes(search.toLowerCase()))
-  ), [users, search, roleFilter]);
+  // Busca sem diferenciar maiúsculas/acentos. Alunos podem não ter e-mail.
+  const filtered = useMemo(() => {
+    const norm = (s: string | null | undefined) => (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+    const q = norm(search.trim());
+    return (users ?? []).filter((u) =>
+      (roleFilter === "all" || u.role === roleFilter) &&
+      (!q || norm(u.name).includes(q) || norm(u.email).includes(q) || norm(u.profile_code).includes(q)));
+  }, [users, search, roleFilter]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: users?.length ?? 0 };
@@ -61,26 +81,30 @@ export default function UsuariosPage() {
 
   function openEdit(u: User) {
     setEditingUser(u);
-    setForm({ name: u.name, email: u.email, password: "", role: u.role, school_id: "", whatsapp: "" });
+    setForm({ name: u.name, email: u.email ?? "", password: "", role: u.role, school_id: "", whatsapp: "", cpf: "" });
     setShowCreate(true);
   }
 
   async function handleSave() {
-    if (!form.name.trim() || !form.email.trim()) return;
+    if (!canSave) return;
     setSaving(true);
     try {
       if (editingUser) {
-        const body: Record<string, string> = { name: form.name, email: form.email };
+        const body: Record<string, string> = { name: form.name };
+        if (form.email.trim()) body.email = form.email;
         if (form.password) body.password = form.password;
         if (form.whatsapp) body.whatsapp = form.whatsapp;
         await usuariosApi.update(editingUser.id, body);
       } else {
-        await usuariosApi.create({
+        const res = await usuariosApi.create({
           name: form.name, email: form.email, role: form.role,
           password: form.password || undefined,
-          school_id: form.school_id || undefined,
+          school_id: form.role === "super_admin" ? undefined : form.school_id || undefined,
           whatsapp: form.whatsapp || undefined,
-        });
+          cpf: form.cpf ? form.cpf.replace(/\D/g, "") : undefined,
+        }) as { profileCode: string | null; initialPassword: string };
+        setCreated({ name: form.name.trim(), email: form.email.trim().toLowerCase(), profileCode: res.profileCode, password: res.initialPassword });
+        setCopied(false);
       }
       setShowCreate(false);
       refetch();
@@ -97,7 +121,7 @@ export default function UsuariosPage() {
   }
 
   async function handleDelete(u: User) {
-    if (!confirm(`Remover o usuário "${u.name}"? Esta ação é irreversível.`)) return;
+    if (!confirm(`Remover o usuário "${u.name}"? Ele perde o acesso e sai da lista.`)) return;
     await usuariosApi.delete(u.id);
     refetch();
   }
@@ -156,7 +180,7 @@ export default function UsuariosPage() {
       {/* Search */}
       <div className="relative">
         <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm" style={{ color: "rgba(255,255,255,0.3)" }}>🔍</span>
-        <input type="text" placeholder="Buscar por nome ou e-mail…"
+        <input type="text" placeholder="Buscar por nome, e-mail ou código…"
           value={search} onChange={(e) => setSearch(e.target.value)}
           className="w-full pl-10 pr-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
           style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)" }}
@@ -189,7 +213,7 @@ export default function UsuariosPage() {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-white">{u.name}</p>
                   <p className="text-xs truncate" style={{ color: "rgba(255,255,255,0.35)" }}>
-                    {u.email}{u.school_name ? ` · ${u.school_name}` : ""}
+                    {u.email ?? u.profile_code ?? "sem e-mail"}{u.school_name ? ` · ${u.school_name}` : ""}
                   </p>
                 </div>
                 <span className="text-xs px-2.5 py-1 rounded-full font-semibold shrink-0"
@@ -204,15 +228,16 @@ export default function UsuariosPage() {
                 <span className="w-2 h-2 rounded-full shrink-0"
                   style={{ background: u.active ? "#34d399" : "#f87171", boxShadow: `0 0 4px ${u.active ? "#34d399" : "#f87171"}` }} />
                 <div className="flex gap-1 shrink-0">
-                  <button onClick={() => openEdit(u)}
+                  <button onClick={() => openEdit(u)} title="Editar" aria-label="Editar"
                     className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
                     style={{ background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.45)" }}>✏️</button>
-                  <button onClick={() => toggleActive(u)}
+                  {u.role !== "super_admin" && <ResetPasswordButton userId={u.id} userName={u.name} />}
+                  <button onClick={() => toggleActive(u)} title={u.active ? "Desativar" : "Reativar"} aria-label={u.active ? "Desativar" : "Reativar"}
                     className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
                     style={{ background: u.active ? "rgba(248,113,113,0.1)" : "rgba(52,211,153,0.1)", color: u.active ? "#f87171" : "#34d399" }}>
                     {u.active ? "🚫" : "✅"}
                   </button>
-                  <button onClick={() => handleDelete(u)}
+                  <button onClick={() => handleDelete(u)} title="Remover" aria-label="Remover"
                     className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
                     style={{ background: "rgba(248,113,113,0.08)", color: "#f87171" }}>🗑</button>
                   {u.role !== "super_admin" && (
@@ -253,7 +278,7 @@ export default function UsuariosPage() {
                   style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }} />
               </div>
               <div>
-                <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>E-mail *</label>
+                <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>E-mail{emailRequired ? " *" : " (opcional)"}</label>
                 <input type="email" value={form.email} onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
                   placeholder="email@escola.edu.br"
                   className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
@@ -261,7 +286,7 @@ export default function UsuariosPage() {
               </div>
               <div>
                 <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>
-                  {editingUser ? "Nova Senha (deixe vazio para manter)" : "Senha (padrão: Colegio@2025)"}
+                  {editingUser ? "Nova Senha (deixe vazio para manter)" : "Senha (deixe vazio para gerar automaticamente)"}
                 </label>
                 <input type="password" value={form.password} onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
                   placeholder="••••••••"
@@ -274,7 +299,7 @@ export default function UsuariosPage() {
                   <div>
                     <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Perfil *</label>
                     <div className="grid grid-cols-2 gap-2">
-                      {(Object.keys(ROLE_CONFIG) as Role[]).map((r) => {
+                      {CREATABLE_ROLES.map(({ role: r, hint }) => {
                         const cfg = ROLE_CONFIG[r];
                         const active = form.role === r;
                         return (
@@ -285,16 +310,28 @@ export default function UsuariosPage() {
                               color: active ? cfg.color : "rgba(255,255,255,0.4)",
                               border: `1px solid ${active ? cfg.color + "50" : "rgba(255,255,255,0.08)"}`,
                             }}>
-                            {cfg.icon} {cfg.label}
+                            <span>{cfg.icon}</span>
+                            <span className="text-left leading-tight">{cfg.label}<br /><span className="font-normal opacity-70">{hint}</span></span>
                           </button>
                         );
                       })}
                     </div>
+                    <p className="text-[11px] mt-1.5" style={{ color: "rgba(255,255,255,0.35)" }}>
+                      Alunos e responsáveis são cadastrados pela própria unidade, na matrícula.
+                    </p>
                   </div>
 
-                  {schools && schools.length > 0 && (
+                  <div>
+                    <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>CPF (opcional)</label>
+                    <input type="text" inputMode="numeric" value={form.cpf} onChange={(e) => setForm((p) => ({ ...p, cpf: fmtCpf(e.target.value) }))}
+                      placeholder="000.000.000-00"
+                      className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
+                      style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }} />
+                  </div>
+
+                  {form.role !== "super_admin" && schools && schools.length > 0 && (
                     <div>
-                      <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Unidade</label>
+                      <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Unidade *</label>
                       <select value={form.school_id} onChange={(e) => setForm((p) => ({ ...p, school_id: e.target.value }))}
                         className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none"
                         style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }}>
@@ -315,10 +352,45 @@ export default function UsuariosPage() {
                 style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.5)" }}>
                 Cancelar
               </button>
-              <button onClick={handleSave} disabled={!form.name.trim() || !form.email.trim() || saving}
+              <button onClick={handleSave} disabled={!canSave}
                 className="flex-1 py-3.5 rounded-2xl font-bold text-sm disabled:opacity-50"
                 style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" }}>
                 {saving ? "Salvando…" : editingUser ? "Salvar →" : "Criar Usuário →"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Acesso do usuário recém-criado */}
+      {created && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}>
+          <div className="w-full max-w-md rounded-3xl p-6 space-y-4"
+            style={{ background: "#0d1a3a", border: "1px solid rgba(52,211,153,0.3)" }}>
+            <h2 className="text-lg font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>✅ Usuário criado</h2>
+            <p className="text-sm" style={{ color: "rgba(255,255,255,0.6)" }}>
+              Anote ou copie o acesso de <b className="text-white">{created.name}</b>. A senha não aparece de novo
+              (um e-mail de boas-vindas também é enviado, se o envio estiver configurado).
+            </p>
+            <div className="rounded-2xl p-4 space-y-2 font-mono text-sm" style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)" }}>
+              <p><span style={{ color: "rgba(255,255,255,0.4)" }}>E-mail: </span><span className="text-white">{created.email}</span></p>
+              {created.profileCode && <p><span style={{ color: "rgba(255,255,255,0.4)" }}>Código: </span><span className="text-white">{created.profileCode}</span></p>}
+              <p><span style={{ color: "rgba(255,255,255,0.4)" }}>Senha: </span><span style={{ color: "#f0c040" }}>{created.password}</span></p>
+            </div>
+            <div className="flex gap-3">
+              <button onClick={async () => {
+                  const txt = `E-mail: ${created.email}${created.profileCode ? `\nCódigo: ${created.profileCode}` : ""}\nSenha: ${created.password}`;
+                  try { await navigator.clipboard.writeText(txt); setCopied(true); } catch { setCopied(false); }
+                }}
+                className="flex-1 py-3 rounded-2xl font-semibold text-sm"
+                style={{ background: "rgba(255,255,255,0.08)", color: copied ? "#34d399" : "rgba(255,255,255,0.7)" }}>
+                {copied ? "✓ Copiado" : "📋 Copiar acesso"}
+              </button>
+              <button onClick={() => setCreated(null)}
+                className="flex-1 py-3 rounded-2xl font-bold text-sm"
+                style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638" }}>
+                Fechar
               </button>
             </div>
           </div>

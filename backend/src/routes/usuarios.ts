@@ -1,31 +1,29 @@
 import { Router } from 'express';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { query } from '../config/database';
-import { authenticate, authorize, AuthRequest } from '../middleware/auth';
+import { authenticate, authorize, AuthRequest, forgetUserStatus } from '../middleware/auth';
 import { sendWelcomeEmail } from '../config/mailer';
 import { generateToken } from '../config/jwt';
-
-const ROLE_PREFIX: Record<string, string> = {
-  pedagogico: 'PED',
-  professor:  'PRO',
-  aluno:      'ALU',
-  admin:      'ADM',
-};
-
-async function generateProfileCode(schoolId: string, role: string): Promise<string> {
-  const prefix = ROLE_PREFIX[role] ?? role.toUpperCase().substring(0, 3);
-  const year   = new Date().getFullYear().toString().slice(-2); // 2 digits
-  const countRes = await query(
-    `SELECT COUNT(*) AS cnt FROM users WHERE school_id = $1 AND role = $2 AND deleted_at IS NULL`,
-    [schoolId, role]
-  );
-  const seq = String(Number(countRes.rows[0].cnt) + 1).padStart(3, '0');
-  return `${prefix}${year}${seq}`;
-}
+import type { PoolClient } from 'pg';
+import { generateTempPassword, isStaffRole } from '../utils/passwords';
+import { initialPassword, prefixForRole, uniqueViolationMessage, withProfileCode } from '../utils/profileCode';
+import { describeLinkIssues, linkTeacherToClass } from '../utils/teacherLinks';
 
 const router = Router();
 router.use(authenticate);
 router.use(authorize('admin', 'super_admin'));
+
+// Admin só gerencia usuários da própria unidade e nunca um super admin.
+async function findManageableUser(req: AuthRequest) {
+  const r = await query(
+    `SELECT id, school_id, role, active, deleted_at FROM users WHERE id = $1`,
+    [req.params.id]
+  );
+  const u = r.rows[0];
+  if (!u) return null;
+  if (req.user!.role !== 'super_admin' && (u.school_id !== req.user!.schoolId || u.role === 'super_admin')) return null;
+  return u as { id: string; school_id: string | null; role: string; active: boolean; deleted_at: string | null };
+}
 
 // ── GET /api/usuarios ────────────────────────────────────────
 router.get('/', async (req: AuthRequest, res) => {
@@ -47,7 +45,24 @@ router.get('/', async (req: AuthRequest, res) => {
 
     const result = await query(
       `SELECT u.id, u.name, u.email, u.role, u.whatsapp, u.active, u.created_at, u.last_login,
-              s.name AS school_name
+              u.profile_code, u.cpf,
+              s.name AS school_name,
+              -- Professores: turmas em que estão e disciplinas que lecionam em cada uma
+              CASE WHEN u.role = 'professor' THEN COALESCE((
+                SELECT json_agg(json_build_object(
+                  'class_id', c.id,
+                  'full_name', c.full_name,
+                  'subjects', COALESCE((
+                    SELECT json_agg(sub.name ORDER BY sub.name)
+                    FROM class_subjects cs
+                    JOIN subjects sub ON sub.id = cs.subject_id AND sub.active = true
+                    WHERE cs.class_id = c.id AND cs.teacher_id = u.id
+                  ), '[]'::json)
+                ) ORDER BY c.full_name)
+                FROM class_teachers ct
+                JOIN classes c ON c.id = ct.class_id AND c.active = true
+                WHERE ct.teacher_id = u.id
+              ), '[]'::json) END AS links
        FROM users u
        LEFT JOIN schools s ON s.id = u.school_id
        ${where}
@@ -67,44 +82,66 @@ router.post('/', async (req: AuthRequest, res) => {
     const { role: authRole, schoolId } = req.user!;
     const { name, email, password, role, whatsapp, school_id, cpf } = req.body;
 
-    const targetSchool = authRole === 'super_admin' ? (school_id || schoolId) : schoolId;
-
-    // Generate profile code for wizard-created roles; use it to build password
-    const rolesWithCode = ['pedagogico', 'professor', 'aluno', 'admin'];
-    let profileCode: string | null = null;
-    let finalPassword = password || 'Colegio@2025';
-
-    if (rolesWithCode.includes(role) && cpf) {
-      profileCode = await generateProfileCode(targetSchool, role);
-      const cpfDigits = cpf.replace(/\D/g, ''); // strip formatting
-      finalPassword = `${profileCode}@${cpfDigits.substring(0, 3)}`;
+    if (!name?.trim() || !email?.trim()) {
+      return res.status(400).json({ message: 'Nome e e-mail são obrigatórios.' });
+    }
+    const VALID_ROLES = ['super_admin', 'admin', 'pedagogico', 'professor', 'aluno', 'pais'];
+    if (!VALID_ROLES.includes(role)) {
+      return res.status(400).json({ message: 'Perfil inválido.' });
+    }
+    // Só o Admin geral cria outro Admin geral
+    if (role === 'super_admin' && authRole !== 'super_admin') {
+      return res.status(403).json({ message: 'Você não pode criar um Admin geral.' });
+    }
+    if (cpf && String(cpf).replace(/D/g, '').length !== 11) {
+      return res.status(400).json({ message: 'CPF inválido (use 11 dígitos).' });
+    }
+    let targetSchool: string | null = authRole === 'super_admin' ? (school_id || schoolId || null) : schoolId;
+    if (role === 'super_admin') targetSchool = null;
+    else if (!targetSchool) {
+      return res.status(400).json({ message: 'Escolha a unidade do usuário.' });
+    } else if (authRole === 'super_admin') {
+      const s = await query(`SELECT 1 FROM schools WHERE id::text = $1 AND deleted_at IS NULL`, [String(targetSchool)]);
+      if (!s.rows.length) return res.status(400).json({ message: 'Unidade não encontrada.' });
     }
 
-    const hash = await bcrypt.hash(finalPassword, 10);
+    // Perfis da escola sempre ganham código. Sem senha digitada, a inicial é
+    // CÓDIGO@3 primeiros dígitos do CPF (ou CÓDIGO@CC2 sem CPF).
+    const rolesWithCode = ['pedagogico', 'professor', 'aluno', 'admin'];
+    const insertUser = async (profileCode: string | null, db?: PoolClient) => {
+      const finalPassword = password
+        || (profileCode ? initialPassword(profileCode, cpf) : 'Colegio@2025');
+      const hash = await bcrypt.hash(finalPassword, 10);
+      const result = await (db ? db.query.bind(db) : query)(
+        `INSERT INTO users (school_id, name, email, password_hash, role, whatsapp, cpf, profile_code, must_change_password)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [targetSchool, name.trim(), email.toLowerCase().trim(), hash, role, whatsapp || null, cpf || null, profileCode, isStaffRole(role)]
+      );
+      return { userId: result.rows[0].id as string, profileCode, finalPassword };
+    };
 
-    const result = await query(
-      `INSERT INTO users (school_id, name, email, password_hash, role, whatsapp, cpf, profile_code)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [targetSchool, name, email.toLowerCase().trim(), hash, role, whatsapp || null, cpf || null, profileCode]
-    );
+    const { userId, profileCode, finalPassword } = rolesWithCode.includes(role)
+      ? await withProfileCode(prefixForRole(role), insertUser)
+      : await insertUser(null);
 
-    const userId = result.rows[0].id;
-
-    // Send welcome email (non-blocking — failure does not affect the response)
-    if (cpf && profileCode) {
+    // E-mail de boas-vindas (não bloqueia — falha não afeta a resposta)
+    if (profileCode) {
       sendWelcomeEmail({
         to: email.toLowerCase().trim(),
-        name,
+        name: name.trim(),
         profileCode,
         password: finalPassword,
         role,
       }).catch(() => {});
     }
 
-    res.status(201).json({ id: userId, message: 'Usuário criado com sucesso.' });
+    res.status(201).json({
+      id: userId, profileCode, initialPassword: finalPassword,
+      message: 'Usuário criado com sucesso.',
+    });
   } catch (err: unknown) {
     if ((err as { code?: string }).code === '23505') {
-      res.status(409).json({ message: 'E-mail já cadastrado.' });
+      res.status(409).json({ message: uniqueViolationMessage(err) });
       return;
     }
     console.error('POST /usuarios:', err);
@@ -122,7 +159,7 @@ router.post('/import', async (req: AuthRequest, res) => {
       return res.status(400).json({ message: 'Nenhum usuário para importar.' });
     }
 
-    type ImportResult = { row: number; name: string; success: boolean; error?: string };
+    type ImportResult = { row: number; name: string; success: boolean; error?: string; warnings?: string[] };
     const results: ImportResult[] = [];
 
     for (let i = 0; i < rows.length; i++) {
@@ -135,60 +172,45 @@ router.post('/import', async (req: AuthRequest, res) => {
       }
 
       const role = u.role || 'professor';
+      // Importação em lote: só equipe da unidade (nunca Admin geral)
+      if (!['professor', 'pedagogico', 'admin'].includes(role)) {
+        results.push({ row: rowNum, name: u.name, success: false, error: 'perfil inválido (use professor, pedagogico ou admin).' });
+        continue;
+      }
       const targetSchool = authRole === 'super_admin' ? (u.school_id || schoolId) : schoolId;
 
       try {
-        const profileCode = await generateProfileCode(targetSchool, role);
-        const cpfDigits = (u.cpf || '').replace(/\D/g, '');
-        const finalPassword = cpfDigits.length >= 3
-          ? `${profileCode}@${cpfDigits.substring(0, 3)}`
-          : `${profileCode}@CC2`;
-        const hash = await bcrypt.hash(finalPassword, 10);
+        const { userId, profileCode, finalPassword } = await withProfileCode(prefixForRole(role), async (profileCode, db) => {
+          const finalPassword = initialPassword(profileCode, u.cpf);
+          const hash = await bcrypt.hash(finalPassword, 10);
+          const r = await db.query(
+            `INSERT INTO users (school_id, name, email, password_hash, role, cpf, whatsapp, profile_code, must_change_password)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true) RETURNING id`,
+            [targetSchool, u.name.trim(), u.email.toLowerCase().trim(), hash, role, u.cpf?.trim() || null, u.whatsapp?.trim() || null, profileCode]
+          );
+          return { userId: r.rows[0].id as string, profileCode, finalPassword };
+        });
 
-        await query(
-          `INSERT INTO users (school_id, name, email, password_hash, role, cpf, whatsapp, profile_code)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [targetSchool, u.name.trim(), u.email.toLowerCase().trim(), hash, role, u.cpf?.trim() || null, u.whatsapp?.trim() || null, profileCode]
-        );
+        sendWelcomeEmail({ to: u.email.toLowerCase().trim(), name: u.name.trim(), profileCode, password: finalPassword, role }).catch(() => {});
 
-        if (u.cpf && profileCode) {
-          sendWelcomeEmail({ to: u.email.toLowerCase().trim(), name: u.name.trim(), profileCode, password: finalPassword, role }).catch(() => {});
-        }
-
-        // Vincular às turmas com disciplinas (arrays de IDs já resolvidos no frontend)
-        if (Array.isArray(u.class_ids) && u.class_ids.length > 0) {
-          const userId = (await query(
-            `SELECT id FROM users WHERE email = $1 AND school_id = $2 LIMIT 1`,
-            [u.email.toLowerCase().trim(), targetSchool]
-          )).rows[0]?.id;
-
-          if (userId) {
-            for (const classId of u.class_ids as string[]) {
-              await query(
-                `INSERT INTO class_teachers (class_id, teacher_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-                [classId, userId]
-              );
-              if (Array.isArray(u.subject_ids)) {
-                for (const sid of u.subject_ids as string[]) {
-                  await query(
-                    `INSERT INTO class_subjects (class_id, subject_id)
-                     SELECT $1,$2 WHERE NOT EXISTS (SELECT 1 FROM class_subjects WHERE class_id=$1 AND subject_id=$2)`,
-                    [classId, sid]
-                  );
-                  await query(
-                    `UPDATE class_subjects SET teacher_id=$1
-                     WHERE class_id=$2 AND subject_id=$3 AND teacher_id IS NULL`,
-                    [userId, classId, sid]
-                  );
-                }
-              }
-            }
+        // Vincular às turmas (IDs já resolvidos no frontend), só nas disciplinas que cada turma tem
+        const warnings: string[] = [];
+        if (role === 'professor' && Array.isArray(u.class_ids)) {
+          for (const classId of u.class_ids as string[]) {
+            const cls = await query(
+              `SELECT full_name FROM classes WHERE id = $1 AND school_id = $2 AND active = true`,
+              [classId, targetSchool]
+            );
+            if (!cls.rows.length) continue;
+            const link = await linkTeacherToClass(classId, userId, Array.isArray(u.subject_ids) ? u.subject_ids : []);
+            warnings.push(...describeLinkIssues(cls.rows[0].full_name, link));
           }
         }
 
-        results.push({ row: rowNum, name: u.name.trim(), success: true });
+        results.push({ row: rowNum, name: u.name.trim(), success: true, ...(warnings.length ? { warnings } : {}) });
       } catch (err: any) {
-        const msg = err.code === '23505' ? 'E-mail já cadastrado.' : 'Erro ao criar usuário.';
+        const msg = err.code === '23505' ? uniqueViolationMessage(err) : 'Erro ao criar usuário.';
+        if (err.code !== '23505') console.error(`POST /usuarios/import linha ${rowNum}:`, err);
         results.push({ row: rowNum, name: u.name || `Linha ${rowNum}`, success: false, error: msg });
       }
     }
@@ -204,28 +226,85 @@ router.post('/import', async (req: AuthRequest, res) => {
 // ── PUT /api/usuarios/:id ────────────────────────────────────
 router.put('/:id', async (req: AuthRequest, res) => {
   try {
+    const target = await findManageableUser(req);
+    if (!target || target.deleted_at) return res.status(404).json({ message: 'Usuário não encontrado.' });
+
     const { name, email, whatsapp, active, password } = req.body;
+    if (active === false && target.id === req.user!.id) {
+      return res.status(400).json({ message: 'Você não pode desativar a própria conta.' });
+    }
+    if (name !== undefined && !String(name ?? '').trim()) {
+      return res.status(400).json({ message: 'O nome não pode ficar vazio.' });
+    }
+    if (email !== undefined && !String(email ?? '').trim()) {
+      return res.status(400).json({ message: 'O e-mail não pode ficar vazio.' });
+    }
+
     const updates: string[] = [];
     const params: unknown[] = [];
 
-    if (name) { params.push(name); updates.push(`name = $${params.length}`); }
-    if (email) { params.push(email.toLowerCase().trim()); updates.push(`email = $${params.length}`); }
-    if (whatsapp !== undefined) { params.push(whatsapp); updates.push(`whatsapp = $${params.length}`); }
-    if (active !== undefined) { params.push(active); updates.push(`active = $${params.length}`); }
-    if (password) { params.push(await bcrypt.hash(password, 10)); updates.push(`password_hash = $${params.length}`); }
+    if (name !== undefined) { params.push(String(name).trim()); updates.push(`name = $${params.length}`); }
+    if (email !== undefined) { params.push(String(email).toLowerCase().trim()); updates.push(`email = $${params.length}`); }
+    if (whatsapp !== undefined) { params.push(whatsapp || null); updates.push(`whatsapp = $${params.length}`); }
+    if (active !== undefined) { params.push(active === true); updates.push(`active = $${params.length}`); }
+    if (password) {
+      // Senha definida por outra pessoa é provisória: a equipe troca no próximo acesso
+      params.push(await bcrypt.hash(password, 10)); updates.push(`password_hash = ${params.length}`);
+      if (target.id !== req.user!.id) { params.push(isStaffRole(target.role)); updates.push(`must_change_password = ${params.length}`); }
+    }
 
     if (!updates.length) { res.status(400).json({ message: 'Nenhum campo para atualizar.' }); return; }
 
-    params.push(req.params.id);
+    params.push(target.id);
     await query(
       `UPDATE users SET ${updates.join(', ')}, updated_at=NOW() WHERE id = $${params.length}`,
       params
     );
+    forgetUserStatus(target.id);
 
     res.json({ message: 'Usuário atualizado.' });
   } catch (err) {
+    if ((err as { code?: string }).code === '23505') {
+      res.status(409).json({ message: uniqueViolationMessage(err) });
+      return;
+    }
     console.error('PUT /usuarios/:id:', err);
     res.status(500).json({ message: 'Erro ao atualizar usuário.' });
+  }
+});
+
+// ── POST /api/usuarios/:id/reset-password — "Gerar nova senha" (secretaria) ──
+// Gera uma senha provisória e devolve para o admin repassar. A equipe é obrigada
+// a trocá-la no próximo acesso; alunos e responsáveis podem trocar quando quiserem.
+router.post('/:id/reset-password', async (req: AuthRequest, res) => {
+  try {
+    const target = await findManageableUser(req);
+    if (!target || target.deleted_at) return res.status(404).json({ message: 'Usuário não encontrado.' });
+    if (target.id === req.user!.id) {
+      return res.status(400).json({ message: 'Para a sua própria senha, use "Trocar senha" no menu.' });
+    }
+    const password = generateTempPassword();
+    await query(
+      `UPDATE users SET password_hash = $1, must_change_password = $2, updated_at = NOW() WHERE id = $3`,
+      [await bcrypt.hash(password, 10), isStaffRole(target.role), target.id]
+    );
+    forgetUserStatus(target.id);
+    const info = await query(
+      `SELECT u.name, u.email, u.profile_code, sp.internal_enrollment
+       FROM users u LEFT JOIN student_profiles sp ON sp.user_id = u.id WHERE u.id = $1`,
+      [target.id]
+    );
+    const u = info.rows[0];
+    res.json({
+      password,
+      name: u.name,
+      login: u.email || u.internal_enrollment || null,
+      profileCode: u.profile_code,
+      mustChange: isStaffRole(target.role),
+    });
+  } catch (err) {
+    console.error('POST /usuarios/:id/reset-password:', err);
+    res.status(500).json({ message: 'Erro ao gerar nova senha.' });
   }
 });
 
@@ -234,7 +313,8 @@ router.post('/:id/impersonate', authorize('super_admin'), async (req: AuthReques
   try {
     const result = await query(
       `SELECT u.id, u.name, u.email, u.role, u.school_id,
-              s.name AS school_name
+              s.name AS school_name,
+              (s.active AND s.deleted_at IS NULL) AS school_usable
        FROM users u
        LEFT JOIN schools s ON s.id = u.school_id
        WHERE u.id = $1 AND u.deleted_at IS NULL`,
@@ -243,9 +323,12 @@ router.post('/:id/impersonate', authorize('super_admin'), async (req: AuthReques
     if (!result.rows.length) return res.status(404).json({ message: 'Usuário não encontrado.' });
 
     const u = result.rows[0];
+    if (u.school_id && !u.school_usable) {
+      return res.status(409).json({ message: `A unidade "${u.school_name}" está desativada. Reative-a para acessar como este usuário.` });
+    }
     const token = generateToken({
       id: u.id, email: u.email, role: u.role,
-      schoolId: u.school_id, name: u.name,
+      schoolId: u.school_id, name: u.name, impersonatedBy: req.user!.id,
     });
 
     res.json({
@@ -261,13 +344,19 @@ router.post('/:id/impersonate', authorize('super_admin'), async (req: AuthReques
   }
 });
 
-// ── DELETE /api/usuarios/:id (soft delete) ───────────────────
+// ── Remover usuário (soft delete) ────────────────────────────
 router.delete('/:id', async (req: AuthRequest, res) => {
   try {
+    const target = await findManageableUser(req);
+    if (!target) return res.status(404).json({ message: 'Usuário não encontrado.' });
+    if (target.id === req.user!.id) {
+      return res.status(400).json({ message: 'Você não pode remover a própria conta.' });
+    }
     await query(
       `UPDATE users SET deleted_at=NOW(), active=false WHERE id = $1`,
-      [req.params.id]
+      [target.id]
     );
+    forgetUserStatus(target.id);
     res.json({ message: 'Usuário desativado.' });
   } catch (err) {
     console.error('DELETE /usuarios/:id:', err);

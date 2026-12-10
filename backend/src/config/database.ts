@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -15,3 +15,22 @@ export const pool = new Pool({
 });
 
 export const query = (text: string, params?: unknown[]) => pool.query(text, params);
+
+/**
+ * Executa `fn` numa transação: grava tudo se `fn` terminar, desfaz tudo se lançar erro.
+ * Use o `client` recebido para todas as queries que devem fazer parte da transação.
+ */
+export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}

@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useQuery } from "../../../_lib/useQuery";
 import { atividadesApi } from "../../../_lib/api";
 
@@ -26,14 +28,34 @@ interface Activity {
   class_name: string | null;
   question_count: number;
   created_at: string;
+  creator_name?: string;
 }
 
 export default function AtividadesPage() {
-  const { data, loading } = useQuery<Activity[]>(
+  // Na coordenação a tela é só de consulta (quem cria e edita é o professor)
+  const readOnly = usePathname()?.startsWith("/dashboard/navegador") ?? false;
+  const [classFilter, setClassFilter] = useState("");
+  const { data, loading, refetch } = useQuery<Activity[]>(
     () => atividadesApi.list() as Promise<Activity[]>
   );
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const activities = data ?? [];
+  async function handleDelete(act: Activity) {
+    if (!confirm(`Excluir a expedição "${act.title}"? Isso não pode ser desfeito.`)) return;
+    setDeletingId(act.id);
+    try {
+      await atividadesApi.delete(act.id);
+      refetch();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Erro ao excluir a expedição.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  const allActivities = data ?? [];
+  const classNames = [...new Set(allActivities.map((a) => a.class_name).filter((n): n is string => !!n))].sort();
+  const activities = classFilter ? allActivities.filter((a) => a.class_name === classFilter) : allActivities;
 
   const counts = (["atividade","prova","simulado","tarefa"] as const).map((t) => ({
     type: t, count: activities.filter(a => a.activity_type === t).length, ...TYPE_CONFIG[t],
@@ -47,9 +69,17 @@ export default function AtividadesPage() {
             Expedições
           </h1>
           <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-            Atividades, provas e simulados criados
+            {readOnly ? "Atividades, provas e simulados de todas as turmas" : "Atividades, provas e simulados criados"}
           </p>
         </div>
+        {readOnly ? (
+          <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)}
+            className="px-3 py-2.5 rounded-xl text-sm text-white outline-none"
+            style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)" }}>
+            <option value="" style={{ background: "#0a1638" }}>Todas as turmas</option>
+            {classNames.map((n) => <option key={n} value={n} style={{ background: "#0a1638" }}>{n}</option>)}
+          </select>
+        ) : (
         <Link href="/dashboard/piloto/atividades/nova"
           className="flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-sm transition-all duration-150"
           style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif", boxShadow: "0 4px 20px rgba(240,192,64,0.35)" }}
@@ -57,6 +87,7 @@ export default function AtividadesPage() {
           onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.transform = "translateY(0)"; }}>
           ✏️ Nova Expedição
         </Link>
+        )}
       </div>
 
       {/* Stats */}
@@ -82,7 +113,7 @@ export default function AtividadesPage() {
         <div className="text-center py-12 rounded-2xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
           <div className="text-3xl mb-3">🚀</div>
           <p className="text-sm font-semibold text-white">Nenhuma expedição criada ainda.</p>
-          <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.4)" }}>Crie sua primeira atividade clicando em "Nova Expedição".</p>
+          <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.4)" }}>{readOnly ? "Quando os professores criarem expedições, elas aparecem aqui." : 'Crie sua primeira atividade clicando em "Nova Expedição".'}</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -114,6 +145,7 @@ export default function AtividadesPage() {
                     {" • "}{act.max_score} pts
                     {act.time_limit_minutes ? ` • ${act.time_limit_minutes}min` : ""}
                     {act.bimester ? ` • ${act.bimester}º bim` : ""}
+                    {readOnly && act.creator_name ? ` • por ${act.creator_name}` : ""}
                   </p>
                 </div>
                 <span className="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
@@ -125,13 +157,21 @@ export default function AtividadesPage() {
                     até {new Date(act.available_until).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}
                   </span>
                 )}
-                <Link href={`/dashboard/piloto/atividades/nova`}
+                {!readOnly && <>
+                <Link href={`/dashboard/piloto/atividades/${act.id}/editar`} title="Editar expedição"
                   className="text-xs px-3 py-2 rounded-lg font-semibold shrink-0 transition-all duration-150"
                   style={{ background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.5)" }}
                   onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = "rgba(240,192,64,0.15)"; (e.currentTarget as HTMLElement).style.color = "#f0c040"; }}
                   onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.07)"; (e.currentTarget as HTMLElement).style.color = "rgba(255,255,255,0.5)"; }}>
                   Editar
                 </Link>
+                <button onClick={() => handleDelete(act)} disabled={deletingId === act.id}
+                  title="Excluir expedição"
+                  className="text-xs px-3 py-2 rounded-lg font-semibold shrink-0 transition-all duration-150 disabled:opacity-50"
+                  style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>
+                  {deletingId === act.id ? "Excluindo…" : "🗑️ Excluir"}
+                </button>
+                </>}
               </div>
             );
           })}

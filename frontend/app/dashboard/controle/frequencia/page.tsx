@@ -3,8 +3,8 @@
 import { useMemo } from "react";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { FilhoGate, useFilho } from "../_lib/FilhoContext";
 
-interface Filho { id: string; name: string; classes: string; }
 interface FreqRow {
   subject_id: string;
   subject_name: string;
@@ -23,10 +23,7 @@ const STATUS_CONFIG = {
 };
 
 export default function FrequenciaPage() {
-  const { data: filho } = useQuery<Filho>(
-    () => alunosApi.getFilho() as Promise<Filho>,
-    []
-  );
+  const { filho } = useFilho();
 
   const { data: freq, loading } = useQuery<FreqRow[]>(
     filho ? () => alunosApi.getFrequencia(filho.id) as Promise<FreqRow[]> : null,
@@ -39,16 +36,19 @@ export default function FrequenciaPage() {
     const present  = freq.reduce((s, r) => s + Number(r.presencas), 0);
     const just     = freq.reduce((s, r) => s + Number(r.justificadas), 0);
     const absences = freq.reduce((s, r) => s + Number(r.faltas), 0);
-    const rate     = total ? (present / total) * 100 : 100;
+    // Falta justificada conta como presença na frequência
+    const rate     = total ? ((present + just) / total) * 100 : 100;
     return { total, present, just, absences, rate };
   }, [freq]);
 
+
+  if (!filho) return <FilhoGate title="Frequência" />;
   return (
     <div className="p-6 space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>Frequência</h1>
         <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-          {filho ? `${filho.name} — ${filho.classes || "…"}` : "Carregando…"}
+          {filho.name}{filho.classes ? ` — ${filho.classes}` : ""}
         </p>
       </div>
 

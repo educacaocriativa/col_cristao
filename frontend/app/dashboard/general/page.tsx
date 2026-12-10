@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
 import { TEACHER_CLASSES, CLASS_GRADES, CLASS_STUDENTS } from "../_components/teacherMockData";
-import NonDemoPlaceholder from "../_components/NonDemoPlaceholder";
+import RedeHome from "./RedeHome";
 
 function scoreColor(v: number) {
   return v >= 85 ? "#34d399" : v >= 70 ? "#fbbf24" : "#f87171";
@@ -41,15 +41,7 @@ export default function GeneralPage() {
   const networkAvg      = MOCK_UNITS.reduce((s, u) => s + u.avg, 0) / MOCK_UNITS.length;
 
   if (!hydrated) return null;
-  if (!isDemoUser(user)) {
-    return (
-      <NonDemoPlaceholder
-        role="super_admin"
-        primaryActionHref="/dashboard/general/unidades"
-        primaryActionLabel="+ Cadastrar Unidades"
-      />
-    );
-  }
+  if (!isDemoUser(user)) return <RedeHome fullName={user?.name ?? "Admin geral"} />;
 
   return (
     <div className="p-6 space-y-6">

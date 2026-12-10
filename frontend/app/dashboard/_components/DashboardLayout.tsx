@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { getStoredUser, isImpersonating, getOriginalUser, stopImpersonation, ROLE_DASHBOARD, type AuthUser, type UserRole } from "../../_lib/auth";
+import { getStoredUser, updateStoredUser, isImpersonating, getOriginalUser, stopImpersonation, isDemoSession, ROLE_DASHBOARD, type AuthUser, type UserRole } from "../../_lib/auth";
+import { authApi } from "../../_lib/api";
 import SidebarNav, { type NavItem } from "./SidebarNav";
 import TopBar from "./TopBar";
 import { getInitials, getDeepestPageTitle } from "../_lib/dashboardUtils";
@@ -36,14 +37,52 @@ export default function DashboardLayout({
 
   useEffect(() => {
     const stored = getStoredUser();
-    if (!stored || !allowedRoles.includes(stored.role as UserRole)) {
+    if (!stored) {
       router.replace("/login");
+      return;
+    }
+    // Equipe com senha inicial/provisória troca antes de usar o sistema
+    if (stored.mustChangePassword && !isImpersonating() && !isDemoSession()) {
+      router.replace("/trocar-senha");
+      return;
+    }
+    if (!allowedRoles.includes(stored.role as UserRole)) {
+      // Logado, mas sem permissão para esta área: volta para a própria área.
+      router.replace(ROLE_DASHBOARD[stored.role as UserRole] ?? "/login");
       return;
     }
     setUser(stored);
     setImpersonating(isImpersonating());
     setOriginalUser(getOriginalUser());
   }, [router, allowedRoles]);
+
+  // Confere no servidor se a sessão ainda vale (ex.: unidade desativada com o
+  // usuário logado). Telas com dados fixos não consultam a API, então sem isso
+  // o usuário só seria desconectado ao abrir uma tela que consulte. Se a unidade
+  // estiver inativa, o apiFetch encerra a sessão; outros erros são ignorados.
+  const sessionReady = user !== null;
+  useEffect(() => {
+    if (!sessionReady || isDemoSession()) return;
+    const check = () => {
+      authApi.me()
+        .then((me) => {
+          // Senha resetada pela secretaria com o usuário logado
+          if ((me as { must_change_password?: boolean })?.must_change_password && !isImpersonating()) {
+            updateStoredUser({ mustChangePassword: true });
+            router.replace("/trocar-senha");
+          }
+        })
+        .catch(() => {});
+    };
+    check();
+    const interval = window.setInterval(check, 60_000);
+    const onVisible = () => { if (document.visibilityState === "visible") check(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [sessionReady, pathname, router]);
 
   function handleStopImpersonation() {
     stopImpersonation();

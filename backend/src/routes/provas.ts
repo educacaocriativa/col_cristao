@@ -4,27 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { randomUUID } from 'crypto';
 import { query } from '../config/database';
-import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { verifyToken } from '../config/jwt';
-
-function authenticateFile(req: AuthRequest, res: Response, next: NextFunction): void {
-  const header = req.headers.authorization;
-  const headerToken = header?.startsWith('Bearer ') ? header.split(' ')[1] : null;
-  const queryToken = typeof req.query.token === 'string' ? req.query.token : null;
-  const token = headerToken || queryToken;
-
-  if (!token) {
-    res.status(401).json({ message: 'Token de acesso nao fornecido.' });
-    return;
-  }
-
-  try {
-    req.user = verifyToken(token);
-    next();
-  } catch {
-    res.status(401).json({ message: 'Token invalido ou expirado.' });
-  }
-}
+import { authenticate, authenticateFile, authorize, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 

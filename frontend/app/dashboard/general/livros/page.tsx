@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { booksApi, schoolsApi } from "../../../_lib/api";
+import { canonicalSubject, dedupeSubjects, subjectStyle } from "../../_lib/subjectStyle";
+
+const MAX_PDF_MB = 400;
 
 interface BookItem {
   id: string;
@@ -89,7 +92,7 @@ export default function LivrosAdminPage() {
       schoolsApi.gradeLevels().then((d) => setGradeLevels(d as GradeLevel[])),
       booksApi
         .subjectSuggestions()
-        .then((d) => setSubjectSuggestions(d ?? []))
+        .then((d) => setSubjectSuggestions(dedupeSubjects(d ?? [])))
         .catch(() => {}),
     ]).finally(() => setLoading(false));
   }, []);
@@ -131,7 +134,7 @@ export default function LivrosAdminPage() {
     try {
       await booksApi.createCollection({
         name: name.trim(),
-        subject: subject.trim() || null,
+        subject: canonicalSubject(subject, subjectSuggestions) || null,
         for_aluno: forAluno,
         for_professor: forProfessor,
       });
@@ -157,6 +160,10 @@ export default function LivrosAdminPage() {
     if (!file) missing.push("PDF");
     if (missing.length) {
       setError(`Preencha: ${missing.join(", ")}.`);
+      return;
+    }
+    if (file!.size > MAX_PDF_MB * 1024 * 1024) {
+      setError(`Arquivo muito grande (${formatSize(file!.size)}). Limite: ${MAX_PDF_MB} MB.`);
       return;
     }
 
@@ -250,7 +257,17 @@ export default function LivrosAdminPage() {
             }}
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
+              <div className="min-w-0 flex items-start gap-3">
+                <span
+                  className="w-10 h-12 rounded-lg flex items-center justify-center text-lg shrink-0"
+                  style={{
+                    background: `${subjectStyle(collection.subject).color}22`,
+                    border: `1px solid ${subjectStyle(collection.subject).color}55`,
+                  }}
+                >
+                  {subjectStyle(collection.subject).icon}
+                </span>
+                <div className="min-w-0">
                 <p className="text-base font-bold text-white truncate">
                   {collection.name}
                 </p>
@@ -268,6 +285,7 @@ export default function LivrosAdminPage() {
                   {collection.items.length} PDF
                   {collection.items.length !== 1 ? "s" : ""}
                 </p>
+                </div>
               </div>
               <div className="flex gap-2 shrink-0">
                 <button
@@ -320,9 +338,9 @@ export default function LivrosAdminPage() {
                         style={{ color: "rgba(255,255,255,0.38)" }}
                       >
                         {item.schools.map((s) => s.name).join(", ") ||
-                          "Unidade nao informada"}{" | "}
+                          "Unidade não informada"}{" | "}
                         {item.grade_levels.map((g) => g.name).join(" | ") ||
-                          "Ano nao informado"}{" "}
+                          "Ano não informado"}{" "}
                         | {formatSize(item.file_size)}
                       </p>
                     </div>
@@ -378,7 +396,7 @@ export default function LivrosAdminPage() {
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 list="subject-suggestions"
-                placeholder="Ex: Matematica"
+                placeholder="Ex: Matemática"
                 className="input-base"
               />
               <datalist id="subject-suggestions">
@@ -387,7 +405,7 @@ export default function LivrosAdminPage() {
                 ))}
               </datalist>
             </Field>
-            <Field label="Disponivel para *">
+            <Field label="Disponível para *">
               <div className="flex gap-4">
                 <label className="flex items-center gap-2 text-sm text-white">
                   <input
@@ -480,14 +498,14 @@ export default function LivrosAdminPage() {
                         border: `1px solid ${selected ? "rgba(96,165,250,0.4)" : "rgba(255,255,255,0.08)"}`,
                       }}
                     >
-                      {selected ? "OK " : ""}
+                      {selected ? "✓ " : ""}
                       {grade.name}
                     </button>
                   );
                 })}
               </div>
             </Field>
-            <Field label="Arquivo PDF * (ate 50 MB)">
+            <Field label={`Arquivo PDF * (até ${MAX_PDF_MB} MB)`}>
               <label
                 className="block w-full cursor-pointer rounded-xl py-5 text-center"
                 style={{

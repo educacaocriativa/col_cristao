@@ -31,3 +31,13 @@ export function getGreeting(): string {
   if (h < 18) return "Boa tarde";
   return "Boa noite";
 }
+
+// As telas de turma (visão geral, chamada, notas, diário) são as mesmas para o
+// professor (/dashboard/piloto) e para o admin (/dashboard/comandante). Esta
+// função devolve a área em que a tela foi aberta, para os links não trocarem
+// o menu lateral.
+export function turmaAreaBase(pathname: string | null): "/dashboard/comandante" | "/dashboard/navegador" | "/dashboard/piloto" {
+  if (pathname?.startsWith("/dashboard/comandante")) return "/dashboard/comandante";
+  if (pathname?.startsWith("/dashboard/navegador")) return "/dashboard/navegador";
+  return "/dashboard/piloto";
+}

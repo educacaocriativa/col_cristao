@@ -5,7 +5,7 @@ import Link from "next/link";
 import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
 import { MOCK_GRADES, MOCK_ANNOUNCEMENTS, MOCK_SUBJECTS } from "../_components/mockData";
 import { CLASS_GRADES, CLASS_STUDENTS } from "../_components/teacherMockData";
-import NonDemoPlaceholder from "../_components/NonDemoPlaceholder";
+import RealHome from "./RealHome";
 
 // Simulate "my child" — Alice Fernandes (s1, turma t1)
 const MY_CHILD = CLASS_STUDENTS["t1"]?.[0] ?? { name: "Alice Fernandes", enrollment: "2026001", initials: "AF" };
@@ -44,7 +44,8 @@ export default function ControlePage() {
   const unread = MOCK_ANNOUNCEMENTS.filter((a) => !a.read).length;
 
   if (!hydrated) return null;
-  if (!isDemoUser(user)) return <NonDemoPlaceholder role="pais" />;
+  // Responsável real: dados do banco. Demonstração: dados de exemplo abaixo.
+  if (!isDemoUser(user)) return <RealHome parentName={parentName} />;
 
   return (
     <div className="p-6 space-y-6">

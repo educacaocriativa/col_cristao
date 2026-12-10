@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { trilhasApi, turmasApi } from "../../../_lib/api";
+import { trilhasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 
 interface Trail {
@@ -19,10 +19,11 @@ interface Trail {
   step_count: number;
 }
 
-interface Turma {
-  id: string;
-  full_name: string;
-  subjects: { id: string; subject_id: string; name: string; color: string; }[];
+interface Opcao {
+  class_id: string;
+  class_name: string;
+  subject_id: string;
+  subject_name: string;
 }
 
 export default function TrilhasPage() {
@@ -38,17 +39,15 @@ export default function TrilhasPage() {
     []
   );
 
-  const { data: turmas } = useQuery<Turma[]>(
-    () => turmasApi.list() as Promise<Turma[]>,
+  // Só turma + disciplina que o professor leciona
+  const { data: opcoesData } = useQuery<Opcao[]>(
+    () => trilhasApi.opcoes() as Promise<Opcao[]>,
     []
   );
-
-  const allSubjects = turmas?.flatMap((t) =>
-    t.subjects.map((s) => ({ ...s, class_id: t.id, class_name: t.full_name }))
-  ) ?? [];
+  const opcoes = opcoesData ?? [];
 
   async function handleCreate() {
-    if (!form.title.trim() || !form.subject_id) return;
+    if (!form.title.trim() || !form.subject_id || !form.class_id) return;
     setSaving(true);
     try {
       const created = await trilhasApi.create({
@@ -69,18 +68,25 @@ export default function TrilhasPage() {
   }
 
   async function togglePublish(trail: Trail) {
-    await trilhasApi.update(trail.id, {
-      title: trail.title,
-      description: trail.description,
-      bimester: trail.bimester,
-      published: !trail.published,
-    });
+    try {
+      await trilhasApi.update(trail.id, { published: !trail.published });
+    } catch (err) {
+      if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
+        alert(err instanceof Error ? err.message : "Erro ao atualizar trilha.");
+      }
+    }
     refetch();
   }
 
   async function handleDelete(id: string) {
     if (!confirm("Remover esta trilha? Todos os passos e progressos serão perdidos.")) return;
-    await trilhasApi.delete(id);
+    try {
+      await trilhasApi.delete(id);
+    } catch (err) {
+      if (!(err instanceof Error && err.message === "DEMO_READONLY")) {
+        alert(err instanceof Error ? err.message : "Erro ao remover trilha.");
+      }
+    }
     refetch();
   }
 
@@ -229,17 +235,17 @@ export default function TrilhasPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Disciplina *</label>
-                  <select value={form.subject_id}
+                  <select value={form.subject_id && form.class_id ? `${form.subject_id}|${form.class_id}` : ""}
                     onChange={(e) => {
-                      const sub = allSubjects.find((s) => s.subject_id === e.target.value);
-                      setForm((p) => ({ ...p, subject_id: e.target.value, class_id: sub?.class_id ?? "" }));
+                      const [subjectId = "", classId = ""] = e.target.value.split("|");
+                      setForm((p) => ({ ...p, subject_id: subjectId, class_id: classId }));
                     }}
                     className="w-full px-3 py-2.5 rounded-xl text-sm text-white outline-none"
                     style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }}>
                     <option value="" style={{ background: "#0a1638" }}>Selecione…</option>
-                    {allSubjects.map((s) => (
-                      <option key={`${s.subject_id}-${s.class_id}`} value={s.subject_id} style={{ background: "#0a1638" }}>
-                        {s.name} ({s.class_name})
+                    {opcoes.map((o) => (
+                      <option key={`${o.subject_id}|${o.class_id}`} value={`${o.subject_id}|${o.class_id}`} style={{ background: "#0a1638" }}>
+                        {o.subject_name} ({o.class_name})
                       </option>
                     ))}
                   </select>

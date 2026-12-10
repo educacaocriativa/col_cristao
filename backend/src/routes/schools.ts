@@ -1,20 +1,9 @@
 import { Router, Response } from 'express';
-import bcrypt from 'bcryptjs';
-import { query } from '../config/database';
-import { authenticate, authorize, AuthRequest } from '../middleware/auth';
+import bcrypt from 'bcrypt';
+import { query, withTransaction } from '../config/database';
+import { authenticate, authorize, AuthRequest, forgetSchoolStatus } from '../middleware/auth';
 import { sendWelcomeEmail } from '../config/mailer';
-
-const ROLE_PREFIX_SCHOOLS: Record<string, string> = { admin: 'ADM' };
-
-async function genAdminCode(schoolId: string): Promise<string> {
-  const year = new Date().getFullYear().toString().slice(-2);
-  const countRes = await query(
-    `SELECT COUNT(*) AS cnt FROM users WHERE school_id = $1 AND role = 'admin' AND deleted_at IS NULL`,
-    [schoolId]
-  );
-  const seq = String(Number(countRes.rows[0].cnt) + 1).padStart(3, '0');
-  return `ADM${year}${seq}`;
-}
+import { initialPassword, PROFILE_PREFIX, withProfileCode } from '../utils/profileCode';
 
 const router = Router();
 
@@ -23,7 +12,7 @@ router.get('/', authenticate, authorize('super_admin'), async (req: AuthRequest,
   try {
     const result = await query(`
       SELECT s.id, s.name, s.city, s.state, s.address, s.zip_code,
-             s.manager_name, s.manager_email, s.manager_whatsapp,
+             s.manager_name, s.manager_email, s.manager_whatsapp, s.manager_cpf,
              s.active, s.created_at,
              COUNT(DISTINCT CASE WHEN u.role = 'aluno'     AND u.deleted_at IS NULL THEN u.id END) AS student_count,
              COUNT(DISTINCT CASE WHEN u.role = 'professor' AND u.deleted_at IS NULL THEN u.id END) AS teacher_count,
@@ -176,44 +165,47 @@ router.post('/import', authenticate, authorize('super_admin'), async (req: AuthR
       }
 
       try {
-        // 1. Criar escola
-        const schoolRes = await query(
-          `INSERT INTO schools (name, address, city, state, zip_code, manager_name, manager_email, manager_whatsapp, manager_cpf)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-          [
-            s.name.trim(),
-            s.address.trim(),
-            s.city.trim(),
-            s.state.trim().toUpperCase(),
-            s.zip_code?.trim() || null,
-            s.manager_name.trim(),
-            s.manager_email.toLowerCase().trim(),
-            s.manager_whatsapp.trim(),
-            s.manager_cpf.trim(),
-          ]
-        );
-        const schoolId = schoolRes.rows[0].id;
-
-        // 2. Criar admin (se fornecido)
-        if (s.admin_name?.trim() && s.admin_email?.trim()) {
-          const profileCode = await genAdminCode(schoolId);
-          const cpfDigits = (s.admin_cpf || '').replace(/\D/g, '');
-          const finalPassword = cpfDigits.length >= 3
-            ? `${profileCode}@${cpfDigits.substring(0, 3)}`
-            : `${profileCode}@CC2`;
-          const hash = await bcrypt.hash(finalPassword, 10);
-
-          await query(
-            `INSERT INTO users (school_id, name, email, password_hash, role, cpf, profile_code)
-             VALUES ($1,$2,$3,$4,'admin',$5,$6)`,
-            [schoolId, s.admin_name.trim(), s.admin_email.toLowerCase().trim(), hash, s.admin_cpf?.trim() || null, profileCode]
+        // Escola e admin numa transação só: se o admin falhar, a escola
+        // também não fica criada (e a linha pode ser reimportada).
+        const admin = await withTransaction(async (client) => {
+          const schoolRes = await client.query(
+            `INSERT INTO schools (name, address, city, state, zip_code, manager_name, manager_email, manager_whatsapp, manager_cpf)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+            [
+              s.name.trim(),
+              s.address.trim(),
+              s.city.trim(),
+              s.state.trim().toUpperCase(),
+              s.zip_code?.trim() || null,
+              s.manager_name.trim(),
+              s.manager_email.toLowerCase().trim(),
+              s.manager_whatsapp.trim(),
+              s.manager_cpf.trim(),
+            ]
           );
+          const schoolId = schoolRes.rows[0].id;
 
+          if (!(s.admin_name?.trim() && s.admin_email?.trim())) return null;
+
+          return withProfileCode(PROFILE_PREFIX.admin, async (profileCode) => {
+            const finalPassword = initialPassword(profileCode, s.admin_cpf);
+            const hash = await bcrypt.hash(finalPassword, 10);
+            await client.query(
+              `INSERT INTO users (school_id, name, email, password_hash, role, cpf, profile_code, must_change_password)
+               VALUES ($1,$2,$3,$4,'admin',$5,$6,true)`,
+              [schoolId, s.admin_name.trim(), s.admin_email.toLowerCase().trim(), hash, s.admin_cpf?.trim() || null, profileCode]
+            );
+            return { profileCode, finalPassword };
+          }, client);
+        });
+
+        // E-mail só depois de gravar, para não avisar de um cadastro desfeito
+        if (admin) {
           sendWelcomeEmail({
             to: s.admin_email.toLowerCase().trim(),
             name: s.admin_name.trim(),
-            profileCode,
-            password: finalPassword,
+            profileCode: admin.profileCode,
+            password: admin.finalPassword,
             role: 'admin',
           }).catch(() => {});
         }
@@ -249,48 +241,87 @@ router.put('/:id', authenticate, authorize('super_admin'), async (req: AuthReque
       manager_cpf,
     } = req.body;
 
+    // Campo obrigatório enviado vazio é recusado — antes ele era gravado por
+    // cima do valor atual (foi assim que o CPF do diretor sumia ao editar).
+    const blank = REQUIRED_SCHOOL_FIELDS
+      .filter(({ key }) => req.body[key] !== undefined && !String(req.body[key] ?? '').trim())
+      .map(({ label }) => label);
+    if (blank.length > 0) {
+      return res.status(400).json({ message: `Campos obrigatórios não podem ficar vazios: ${blank.join(', ')}.` });
+    }
+    if (state !== undefined && String(state).trim().length !== 2) {
+      return res.status(400).json({ message: 'Estado deve ter 2 letras (UF).' });
+    }
+
     const fields: string[] = [];
     const values: any[] = [];
     let paramIndex = 1;
+    const set = (column: string, value: unknown) => {
+      fields.push(`${column} = $${paramIndex++}`);
+      values.push(value);
+    };
 
-    if (name !== undefined)              { fields.push(`name = $${paramIndex++}`);              values.push(name); }
-    if (address !== undefined)           { fields.push(`address = $${paramIndex++}`);           values.push(address); }
-    if (city !== undefined)              { fields.push(`city = $${paramIndex++}`);              values.push(city); }
-    if (state !== undefined)             { fields.push(`state = $${paramIndex++}`);             values.push(state); }
-    if (zip_code !== undefined)          { fields.push(`zip_code = $${paramIndex++}`);          values.push(zip_code); }
-    if (manager_name !== undefined)      { fields.push(`manager_name = $${paramIndex++}`);      values.push(manager_name); }
-    if (manager_email !== undefined)     { fields.push(`manager_email = $${paramIndex++}`);     values.push(manager_email); }
-    if (manager_whatsapp !== undefined)  { fields.push(`manager_whatsapp = $${paramIndex++}`);  values.push(manager_whatsapp); }
-    if (manager_cpf !== undefined)       { fields.push(`manager_cpf = $${paramIndex++}`);       values.push(manager_cpf); }
+    // Mesma normalização da criação (POST /)
+    if (name !== undefined)             set('name', String(name).trim());
+    if (address !== undefined)          set('address', String(address).trim());
+    if (city !== undefined)             set('city', String(city).trim());
+    if (state !== undefined)            set('state', String(state).trim().toUpperCase());
+    if (zip_code !== undefined)         set('zip_code', String(zip_code ?? '').trim() || null);
+    if (manager_name !== undefined)     set('manager_name', String(manager_name).trim());
+    if (manager_email !== undefined)    set('manager_email', String(manager_email).toLowerCase().trim());
+    if (manager_whatsapp !== undefined) set('manager_whatsapp', String(manager_whatsapp).trim());
+    if (manager_cpf !== undefined)      set('manager_cpf', String(manager_cpf).trim());
 
     if (fields.length === 0) {
       return res.status(400).json({ message: 'Nenhum campo para atualizar.' });
     }
 
     values.push(id);
-    await query(
+    const result = await query(
       `UPDATE schools SET ${fields.join(', ')} WHERE id = $${paramIndex}`,
       values
     );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ message: 'Unidade não encontrada.' });
+    }
 
     res.json({ message: 'Escola atualizada com sucesso.' });
   } catch (err: any) {
     if (err.code === '23505') {
-      return res.status(409).json({ message: 'E-mail do gestor já está em uso.' });
+      return res.status(409).json({ message: translateUniqueError(err.detail) });
     }
     console.error('PUT /schools/:id:', err);
     res.status(500).json({ message: 'Erro ao atualizar escola.' });
   }
 });
 
-// PUT /:id/deactivate — desativa a escola (soft delete)
+// PUT /:id/deactivate — desativa a escola: todos os usuários dela perdem o acesso
 router.put('/:id/deactivate', authenticate, authorize('super_admin'), async (req: AuthRequest, res: Response) => {
   try {
     await query('UPDATE schools SET active = false WHERE id = $1', [req.params.id]);
+    forgetSchoolStatus(req.params.id as string);
     res.json({ message: 'Escola desativada com sucesso.' });
   } catch (err) {
     console.error('PUT /schools/:id/deactivate:', err);
     res.status(500).json({ message: 'Erro ao desativar escola.' });
+  }
+});
+
+// PUT /:id/activate — reativa uma escola desativada (a que está na lixeira volta por /restore)
+router.put('/:id/activate', authenticate, authorize('super_admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await query(
+      'UPDATE schools SET active = true WHERE id = $1 AND deleted_at IS NULL',
+      [req.params.id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ message: 'Unidade não encontrada (se estiver na lixeira, use Restaurar).' });
+    }
+    forgetSchoolStatus(req.params.id as string);
+    res.json({ message: 'Escola reativada com sucesso.' });
+  } catch (err) {
+    console.error('PUT /schools/:id/activate:', err);
+    res.status(500).json({ message: 'Erro ao reativar escola.' });
   }
 });
 
@@ -301,6 +332,7 @@ router.delete('/:id', authenticate, authorize('super_admin'), async (req: AuthRe
       `UPDATE schools SET deleted_at = NOW(), active = false WHERE id = $1`,
       [req.params.id]
     );
+    forgetSchoolStatus(req.params.id as string);
     res.json({ message: 'Escola movida para a lixeira.' });
   } catch (err) {
     console.error('DELETE /schools/:id:', err);
@@ -315,6 +347,7 @@ router.put('/:id/restore', authenticate, authorize('super_admin'), async (req: A
       `UPDATE schools SET deleted_at = NULL, active = true WHERE id = $1`,
       [req.params.id]
     );
+    forgetSchoolStatus(req.params.id as string);
     res.json({ message: 'Escola restaurada com sucesso.' });
   } catch (err) {
     console.error('PUT /schools/:id/restore:', err);

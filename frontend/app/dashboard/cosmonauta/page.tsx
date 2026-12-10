@@ -6,7 +6,7 @@ import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
 import { getGreeting } from "../_lib/dashboardUtils";
 import CalendarWidget from "../_components/CalendarWidget";
 import ActivityCard from "../_components/ActivityCard";
-import NonDemoPlaceholder from "../_components/NonDemoPlaceholder";
+import RealHome from "./RealHome";
 import {
   MOCK_SUBJECTS, MOCK_ACTIVITIES, MOCK_EVENTS, MOCK_ANNOUNCEMENTS,
   type Announcement,
@@ -82,7 +82,7 @@ export default function CosmonaulaPage() {
   const firstName  = user?.name?.split(" ")[0] ?? "Cosmonauta";
 
   if (!hydrated) return null;
-  if (!isDemoUser(user)) return <NonDemoPlaceholder role="aluno" />;
+  if (!isDemoUser(user)) return <RealHome fullName={user?.name ?? "Cosmonauta"} />;
 
   return (
     <div className="p-6 space-y-6">

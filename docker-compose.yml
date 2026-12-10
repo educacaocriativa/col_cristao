@@ -20,6 +20,14 @@ services:
       - ./backend/src/config/migration_books.sql:/docker-entrypoint-initdb.d/07_books.sql
       - ./backend/src/config/migration_books_subject.sql:/docker-entrypoint-initdb.d/08_books_subject.sql
       - ./backend/src/config/migration_book_collections.sql:/docker-entrypoint-initdb.d/09_book_collections.sql
+      - ./backend/src/config/migration_attendance_status.sql:/docker-entrypoint-initdb.d/10_attendance_status.sql
+      - ./backend/src/config/migration_grade_items.sql:/docker-entrypoint-initdb.d/11_grade_items.sql
+      - ./backend/src/config/migration_activity_coins.sql:/docker-entrypoint-initdb.d/12_activity_coins.sql
+      - ./backend/src/config/migration_social_likes.sql:/docker-entrypoint-initdb.d/13_social_likes.sql
+      - ./backend/src/config/migration_trails_target.sql:/docker-entrypoint-initdb.d/14_trails_target.sql
+      - ./backend/src/config/migration_exam_pdfs.sql:/docker-entrypoint-initdb.d/15_exam_pdfs.sql
+      - ./backend/src/config/migration_schedule_slots.sql:/docker-entrypoint-initdb.d/16_schedule_slots.sql
+      - ./backend/src/config/migration_password_change.sql:/docker-entrypoint-initdb.d/17_password_change.sql
     ports:
       - "5433:5432"
     healthcheck:
@@ -43,7 +51,7 @@ services:
       DB_NAME: colegio_cristao
       DB_USER: cc_user
       DB_PASSWORD: cc_secret
-      JWT_SECRET: ${JWT_SECRET:-colegio-cristao-mude-em-producao}
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET (valor aleatorio, 32+ caracteres) no .env}
       JWT_EXPIRES_IN: 8h
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       SMTP_HOST: ${SMTP_HOST:-}

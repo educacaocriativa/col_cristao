@@ -105,9 +105,18 @@ const DEMO_TURMAS = TEACHER_CLASSES.map((t) => ({
   grade_name:     t.gradeName,
   full_name:      t.name,
   shift:          "manha",
+  segment:        "fundamental_i",
   year:           t.gradeName,
   student_count:  t.studentCount,
-  subject_count:  3,
+  subject_count:  1,
+  // Mesmo formato do servidor (GET /api/turmas e /api/turmas/:id) — Diário, Chamada e Notas usam
+  subjects: [{
+    id:         `${t.id}-${t.subjectId}`,
+    subject_id: t.subjectId,
+    name:       t.subjectName,
+    color:      t.subjectColor,
+    icon:       t.subjectIcon,
+  }],
 }));
 
 // ── Alunos (flatten CLASS_STUDENTS) ──────────────────────────
@@ -225,9 +234,15 @@ const DEMO_COMUNICADOS = MOCK_ANNOUNCEMENTS.map((a, i) => ({
   title: a.title,
   content: a.content,
   priority: a.priority,
-  author_id: "demo-admin-id",
-  author_name: a.author,
-  created_at: a.date,
+  published_at: a.date + "T12:00:00",
+  expires_on: null,
+  expired: false,
+  class_id: null,
+  class_name: null,
+  creator_id: "demo-admin-id",
+  creator_name: a.author,
+  creator_role: a.role === "Admin" ? "admin" : a.role,
+  can_delete: false,
   read: a.read,
 }));
 
@@ -246,13 +261,18 @@ const DEMO_DIARIO = DIARY_ENTRIES.map((d) => ({
 
 // ── Calendário ───────────────────────────────────────────────
 const DEMO_CALENDAR = MOCK_EVENTS.map((e) => ({
-  id:        e.id,
-  title:     e.title,
-  date:      e.date,
-  type:      e.type,
-  color:     e.color,
-  all_day:   true,
-  class_id:  null,
+  id:           e.id,
+  title:        e.title,
+  description:  null,
+  event_type:   e.type,
+  date:         e.date,
+  end_date:     e.date,
+  color:        e.color,
+  all_day:      true,
+  class_id:     null,
+  class_name:   null,
+  creator_name: "Direção",
+  can_delete:   false,
 }));
 
 // ── Atividades ───────────────────────────────────────────────
@@ -312,7 +332,13 @@ export function getDemoMockFor(path: string): any {
   if (pathOnly === "/api/turmas")          return DEMO_TURMAS;
   if (/^\/api\/turmas\/[^/]+$/.test(pathOnly)) {
     const id = pathOnly.split("/")[3];
-    return DEMO_TURMAS.find((t) => t.id === id) ?? DEMO_TURMAS[0];
+    const turma = DEMO_TURMAS.find((t) => t.id === id) ?? DEMO_TURMAS[0];
+    // Mesmo formato do GET /api/turmas/:id real: inclui os alunos
+    const students = (CLASS_STUDENTS[turma.id] ?? []).map((s) => ({
+      id: s.id, name: s.name, email: s.email, internal_enrollment: s.enrollment, birth_date: null,
+    }));
+    return { ...turma, grade_level_name: turma.grade_name, academic_year: new Date().getFullYear(),
+             students, studentCount: students.length };
   }
   if (/^\/api\/turmas\/[^/]+\/alunos$/.test(pathOnly)) {
     const id = pathOnly.split("/")[3];
@@ -320,14 +346,15 @@ export function getDemoMockFor(path: string): any {
   }
   if (/^\/api\/turmas\/[^/]+\/chamada/.test(pathOnly)) return { alunos: [], registros: [] };
   if (/^\/api\/turmas\/[^/]+\/notas/.test(pathOnly))   return CLASS_GRADES[pathOnly.split("/")[3]] ?? [];
-  if (/^\/api\/turmas\/[^/]+\/grade-items/.test(pathOnly)) return [];
+  if (/^\/api\/turmas\/[^/]+\/grade-items/.test(pathOnly)) return { items: [], scores: [], autoScores: [] };
   if (/^\/api\/turmas\/[^/]+\/activities-for-grading/.test(pathOnly)) return [];
 
   // Alunos
   if (pathOnly === "/api/alunos")          return DEMO_ALUNOS;
-  if (pathOnly === "/api/alunos/filho")    return DEMO_ALUNOS[0];
+  if (pathOnly === "/api/alunos/filhos")   return [DEMO_ALUNOS[0]];
   if (/^\/api\/alunos\/[^/]+\/notas$/.test(pathOnly))      return DEMO_ALUNOS[0] ? CLASS_GRADES["t1"] ?? [] : [];
   if (/^\/api\/alunos\/[^/]+\/frequencia$/.test(pathOnly)) return [];
+  if (/^\/api\/alunos\/[^/]+\/disciplinas$/.test(pathOnly)) return [];
   if (/^\/api\/alunos\/[^/]+\/atividades$/.test(pathOnly)) return DEMO_ATIVIDADES;
 
   // Usuários
@@ -344,12 +371,17 @@ export function getDemoMockFor(path: string): any {
 
   // Materiais
   if (pathOnly === "/api/materiais") return [];
+  if (pathOnly === "/api/materiais/disciplinas") return [];
+  if (pathOnly === "/api/trilhas/opcoes") return [];
+  if (pathOnly === "/api/painel/professor") return { today: "", turmas: [], diario: [], expedicoes: [] };
 
   // Comunicados
   if (pathOnly === "/api/comunicados") return DEMO_COMUNICADOS;
 
   // Social
   if (pathOnly === "/api/social/posts") return DEMO_SOCIAL_POSTS;
+  if (pathOnly === "/api/social/turmas") return { classes: [{ id: "demo-turma", full_name: "Turma Cativante" }], canModerate: false, readOnly: false };
+  if (pathOnly === "/api/social/moderacao") return { posts: [], comments: [] };
 
   // Diário
   if (pathOnly === "/api/diario") return DEMO_DIARIO;
@@ -364,8 +396,24 @@ export function getDemoMockFor(path: string): any {
   if (pathOnly === "/api/schedule/frequencia") return [];
 
   // Relatórios
-  if (pathOnly === "/api/relatorios/desempenho") return { byBimester: [], byClass: [], bySubject: [] };
-  if (pathOnly === "/api/relatorios/bncc")       return { skills: DEMO_BNCC };
+  if (pathOnly === "/api/relatorios/desempenho") return {
+    passing: 70, minAttendance: 75,
+    resumo: { media: 78.4, alunos_avaliados: 4, alunos_abaixo: 1, alunos_total: 4, frequencia: 91.2 },
+    byBimester: [{ bimester: 1, media: 76.1, alunos: 4 }, { bimester: 2, media: 80.7, alunos: 4 }],
+    classAverages: [{ class_id: "c1", class_name: "4º Ano A", alunos: 4, media: 78.4, abaixo: 1, frequencia: 91.2 }],
+    subjectAverages: [
+      { subject_id: "s1", subject_name: "Matemática", color: "#3b82f6", media: 68.5, abaixo: 1 },
+      { subject_id: "s2", subject_name: "Português", color: "#8b5cf6", media: 82.0, abaixo: 0 },
+    ],
+    atRiskStudents: [{ student_id: "u3", student_name: "Pedro Santos", class_name: "4º Ano A", media: 62.5, disciplinas_abaixo: 1, disciplinas: "Matemática" }],
+    lowAttendance: [{ student_id: "u4", student_name: "Ana Lima", class_name: "4º Ano A", faltas: 6, aulas: 20, frequencia: 70 }],
+  };
+  if (pathOnly === "/api/relatorios/bncc") return DEMO_BNCC.map((b, i) => {
+    const q = [4, 2, 0, 3, 1][i] ?? 0;
+    return { id: b.id, code: b.code, description: b.description, subject_area: b.discipline, grade_level: "4º Ano",
+      question_count: q, activity_count: q ? Math.ceil(q / 2) : 0, classes: q ? "4º Ano A" : "",
+      coverage: q >= 3 ? "alta" : q >= 1 ? "media" : "baixa" };
+  });
   if (pathOnly === "/api/relatorios/frequencia") return { absences: [] };
 
   // BNCC

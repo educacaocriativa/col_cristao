@@ -20,14 +20,22 @@
     "passwords:export": "ts-node src/scripts/exportResetPasswordsCsv.ts",
     "passwords:export:prod": "node dist/scripts/exportResetPasswordsCsv.js",
     "students:login-audit": "ts-node src/scripts/exportStudentLoginAuditCsv.ts",
-    "students:login-audit:prod": "node dist/scripts/exportStudentLoginAuditCsv.js"
+    "students:login-audit:prod": "node dist/scripts/exportStudentLoginAuditCsv.js",
+    "staff:flag-initial-passwords:preview": "ts-node src/scripts/flagStaffInitialPasswords.ts",
+    "staff:flag-initial-passwords": "ts-node src/scripts/flagStaffInitialPasswords.ts --apply",
+    "staff:flag-initial-passwords:prod:preview": "node dist/scripts/flagStaffInitialPasswords.js",
+    "staff:flag-initial-passwords:prod": "node dist/scripts/flagStaffInitialPasswords.js --apply",
+    "subjects:standardize:preview": "ts-node src/scripts/standardizeImportedSubjects.ts",
+    "subjects:standardize": "ts-node src/scripts/standardizeImportedSubjects.ts --apply",
+    "subjects:standardize:prod:preview": "node dist/scripts/standardizeImportedSubjects.js",
+    "subjects:standardize:prod": "node dist/scripts/standardizeImportedSubjects.js --apply"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "@types/bcryptjs": "^2.4.6",
+    "@anthropic-ai/sdk": "^1.19.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
@@ -36,16 +44,21 @@
     "@types/nodemailer": "^7.0.11",
     "@types/pg": "^8.20.0",
     "@types/uuid": "^10.0.0",
-    "bcryptjs": "^3.0.3",
+    "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.0",
     "express": "^5.2.1",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",
     "nodemailer": "^8.0.4",
     "pg": "^8.20.0",
     "ts-node": "^10.9.2",
     "typescript": "^6.0.2",
-    "uuid": "^13.0.0"
+    "uuid": "^13.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bcrypt": "^6.0.0"
   }
 }

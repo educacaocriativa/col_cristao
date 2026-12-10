@@ -8,7 +8,7 @@ import MultipleChoice from "../../../_components/questions/MultipleChoice";
 import TrueFalse from "../../../_components/questions/TrueFalse";
 import MatchPairs from "../../../_components/questions/MatchPairs";
 import DragWords from "../../../_components/questions/DragWords";
-import NonDemoPlaceholder from "../../../_components/NonDemoPlaceholder";
+import RealExpedition from "./RealExpedition";
 
 // ── Types ──────────────────────────────────────────────────
 type SingleAnswer   = string | null;
@@ -99,7 +99,8 @@ export default function ActivityPage({ params }: { params: Promise<{ id: string 
   );
 
   if (!hydrated) return null;
-  if (!isDemoUser(user)) return <NonDemoPlaceholder role="aluno" />;
+  // Usuário real: expedição do banco. Demonstração: dados de exemplo abaixo.
+  if (!isDemoUser(user)) return <RealExpedition id={id} />;
 
   if (!activity) {
     return (
