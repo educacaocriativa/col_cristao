@@ -329,7 +329,7 @@ export function getDemoMockFor(path: string): any {
   if (pathOnly === "/api/schools/grade-levels") return DEMO_GRADE_LEVELS;
 
   // Turmas
-  if (pathOnly === "/api/turmas")          return DEMO_TURMAS;
+  if (pathOnly === "/api/turmas")          return path.includes("inativas=1") ? [] : DEMO_TURMAS;
   if (/^\/api\/turmas\/[^/]+$/.test(pathOnly)) {
     const id = pathOnly.split("/")[3];
     const turma = DEMO_TURMAS.find((t) => t.id === id) ?? DEMO_TURMAS[0];

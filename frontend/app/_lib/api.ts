@@ -81,6 +81,9 @@ export const api = {
   put: <T = unknown>(path: string, body: unknown) =>
     apiFetch<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
 
+  patch: <T = unknown>(path: string, body: unknown) =>
+    apiFetch<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+
   delete: <T = unknown>(path: string) =>
     apiFetch<T>(path, { method: 'DELETE' }),
 };
@@ -110,6 +113,8 @@ export const turmasApi = {
     api.put(`/api/turmas/${id}`, body),
   remove: (id: string) =>
     api.delete(`/api/turmas/${id}`),
+  setStatus: (id: string, active: boolean) =>
+    api.patch(`/api/turmas/${id}/status`, { active }),
   get: (id: string) =>
     api.get(`/api/turmas/${id}`),
   addAluno: (classId: string, userId: string) =>
