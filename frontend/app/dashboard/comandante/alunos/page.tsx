@@ -868,7 +868,7 @@ export default function AlunosAdminPage() {
                   </div>
                   <div className="rounded-xl px-4 py-3 text-xs"
                     style={{ background: "rgba(240,192,64,0.08)", border: "1px solid rgba(240,192,64,0.2)", color: "#f0c040" }}>
-                    🔑 Senha gerada: <strong>ALU25XXX@{form.cpf.replace(/\D/g,"").substring(0,3) || "???"}</strong>
+                    🔑 Senha gerada: <strong>ALU{String(new Date().getFullYear()).slice(-2)}XXX@{form.cpf.replace(/\D/g,"").substring(0,3) || "???"}</strong>
                     <br /><span style={{ color: "rgba(255,255,255,0.35)" }}>Formato: Código@3primeirosDigitosCPF · vale só para o primeiro acesso, quando o aluno cria uma senha própria</span>
                   </div>
                 </div>
