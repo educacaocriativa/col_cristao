@@ -31,9 +31,8 @@ export async function sendWelcomeEmail(params: {
   const roleLabel = ROLE_LABEL[role] ?? role;
 
   if (!SMTP_CONFIGURED || !transporter) {
-    console.log(
-      `[EMAIL — SMTP não configurado] Para: ${to} | Perfil: ${profileCode} | Senha: ${password}`
-    );
+    // Nunca registrar a senha em log: ela aparece só na tela para quem cadastrou
+    console.log(`[EMAIL — SMTP não configurado] Boas-vindas não enviada para ${to} (perfil ${profileCode}).`);
     return;
   }
 
