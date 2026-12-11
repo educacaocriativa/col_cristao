@@ -5,6 +5,7 @@
 // ──────────────────────────────────────────────────────────────
 
 import type { PeiDetail } from "./pei";
+import type { AdaptedCatalog } from "./materiaisAdaptados";
 import {
   MOCK_SUBJECTS,
   MOCK_ACTIVITIES,
@@ -418,6 +419,18 @@ function demoPeiList() {
   return { peis, sem_pei };
 }
 
+// ── Materiais adaptados ──────────────────────────────────────
+const DEMO_ADAPTED: AdaptedCatalog = {
+  items: [
+    ["l1", "Lição 1 — A célula", "tea1"], ["l1", "Lição 1 — A célula", "tdah"], ["l1", "Lição 1 — A célula", "dislexia"],
+    ["l2", "Lição 2 — Os seres vivos", "tdah"], ["l2", "Lição 2 — Os seres vivos", "baixa_visao"],
+  ].map(([lesson_id, lesson, profile], i) => ({
+    id: `demo-mat-${i}`, collection_id: "demo-colecao", book_id: "demo-livro", title: "Livro 1 — Ciências", grade: "6º ano", subject: "Ciências",
+    book_active: true, lesson_id, lesson, lesson_active: true, profile, filename: `${lesson}.pdf`, size_bytes: 2_400_000 + i * 310_000,
+  })),
+  collections: [{ id: "demo-colecao", name: "Coleção Exploradores", active: true, cover: null, count: 5 }],
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getDemoMockFor(path: string): any {
   const pathOnly = path.split("?")[0];
@@ -540,6 +553,12 @@ export function getDemoMockFor(path: string): any {
 
   // Provas
   if (pathOnly === "/api/provas") return DEMO_PROVAS;
+
+  // Materiais adaptados
+  if (pathOnly === "/api/materiais-adaptados") return DEMO_ADAPTED;
+  if (/^\/api\/materiais-adaptados\/colecoes\/[^/]+\/acessos$/.test(pathOnly)) {
+    return DEMO_SCHOOLS.map((s, i) => ({ id: s.id, name: s.name, city: s.city, state: s.state, active: true, granted: i === 0 }));
+  }
 
   // PEI
   if (pathOnly === "/api/pei") return demoPeiList();

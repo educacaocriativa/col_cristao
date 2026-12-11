@@ -2,6 +2,7 @@ import { clearSession, getToken, isDemoSession, isImpersonating, stopImpersonati
 import { getDemoMockFor } from './demoMocks';
 import { notify } from "@/app/_lib/notify";
 import type { PeiDetail, PeiList } from './pei';
+import type { AdaptedCatalog, AdaptedCollection, AdaptedInactive, AdaptedSchool } from './materiaisAdaptados';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -509,6 +510,55 @@ export const peiApi = {
   delete: (studentId: string) => api.delete(`/api/pei/${studentId}`),
   bncc: (search: string) =>
     api.get<{ code: string; description: string }[]>(`/api/pei/bncc${toQuery({ search })}`),
+};
+
+/** Arquivos (envio e download) fora do apiFetch: o corpo não é JSON. */
+async function fileFetch(path: string, options: RequestInit = {}): Promise<Response> {
+  if (isDemoSession()) {
+    notify(DEMO_READONLY_MESSAGE);
+    throw new Error('DEMO_READONLY');
+  }
+  const token = getToken();
+  const res = await fetch(`${BASE}${path}`, { ...options, headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    .catch(() => { throw new Error('Falha de conexão. Verifique a internet e tente de novo.'); });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+    if (res.status === 403 && err.code === 'SCHOOL_INACTIVE') endInactiveSession('unidade-inativa');
+    if (res.status === 403 && err.code === 'ACCOUNT_INACTIVE') endInactiveSession('conta-inativa');
+    throw new Error(err.message || `HTTP ${res.status}`);
+  }
+  return res;
+}
+const fileForm = (file: File) => { const f = new FormData(); f.append('file', file); return f; };
+
+// Biblioteca de Materiais Adaptados (ver e baixar: equipe; o resto: super admin)
+const MAT = '/api/materiais-adaptados';
+export const materiaisAdaptadosApi = {
+  list: (collection: string, manage: boolean) =>
+    api.get<AdaptedCatalog>(`${MAT}${toQuery({ collection, manage: manage ? '1' : '' })}`),
+  download: async (id: string, filename: string) => {
+    const blob = await (await fileFetch(`${MAT}/${id}/arquivo`)).blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+  cover: async (id: string, version: string) =>
+    (await fileFetch(`${MAT}/colecoes/${id}/capa?v=${encodeURIComponent(version)}`)).blob(),
+  createCollection: (name: string) => api.post<AdaptedCollection>(`${MAT}/colecoes`, { name }),
+  patchCollection: (id: string, body: { name?: string; active?: boolean }) => api.patch(`${MAT}/colecoes/${id}`, body),
+  putCover: (id: string, file: File) => fileFetch(`${MAT}/colecoes/${id}/capa`, { method: 'PUT', body: fileForm(file) }),
+  deleteCover: (id: string) => api.delete(`${MAT}/colecoes/${id}/capa`),
+  access: (id: string) => api.get<AdaptedSchool[]>(`${MAT}/colecoes/${id}/acessos`),
+  saveAccess: (id: string, school_ids: string[]) => api.put(`${MAT}/colecoes/${id}/acessos`, { school_ids }),
+  patchBook: (id: string, body: { title?: string; grade?: string; subject?: string; active?: boolean }) => api.patch(`${MAT}/livros/${id}`, body),
+  patchLesson: (id: string, body: { name?: string; active?: boolean }) => api.patch(`${MAT}/licoes/${id}`, body),
+  upload: async (form: FormData) =>
+    (await fileFetch(MAT, { method: 'POST', body: form })).json() as Promise<{ id: string; inactive: AdaptedInactive }>,
+  patchProfile: (id: string, profile: string) => api.patch(`${MAT}/${id}`, { profile }),
+  replaceFile: (id: string, file: File) => fileFetch(`${MAT}/${id}/arquivo`, { method: 'PUT', body: fileForm(file) }),
+  remove: (id: string) => api.delete(`${MAT}/${id}`),
 };
 
 function toQuery(params?: Record<string, string>): string {

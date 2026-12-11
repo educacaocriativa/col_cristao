@@ -24,6 +24,7 @@ import scheduleRoutes from './routes/schedule';
 import booksRoutes from './routes/books';
 import provasRoutes from './routes/provas';
 import peiRoutes from './routes/pei';
+import materiaisAdaptadosRoutes from './routes/materiaisAdaptados';
 import { rejectInvalidIds } from './middleware/validIds';
 
 dotenv.config();
@@ -77,13 +78,14 @@ app.use('/api/schedule', scheduleRoutes);
 app.use('/api/books', booksRoutes);
 app.use('/api/provas', provasRoutes);
 app.use('/api/pei', peiRoutes);
+app.use('/api/materiais-adaptados', materiaisAdaptadosRoutes);
 
 // Id malformado na URL vira 404 em todas as rotas (em vez de erro 500).
 for (const router of [
   turmasRoutes, alunosRoutes, atividadesRoutes, materiaisRoutes, painelRoutes,
   comunicadosRoutes, socialRoutes, diarioRoutes, calendarRoutes, relatoriosRoutes,
   usuariosRoutes, trilhasRoutes, coinsRoutes, lojaRoutes, schoolsRoutes, bnccRoutes,
-  subjectsRoutes, scheduleRoutes, booksRoutes, provasRoutes, peiRoutes,
+  subjectsRoutes, scheduleRoutes, booksRoutes, provasRoutes, peiRoutes, materiaisAdaptadosRoutes,
 ]) rejectInvalidIds(router);
 
 app.get('/api/health', (_, res) => {
