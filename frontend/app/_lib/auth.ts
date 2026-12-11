@@ -1,3 +1,5 @@
+import { clearAllDrafts } from "./pei";
+
 export type UserRole =
   | "super_admin"
   | "admin"
@@ -103,6 +105,7 @@ export function clearSession(): void {
   if (typeof window === "undefined") return;
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+  clearAllDrafts(); // rascunhos do PEI (dado de saúde) não ficam para o próximo
 }
 
 // ── Impersonation ─────────────────────────────────────────────

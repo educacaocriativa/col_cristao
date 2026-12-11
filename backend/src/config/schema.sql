@@ -634,3 +634,23 @@ CREATE INDEX idx_exam_pdfs_name_trgm ON exam_pdfs USING gin (name gin_trgm_ops);
 CREATE INDEX idx_exam_pdfs_deleted_at ON exam_pdfs(deleted_at);
 
 CREATE TRIGGER trigger_exam_pdfs_updated BEFORE UPDATE ON exam_pdfs FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+
+-- ============================================================
+-- PEI (PLANO EDUCACIONAL INDIVIDUALIZADO)
+-- ============================================================
+CREATE TABLE student_peis (
+  student_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  condition VARCHAR(20) NOT NULL DEFAULT 'typical'
+    CHECK (condition IN ('typical','tea1','tea2','tea3','adhd','giftedness','visual','dyslexia','other')),
+  extra_conditions TEXT[] NOT NULL DEFAULT '{}',
+  condition_other TEXT,
+  content JSONB NOT NULL DEFAULT '{}'::jsonb,
+  vigencia_inicio DATE,
+  proxima_revisao DATE,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TRIGGER trigger_student_peis_updated BEFORE UPDATE ON student_peis FOR EACH ROW EXECUTE FUNCTION update_updated_at();

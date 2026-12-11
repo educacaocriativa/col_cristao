@@ -1,6 +1,7 @@
 import { clearSession, getToken, isDemoSession, isImpersonating, stopImpersonation, updateStoredUser } from './auth';
 import { getDemoMockFor } from './demoMocks';
 import { notify } from "@/app/_lib/notify";
+import type { PeiDetail, PeiList } from './pei';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -497,6 +498,17 @@ export const provasApi = {
     }
     return res.json();
   },
+};
+
+// PEI — Plano Educacional Individualizado (direção, pedagógico e professor)
+export const peiApi = {
+  list: () => api.get<PeiList>('/api/pei'),
+  get: (studentId: string) => api.get<PeiDetail>(`/api/pei/${studentId}`),
+  save: (studentId: string, body: unknown) => api.put<PeiDetail>(`/api/pei/${studentId}`, body),
+  followup: (studentId: string, body: unknown) => api.post<PeiDetail>(`/api/pei/${studentId}/acompanhamentos`, body),
+  delete: (studentId: string) => api.delete(`/api/pei/${studentId}`),
+  bncc: (search: string) =>
+    api.get<{ code: string; description: string }[]>(`/api/pei/bncc${toQuery({ search })}`),
 };
 
 function toQuery(params?: Record<string, string>): string {

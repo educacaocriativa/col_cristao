@@ -29,6 +29,7 @@ services:
       - ./backend/src/config/migration_schedule_slots.sql:/docker-entrypoint-initdb.d/16_schedule_slots.sql
       - ./backend/src/config/migration_password_change.sql:/docker-entrypoint-initdb.d/17_password_change.sql
       - ./backend/src/config/migration_indexes.sql:/docker-entrypoint-initdb.d/18_indexes.sql
+      - ./backend/src/config/migration_student_peis.sql:/docker-entrypoint-initdb.d/19_student_peis.sql
     # Só acessível de dentro do servidor (127.0.0.1). Nunca exponha o banco na internet.
     ports:
       - "127.0.0.1:5433:5432"

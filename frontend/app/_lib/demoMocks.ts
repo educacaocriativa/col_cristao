@@ -4,6 +4,7 @@
 // Reuses existing demo data from dashboard/_components/*.
 // ──────────────────────────────────────────────────────────────
 
+import type { PeiDetail } from "./pei";
 import {
   MOCK_SUBJECTS,
   MOCK_ACTIVITIES,
@@ -345,6 +346,78 @@ const DEMO_PROVAS = [
 // ── Matcher de endpoints ─────────────────────────────────────
 // Retorna o mock apropriado para o path, ou array/objeto vazio
 // para endpoints não mapeados (evita quebrar a UI).
+// ── PEI ──────────────────────────────────────────────────────
+// Dois alunos com PEI (um vigente, um em elaboração); o resto aparece em "Sem PEI".
+const DEMO_PEI_DETAILS: Record<string, PeiDetail> = {};
+function demoPeiFor(idx: number): PeiDetail | null {
+  const a = DEMO_ALUNOS[idx];
+  if (!a) return null;
+  const vigente = idx === 0;
+  return {
+    student: { id: a.id, name: a.name, school_name: "Unidade Centro", classes: a.classes, internal_enrollment: a.internal_enrollment },
+    pei: {
+      condition: vigente ? "tea1" : "adhd",
+      extra_conditions: vigente ? ["adhd"] : [],
+      condition_other: null,
+      vigencia_inicio: vigente ? `${new Date().getFullYear()}-02-10` : null,
+      proxima_revisao: vigente ? `${new Date().getFullYear() + 1}-04-30` : null,
+      status: vigente ? "vigente" : "elaboracao",
+      created_at: "2026-02-10T12:00:00Z",
+      updated_at: "2026-03-02T12:00:00Z",
+      updated_by_name: "Ana Paula Oliveira",
+      content: vigente ? {
+        revisao_periodo: "bimestre",
+        historico: "Acompanhamento com fonoaudióloga desde os 5 anos. Frequenta a sala de recursos duas vezes por semana.",
+        avaliacao_areas: [
+          { chave: "cognitiva", nivel: "apoio_pontual", descricao: "Lê frases curtas; perde o foco em textos longos." },
+          { chave: "comunicacao", nivel: "apoio_pontual", descricao: "Comunica-se bem com adultos; evita falar em grupo." },
+          { chave: "socioemocional", nivel: "apoio_continuo", descricao: "Desorganiza-se com mudanças de rotina sem aviso." },
+          { chave: "motora", nivel: "autonomia", descricao: "" },
+        ],
+        potencias: ["Memória visual muito boa", "Interesse por astronomia"],
+        barreiras: ["Ruído alto dispersa", "Transições sem aviso prévio"],
+        objetivos: [
+          { texto: "Ler e compreender textos curtos com apoio de imagens", bncc: ["EF04LP01"], prazo: "curto", nivel_apoio: "pontual", situacao: "alcancado" },
+          { texto: "Resolver problemas de adição com material concreto", bncc: ["EF04MA03"], prazo: "medio", nivel_apoio: "continuo", situacao: "em_progresso" },
+          { texto: "Participar de atividades em dupla por 15 minutos", bncc: [], prazo: "medio", nivel_apoio: "pontual", situacao: "nao_iniciado" },
+        ],
+        adaptacoes_acesso: ["enunciado_literal", "tempo_ampliado", "menos_estimulos"],
+        adaptacoes_significativas: [],
+        criterios_avaliacao: "Por evidência de progresso frente aos objetivos do PEI.",
+        recursos_assistivos: "Quadro de rotina visual, timer, fones abafadores.",
+        estrategias_sala: "Antecipar mudanças e dividir a tarefa em etapas visíveis.",
+        orientacoes_familia: "Manter a rotina visual em casa e reforçar a leitura diária.",
+        equipe: [
+          { nome: "Mariana Costa", funcao: "Professora regente", assinado: true, assinado_em: "2026-02-12" },
+          { nome: "Ana Paula Oliveira", funcao: "Coordenação pedagógica", assinado: true, assinado_em: "2026-02-12" },
+          { nome: "Responsável", funcao: "Família", assinado: false },
+        ],
+        ciclos: [
+          { rotulo: "1º bimestre", descricao: "Avançou na leitura com apoio de imagens.", status: "concluido", obj_alcancados: 1, obj_total: 3, data: "2026-04-28T12:00:00Z", encaminhamento: "manter" },
+        ],
+      } : { revisao_periodo: "bimestre", objetivos: [] },
+    },
+  };
+}
+[0, 1].forEach((i) => { const d = demoPeiFor(i); if (d) DEMO_PEI_DETAILS[d.student.id] = d; });
+
+function demoPeiList() {
+  const peis = Object.values(DEMO_PEI_DETAILS).map((d) => {
+    const pei = d.pei!;
+    const objs = pei.content.objetivos ?? [];
+    return {
+      id: d.student.id, name: d.student.name, school_name: d.student.school_name, classes: d.student.classes,
+      condition: pei.condition, extra_conditions: pei.extra_conditions, proxima_revisao: pei.proxima_revisao,
+      revisao_periodo: pei.content.revisao_periodo ?? null, objetivos_total: objs.length,
+      objetivos_alcancados: objs.filter((o) => o.situacao === "alcancado").length,
+      status: pei.status, updated_at: pei.updated_at,
+    };
+  });
+  const sem_pei = DEMO_ALUNOS.filter((a) => !DEMO_PEI_DETAILS[a.id])
+    .map((a) => ({ id: a.id, name: a.name, school_name: "Unidade Centro", classes: a.classes }));
+  return { peis, sem_pei };
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getDemoMockFor(path: string): any {
   const pathOnly = path.split("?")[0];
@@ -467,6 +540,16 @@ export function getDemoMockFor(path: string): any {
 
   // Provas
   if (pathOnly === "/api/provas") return DEMO_PROVAS;
+
+  // PEI
+  if (pathOnly === "/api/pei") return demoPeiList();
+  if (pathOnly === "/api/pei/bncc") return DEMO_BNCC.map((b) => ({ code: b.code, description: b.description }));
+  if (/^\/api\/pei\/[^/]+$/.test(pathOnly)) {
+    const id = pathOnly.split("/")[3];
+    if (DEMO_PEI_DETAILS[id]) return DEMO_PEI_DETAILS[id];
+    const a = DEMO_ALUNOS.find((x) => x.id === id) ?? DEMO_ALUNOS[0];
+    return { student: { id: a.id, name: a.name, school_name: "Unidade Centro", classes: a.classes, internal_enrollment: a.internal_enrollment }, pei: null };
+  }
 
   // Fallback: array vazio para GETs desconhecidos
   return [];

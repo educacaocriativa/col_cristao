@@ -12,6 +12,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard/piloto/canal",            label: "Canal",                icon: "💬" },
   { href: "/dashboard/piloto/materiais",        label: "Biblioteca Galáctica", icon: "📚" },
   { href: "/dashboard/piloto/diario",           label: "Diário de Bordo",      icon: "📔" },
+  { href: "/dashboard/piloto/pei",              label: "PEI",                  icon: "🤝" },
   { href: "/dashboard/piloto/livros",           label: "Meu Livro",            icon: "📖" },
 ];
 
@@ -24,6 +25,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   "/dashboard/piloto/atividades":      { title: "Expedições",           subtitle: "Gerencie atividades, provas e simulados" },
   "/dashboard/piloto/materiais":       { title: "Biblioteca Galáctica", subtitle: "Videoaulas e PDFs por disciplina" },
   "/dashboard/piloto/diario":          { title: "Diário de Bordo",      subtitle: "Registros pedagógicos diários" },
+  "/dashboard/piloto/pei":             { title: "PEI",                  subtitle: "Plano Educacional Individualizado" },
   "/dashboard/piloto/livros":          { title: "Meu Livro",            subtitle: "Material didático em PDF" },
 };
 
