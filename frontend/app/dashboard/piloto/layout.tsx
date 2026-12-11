@@ -14,6 +14,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard/piloto/diario",           label: "Diário de Bordo",      icon: "📔" },
   { href: "/dashboard/piloto/pei",              label: "PEI",                  icon: "🤝" },
   { href: "/dashboard/piloto/materiais-adaptados", label: "Materiais Adaptados", icon: "🧩" },
+  { href: "/dashboard/piloto/construtor-provas", label: "Construtor de provas", icon: "📝" },
   { href: "/dashboard/piloto/livros",           label: "Meu Livro",            icon: "📖" },
 ];
 
@@ -28,6 +29,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   "/dashboard/piloto/diario":          { title: "Diário de Bordo",      subtitle: "Registros pedagógicos diários" },
   "/dashboard/piloto/pei":             { title: "PEI",                  subtitle: "Plano Educacional Individualizado" },
   "/dashboard/piloto/materiais-adaptados": { title: "Materiais Adaptados", subtitle: "PDFs adaptados por tipo de necessidade" },
+  "/dashboard/piloto/construtor-provas": { title: "Construtor de provas", subtitle: "Monte a prova e imprima a folha do aluno e o gabarito" },
   "/dashboard/piloto/livros":          { title: "Meu Livro",            subtitle: "Material didático em PDF" },
 };
 

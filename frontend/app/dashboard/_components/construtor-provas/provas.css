@@ -1,0 +1,71 @@
+/* Construtor de provas (prefixo prv-). Botões, campos, tabela e modal vêm do pei.css. */
+
+.prv-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.prv-head > div:first-child { min-width: 0; flex: 1 1 320px; }
+.prv-head h1 { font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.prv-head p { color: rgba(255,255,255,0.55); font-size: 14px; margin-top: 4px; max-width: 760px; line-height: 1.5; }
+.prv-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.prv-acts .pei-btn { height: 36px; padding: 0 12px; font-size: 13px; border-radius: 10px; }
+.pei-root a:focus-visible, .pei-root button:focus-visible, .pei-ovl button:focus-visible { outline: 2px solid #f0c040; outline-offset: 2px; }
+
+.prv-msg { padding: 10px 14px; border-radius: 12px; font-size: 14px; background: rgba(96,165,250,0.1); border: 1px solid rgba(96,165,250,0.3); color: #bfdbfe; }
+.prv-msg.err { background: rgba(248,113,113,0.1); border-color: rgba(248,113,113,0.35); color: #fca5a5; }
+.prv-msg .pei-btn { margin-left: 10px; height: 32px; }
+
+.prv-title { font-weight: 600; color: #fff; overflow-wrap: anywhere; }
+.prv-title:hover { color: #f0c040; text-decoration: underline; }
+.prv-sub { display: block; font-size: 11px; color: rgba(255,255,255,0.4); margin-top: 2px; }
+.prv-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.prv-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.prv-stat { padding: 6px 12px; border-radius: 999px; font-size: 12px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: rgba(255,255,255,0.75); }
+.prv-stat b { color: #fff; }
+
+/* Lista de questões no editor */
+.prv-qs { display: flex; flex-direction: column; gap: 10px; }
+.prv-q { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); }
+.prv-q.drag { opacity: 0.45; }
+.prv-q.over { border-color: rgba(240,192,64,0.6); box-shadow: 0 -3px 0 #f0c040; }
+.prv-grip { cursor: grab; color: rgba(255,255,255,0.35); font-size: 18px; line-height: 28px; user-select: none; padding: 0 2px; }
+.prv-qn { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: rgba(240,192,64,0.16); color: #f0c040; font-weight: 700; font-size: 13px; }
+.prv-qb { flex: 1; min-width: 0; }
+.prv-qmeta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: rgba(255,255,255,0.5); margin-bottom: 4px; }
+.prv-kind { padding: 2px 8px; border-radius: 999px; background: rgba(96,165,250,0.14); color: #93c5fd; font-weight: 600; }
+.prv-val { padding: 2px 8px; border-radius: 999px; background: rgba(52,211,153,0.12); color: #6ee7b7; font-weight: 600; }
+.prv-warn { padding: 2px 8px; border-radius: 999px; background: rgba(251,191,36,0.12); color: #fde68a; }
+.prv-qp { font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prv-qp.empty { color: rgba(255,255,255,0.35); font-style: italic; }
+.prv-qx { margin-top: 6px; font-size: 12px; color: rgba(255,255,255,0.5); line-height: 1.5; overflow-wrap: anywhere; }
+.prv-qx .ok { color: #6ee7b7; font-weight: 600; }
+.prv-qa { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; }
+.prv-qa button { width: 32px; height: 32px; border-radius: 10px; cursor: pointer; font-size: 13px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #fff; }
+.prv-qa button:hover:not(:disabled) { background: rgba(240,192,64,0.15); border-color: rgba(240,192,64,0.4); }
+.prv-qa button:disabled { opacity: 0.3; cursor: not-allowed; }
+.prv-qa .del:hover:not(:disabled) { background: rgba(248,113,113,0.15); border-color: rgba(248,113,113,0.4); }
+@media (max-width: 640px) {
+  .prv-q { flex-wrap: wrap; }
+  .prv-grip { display: none; }
+  .prv-qa { width: 100%; justify-content: flex-end; }
+}
+
+.prv-empty { text-align: center; padding: 28px 14px; color: rgba(255,255,255,0.45); font-size: 14px; border-radius: 14px; border: 1px dashed rgba(255,255,255,0.12); }
+
+/* Escolha do tipo de questão */
+.prv-kinds { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+@media (max-width: 480px) { .prv-kinds { grid-template-columns: 1fr; } }
+.prv-kinds button { display: flex; gap: 10px; align-items: center; text-align: left; padding: 14px; border-radius: 14px; cursor: pointer; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); color: #fff; font-size: 14px; font-weight: 600; }
+.prv-kinds button:hover { background: rgba(240,192,64,0.1); border-color: rgba(240,192,64,0.45); }
+.prv-kinds .ic { font-size: 20px; }
+
+/* Formulário da questão */
+.pei-mdl.prv-wide { max-width: 760px; }
+.prv-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.prv-row .lt { width: 22px; text-align: center; font-weight: 700; color: rgba(255,255,255,0.55); flex-shrink: 0; }
+.prv-row input[type="text"] { flex: 1; }
+.prv-row select { width: 76px !important; flex-shrink: 0; }
+.prv-row .rad { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: rgba(255,255,255,0.6); cursor: pointer; flex-shrink: 0; }
+.prv-row .rad input { width: 16px; height: 16px; margin: 0 !important; }
+.prv-sub2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; flex: 1; }
+@media (max-width: 560px) { .prv-sub2 { grid-template-columns: 1fr; } }
+.prv-count { font-size: 11px; color: rgba(255,255,255,0.35); text-align: right; margin-top: 4px; }
+.prv-count.over { color: #fca5a5; }

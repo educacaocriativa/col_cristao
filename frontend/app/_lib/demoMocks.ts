@@ -196,6 +196,33 @@ const DEMO_BNCC = [
   { id: "b5", code: "EF04GE02", description: "Elementos naturais e transformados",  discipline: "Geografia",  segment: "Fundamental I", year: 4, coverage: 78 },
 ];
 
+// ── Construtor de provas ─────────────────────────────────────
+const DEMO_EXAM_QUESTIONS = [
+  { id: "dq1", kind: "multiple_choice", prompt: "Qual é o resultado de 7 × 8?", support_text: "", value: 2,
+    alternatives: [{ text: "54", correct: false }, { text: "56", correct: true }, { text: "58", correct: false }, { text: "64", correct: false }],
+    true_false_items: [], sub_questions: [], complete_text: "", hidden_words: [], expected_answer: "", response_lines: 3, response_lines_blank: false,
+    justification: "7 × 8 = 56: sete grupos de oito.", skill_references: ["EF04MA06"] },
+  { id: "dq2", kind: "true_false", prompt: "Julgue as afirmações sobre frações.", support_text: "", value: 2,
+    alternatives: [], true_false_items: [{ text: "1/2 é maior que 1/4.", value: "V" }, { text: "2/4 é diferente de 1/2.", value: "F" }],
+    sub_questions: [], complete_text: "", hidden_words: [], expected_answer: "", response_lines: 3, response_lines_blank: false, justification: "", skill_references: [] },
+  { id: "dq3", kind: "complete", prompt: "Complete a frase.", support_text: "", value: 1, alternatives: [], true_false_items: [], sub_questions: [],
+    complete_text: "Em uma fração, o número de cima é o numerador e o de baixo é o denominador.", hidden_words: ["numerador", "denominador"],
+    expected_answer: "", response_lines: 3, response_lines_blank: false, justification: "", skill_references: [] },
+  { id: "dq4", kind: "discursive", prompt: "Explique, com suas palavras, como você resolveria 125 + 78.", support_text: "", value: 3,
+    alternatives: [], true_false_items: [], sub_questions: [], complete_text: "", hidden_words: [],
+    expected_answer: "Somar unidades, dezenas e centenas, com reagrupamento: 203.", response_lines: 5, response_lines_blank: false, justification: "", skill_references: [] },
+  { id: "dq5", kind: "multiple_questions", prompt: "Observe a tabela de preços da cantina e responda.", support_text: "Suco: R$ 4,00 · Pão de queijo: R$ 3,50 · Fruta: R$ 2,00", value: 2,
+    alternatives: [], true_false_items: [], sub_questions: [{ text: "Quanto custam um suco e uma fruta?", answer: "R$ 6,00" }, { text: "Qual o item mais barato?", answer: "A fruta" }],
+    complete_text: "", hidden_words: [], expected_answer: "", response_lines: 3, response_lines_blank: false, justification: "", skill_references: [] },
+];
+const DEMO_EXAM = {
+  id: "demo-prova-1", school_id: "sch1", title: "Avaliação de Matemática — 4º bimestre", subject_id: "s1", grade_level_id: "gl4",
+  class_id: null, exam_date: "2026-12-15", instructions: "Leia cada questão com atenção.\nUse caneta azul ou preta.",
+  questions: DEMO_EXAM_QUESTIONS, version: 1, creator_id: null, created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-10T12:00:00Z",
+  subject_name: "Matemática", grade_name: "4º Ano", max_alternatives: 4, class_name: null, school_name: "Unidade Centro",
+  creator_name: "Professor(a) demo", updated_by_name: "Professor(a) demo", can_delete: true,
+};
+
 // ── Subjects ─────────────────────────────────────────────────
 const DEMO_SUBJECTS = MOCK_SUBJECTS.map((s, i) => ({
   id: `s${i + 1}`,
@@ -559,6 +586,19 @@ export function getDemoMockFor(path: string): any {
   if (/^\/api\/materiais-adaptados\/colecoes\/[^/]+\/acessos$/.test(pathOnly)) {
     return DEMO_SCHOOLS.map((s, i) => ({ id: s.id, name: s.name, city: s.city, state: s.state, active: true, granted: i === 0 }));
   }
+
+  // Construtor de provas
+  if (pathOnly === "/api/construtor-provas") {
+    return [{ id: DEMO_EXAM.id, title: DEMO_EXAM.title, exam_date: DEMO_EXAM.exam_date, updated_at: DEMO_EXAM.updated_at,
+      subject_name: DEMO_EXAM.subject_name, grade_name: DEMO_EXAM.grade_name, class_name: null, creator_name: DEMO_EXAM.creator_name,
+      school_name: DEMO_EXAM.school_name, question_count: DEMO_EXAM_QUESTIONS.length, total_value: 10, can_delete: true }];
+  }
+  if (pathOnly === "/api/construtor-provas/opcoes") {
+    return { subjects: DEMO_SUBJECTS.map((s) => ({ id: s.id, name: s.name })),
+      grades: DEMO_GRADE_LEVELS.map((g) => ({ id: g.id, name: g.name, max_alternatives: 4 })),
+      classes: DEMO_TURMAS.map((t) => ({ id: t.id, name: t.full_name, grade_level_id: t.grade_level_id })) };
+  }
+  if (/^\/api\/construtor-provas\/[^/]+$/.test(pathOnly)) return DEMO_EXAM;
 
   // PEI
   if (pathOnly === "/api/pei") return demoPeiList();

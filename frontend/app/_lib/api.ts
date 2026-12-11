@@ -3,6 +3,7 @@ import { getDemoMockFor } from './demoMocks';
 import { notify } from "@/app/_lib/notify";
 import type { PeiDetail, PeiList } from './pei';
 import type { AdaptedCatalog, AdaptedCollection, AdaptedInactive, AdaptedSchool } from './materiaisAdaptados';
+import type { ExamDetail, ExamHeader, ExamListRow, ExamOptions, ExamQuestion } from './construtorProvas';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -568,3 +569,16 @@ function toQuery(params?: Record<string, string>): string {
   ).toString();
   return qs ? `?${qs}` : '';
 }
+
+// Construtor de provas (professor, coordenação e direção)
+const CP = '/api/construtor-provas';
+export const construtorProvasApi = {
+  list: () => api.get<ExamListRow[]>(CP),
+  options: (escola?: string) => api.get<ExamOptions>(`${CP}/opcoes${toQuery({ escola: escola ?? '' })}`),
+  get: (id: string) => api.get<ExamDetail>(`${CP}/${id}`),
+  create: (body: ExamHeader) => api.post<{ id: string }>(CP, body),
+  save: (id: string, body: ExamHeader & { version: number; questions: ExamQuestion[] }) =>
+    api.put<{ version: number; updated_at: string }>(`${CP}/${id}`, body),
+  duplicate: (id: string) => api.post<{ id: string }>(`${CP}/${id}/duplicar`, {}),
+  remove: (id: string) => api.delete(`${CP}/${id}`),
+};
