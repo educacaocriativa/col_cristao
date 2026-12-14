@@ -20,6 +20,8 @@ export type ExamQuestion = {
   justification: string;
   bloom: BloomLevel | "";
   skill_references: string[];
+  /** Passo a passo (prova adaptada): sai num quadro antes da resposta. */
+  steps: string[];
 };
 
 export const BLOOM_LEVELS = ["Lembrar", "Entender", "Aplicar", "Analisar", "Avaliar", "Criar"] as const;
@@ -50,7 +52,62 @@ export type ExamDetail = ExamHeader & {
   creator_name: string | null;
   updated_by_name: string | null;
   can_delete: boolean;
+  // Versão adaptada pelo PEI (fase 3)
+  base_exam_id: string | null;
+  adapted_for_student_id: string | null;
+  adaptation: Adaptation | null;
+  reviewed_version: number | null;
+  reviewed_at: string | null;
+  reviewed_by_name: string | null;
+  is_adapted: boolean;
+  review_ok: boolean;
+  student_name: string | null;
+  base_title: string | null;
 };
+
+export type AdaptationPlan = {
+  perfil: string;
+  perfis: string[];
+  conditions: string[];
+  font_scale: number;
+  line_scale: number;
+  sand: boolean;
+  roteiro: boolean;
+  pausas: boolean;
+  passo_a_passo: boolean;
+  duas_partes: boolean;
+  per_page: number;
+  flags: string[];
+  acesso: string[];
+  significativas: string[];
+};
+export type AdaptationChange = { id: string; original: ExamQuestion | null; removed: boolean; change: string; significant: boolean };
+export type Adaptation = {
+  plan: AdaptationPlan;
+  report: { summary: string; notes: string[]; changes: AdaptationChange[]; roteiro: string[] };
+  perfil_label: string;
+  generated_at: string;
+};
+export type AdaptStudent = {
+  id: string;
+  name: string;
+  classes: string | null;
+  adapted_id: string | null;
+  review_ok: boolean;
+  conditions: string[];
+  perfil: string;
+  adaptations: number;
+};
+
+/** Itens da declaração de revisão (texto do SuperPro). */
+export const REVIEW_ITEMS = [
+  "O conteúdo está correto e o gabarito confere.",
+  "A versão adaptada avalia o mesmo que a original (ou a mudança está prevista no PEI).",
+  "As adaptações combinam com o PEI do estudante.",
+  "Não há linguagem preconceituosa, estereotipada ou que exponha o estudante.",
+  "Não há dados pessoais além do necessário (LGPD).",
+  "Sei que a versão foi gerada com apoio de IA e assumo a responsabilidade pelo uso.",
+];
 
 export type ExamListRow = {
   id: string;
@@ -65,6 +122,11 @@ export type ExamListRow = {
   question_count: number;
   total_value: number;
   can_delete: boolean;
+  base_exam_id: string | null;
+  student_name: string | null;
+  is_adapted: boolean;
+  review_ok: boolean;
+  adapted_count: number;
 };
 
 export type ExamOptions = {
@@ -103,7 +165,9 @@ export type BankItem = {
   can_edit: boolean;
   mine: boolean;
 };
-export type BankPage = { total: number; all: number; page_size: number; items: BankItem[] };
+export type BankGroup = { subject_id: string; subject_name: string; grade_level_id: string; grade_name: string; n: number };
+/** `groups`: onde estão as questões, quando o filtro não acha nada. */
+export type BankPage = { total: number; all: number; page_size: number; items: BankItem[]; groups?: BankGroup[] };
 export type BankFilters = { q?: string; subject_id?: string; grade_level_id?: string; kind?: string; bncc?: string; mine?: string; offset?: string };
 
 // ── Geração com IA ───────────────────────────────────────────
@@ -155,6 +219,7 @@ export function newQuestion(kind: QuestionKind, alternatives = 4): ExamQuestion 
     justification: "",
     bloom: "",
     skill_references: [],
+    steps: [],
   };
 }
 
@@ -163,7 +228,7 @@ export const cloneQuestion = (q: ExamQuestion): ExamQuestion => ({ ...structured
 
 /** Completa campos ausentes de questões antigas/IA. */
 export function normalizeQuestion(q: Partial<ExamQuestion> & { id: string; kind: QuestionKind }): ExamQuestion {
-  return { ...newQuestion(q.kind), ...q, alternatives: q.alternatives ?? [], true_false_items: q.true_false_items ?? [], sub_questions: q.sub_questions ?? [] } as ExamQuestion;
+  return { ...newQuestion(q.kind), ...q, alternatives: q.alternatives ?? [], steps: q.steps ?? [], true_false_items: q.true_false_items ?? [], sub_questions: q.sub_questions ?? [] } as ExamQuestion;
 }
 
 export const letter = (i: number) => String.fromCharCode(97 + i); // a, b, c…

@@ -33,6 +33,7 @@ services:
       - ./backend/src/config/migration_adapted_materials.sql:/docker-entrypoint-initdb.d/20_adapted_materials.sql
       - ./backend/src/config/migration_school_exams.sql:/docker-entrypoint-initdb.d/21_school_exams.sql
       - ./backend/src/config/migration_exam_bank.sql:/docker-entrypoint-initdb.d/22_exam_bank.sql
+      - ./backend/src/config/migration_exam_adaptations.sql:/docker-entrypoint-initdb.d/23_exam_adaptations.sql
     # Só acessível de dentro do servidor (127.0.0.1). Nunca exponha o banco na internet.
     ports:
       - "127.0.0.1:5433:5432"

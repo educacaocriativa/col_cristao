@@ -5,6 +5,8 @@ import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { MAX_QUESTIONS, QUESTION_KINDS, cleanQuestion, questionProblem, questionSchema } from '../utils/examQuestions';
 import { DIFFICULTIES, generateExamQuestions } from '../utils/examGenerator';
 import { GenerationError } from '../utils/questionGenerator';
+import { adaptExam, buildPlan, perfilLabel } from '../utils/examAdaptation';
+import { normalizeConditions, type Condition, type PeiContent } from '../utils/pei';
 
 // Construtor de provas (fase 1): o professor monta a prova em papel, questão por
 // questão, e imprime a versão do aluno e a do professor (com gabarito).
@@ -56,6 +58,9 @@ const headerSchema = z.object({
 const saveSchema = headerSchema.extend({
   version: z.number({ error: 'Versão da prova ausente. Recarregue a página.' }).int(),
   questions: z.array(questionSchema, { error: 'Lista de questões inválida.' }).max(MAX_QUESTIONS, `No máximo ${MAX_QUESTIONS} questões.`),
+  /** Só na versão adaptada: o roteiro "O que você vai fazer nesta prova". */
+  roteiro: z.array(z.string().trim().max(200, 'Cada passo do roteiro aceita no máximo 200 caracteres.'))
+    .max(8, 'O roteiro aceita no máximo 8 passos.').optional(),
 });
 
 // ── Escopo ───────────────────────────────────────────────────
@@ -102,6 +107,10 @@ const SELECT = `
   SELECT e.id, e.school_id, e.title, e.subject_id, e.grade_level_id, e.class_id,
          to_char(e.exam_date, 'YYYY-MM-DD') AS exam_date, e.instructions, e.questions, e.version,
          e.creator_id, e.created_at, e.updated_at,
+         e.base_exam_id, e.adapted_for_student_id, e.adaptation, e.reviewed_version, e.reviewed_at,
+         (e.base_exam_id IS NOT NULL OR e.adapted_for_student_id IS NOT NULL) AS is_adapted,
+         (e.reviewed_version IS NOT NULL AND e.reviewed_version = e.version) AS review_ok,
+         st.name AS student_name, be.title AS base_title, ur.name AS reviewed_by_name,
          s.name AS subject_name, g.name AS grade_name, g.max_alternatives, c.full_name AS class_name,
          sc.name AS school_name, u.name AS creator_name, ub.name AS updated_by_name
     FROM school_exams e
@@ -110,7 +119,10 @@ const SELECT = `
     JOIN schools sc ON sc.id = e.school_id
     LEFT JOIN classes c ON c.id = e.class_id
     LEFT JOIN users u ON u.id = e.creator_id
-    LEFT JOIN users ub ON ub.id = e.updated_by`;
+    LEFT JOIN users ub ON ub.id = e.updated_by
+    LEFT JOIN users st ON st.id = e.adapted_for_student_id
+    LEFT JOIN users ur ON ur.id = e.reviewed_by
+    LEFT JOIN school_exams be ON be.id = e.base_exam_id`;
 
 function canDelete(user: User, e: { creator_id: string | null; school_id: string }): boolean {
   return user.role === 'super_admin' || e.creator_id === user.id || (user.role === 'admin' && e.school_id === user.schoolId);
@@ -158,6 +170,10 @@ router.get('/', route(async (req, res) => {
     `SELECT e.id, e.title, to_char(e.exam_date, 'YYYY-MM-DD') AS exam_date, e.updated_at, e.creator_id, e.school_id,
             s.name AS subject_name, g.name AS grade_name, c.full_name AS class_name, u.name AS creator_name,
             sc.name AS school_name, jsonb_array_length(e.questions) AS question_count,
+            e.base_exam_id, st.name AS student_name,
+            (e.base_exam_id IS NOT NULL OR e.adapted_for_student_id IS NOT NULL) AS is_adapted,
+            (e.reviewed_version IS NOT NULL AND e.reviewed_version = e.version) AS review_ok,
+            (SELECT COUNT(*)::int FROM school_exams a WHERE a.base_exam_id = e.id) AS adapted_count,
             COALESCE((SELECT SUM((q->>'value')::numeric) FROM jsonb_array_elements(e.questions) q
                        WHERE jsonb_typeof(q->'value') = 'number'), 0)::float8 AS total_value
        FROM school_exams e
@@ -166,6 +182,7 @@ router.get('/', route(async (req, res) => {
        JOIN schools sc ON sc.id = e.school_id
        LEFT JOIN classes c ON c.id = e.class_id
        LEFT JOIN users u ON u.id = e.creator_id
+       LEFT JOIN users st ON st.id = e.adapted_for_student_id
       WHERE ${examScope(user, params)}
       ORDER BY e.updated_at DESC LIMIT 1000`, params);
   res.json(r.rows.map(({ creator_id, school_id, ...row }) => ({ ...row, can_delete: canDelete(user, { creator_id, school_id }) })));
@@ -259,6 +276,130 @@ router.post('/gerar', route(async (req, res) => {
   }
 }));
 
+// ── Prova adaptada pelo PEI (fase 3) ─────────────────────────
+/** Alunos (alias u) que o usuário pode ver no PEI — mesma regra da rota do PEI. */
+function studentScope(user: User, params: unknown[]): string {
+  if (user.role === 'super_admin') return 'TRUE';
+  if (user.role === 'admin' || user.role === 'pedagogico') {
+    params.push(user.schoolId ?? null);
+    return `u.school_id = $${params.length}`;
+  }
+  params.push(user.id);
+  return `u.id IN (SELECT cs.student_id FROM class_students cs WHERE cs.active = true AND cs.class_id IN ${TEACHER_CLASSES(`$${params.length}`)})`;
+}
+
+/** Alunos com PEI que podem receber versão adaptada desta prova. */
+async function peiStudents(user: User, exam: { id: string; school_id: string; class_id: string | null }, studentId?: string) {
+  const params: unknown[] = [exam.school_id, exam.id];
+  const where = [`u.school_id = $1`, `u.role = 'aluno'`, `u.deleted_at IS NULL`, studentScope(user, params)];
+  if (exam.class_id) {
+    params.push(exam.class_id);
+    where.push(`u.id IN (SELECT student_id FROM class_students WHERE class_id = $${params.length} AND active = true)`);
+  }
+  if (studentId) { params.push(studentId); where.push(`u.id = $${params.length}`); }
+  const r = await query(
+    `SELECT u.id, u.name, p.condition, p.extra_conditions, p.content,
+            a.id AS adapted_id, (a.reviewed_version IS NOT NULL AND a.reviewed_version = a.version) AS review_ok,
+            (SELECT string_agg(c.full_name, ', ' ORDER BY c.full_name) FROM class_students cs JOIN classes c ON c.id = cs.class_id AND c.active = true
+              WHERE cs.student_id = u.id AND cs.active = true) AS classes
+       FROM users u
+       JOIN student_peis p ON p.student_id = u.id
+       LEFT JOIN school_exams a ON a.base_exam_id = $2 AND a.adapted_for_student_id = u.id
+      WHERE ${where.join(' AND ')}
+      ORDER BY u.name`, params);
+  return r.rows.map((row) => {
+    const { condition, extra_conditions } = normalizeConditions(row.condition as Condition, row.extra_conditions);
+    const plan = buildPlan(condition, extra_conditions, (row.content ?? {}) as PeiContent);
+    return { ...row, plan };
+  });
+}
+
+// GET /:id/adaptacoes — alunos com PEI e as versões adaptadas já geradas.
+router.get('/:id/adaptacoes', route(async (req, res) => {
+  const user = req.user!;
+  const exam = await loadExam(user, req.params.id);
+  if (exam.is_adapted) { res.json({ students: [] }); return; }
+  const students = await peiStudents(user, exam);
+  res.json({
+    students: students.map((s) => ({
+      id: s.id, name: s.name, classes: s.classes, adapted_id: s.adapted_id, review_ok: !!s.review_ok,
+      conditions: s.plan.conditions, perfil: perfilLabel(s.plan.perfil),
+      adaptations: s.plan.acesso.length + s.plan.significativas.length,
+    })),
+  });
+}));
+
+// POST /:id/adaptar — gera (ou gera de novo) a versão adaptada para um aluno.
+router.post('/:id/adaptar', route(async (req, res) => {
+  const user = req.user!;
+  const { student_id } = parse(z.object({ student_id: z.uuid({ error: 'Escolha o aluno.' }) }), req.body);
+  const exam = await loadExam(user, req.params.id);
+  if (exam.is_adapted) throw new HttpError(400, 'Esta já é uma versão adaptada. Adapte a partir da prova original.');
+  if (!user.schoolId || user.schoolId !== exam.school_id) throw new HttpError(403, 'Para adaptar, entre como alguém da unidade.');
+  const questions = (exam.questions ?? []).map((q: unknown) => questionSchema.parse(q));
+  if (!questions.length) throw new HttpError(400, 'A prova ainda não tem questões para adaptar.');
+  const semEnunciado = questions.findIndex((q: z.infer<typeof questionSchema>) => !q.prompt);
+  if (semEnunciado >= 0) throw new HttpError(400, `Complete a prova antes de adaptar: a questão ${semEnunciado + 1} está sem enunciado.`);
+  const [student] = await peiStudents(user, exam, student_id);
+  if (!student) throw new HttpError(404, 'Aluno com PEI não encontrado para esta prova.');
+
+  const now = Date.now();
+  const recent = (aiUsage.get(user.id) ?? []).filter((t) => now - t < 3600_000);
+  if (recent.length >= AI_LIMIT_PER_HOUR) throw new HttpError(429, `Você já usou a IA ${AI_LIMIT_PER_HOUR} vezes na última hora. Tente de novo mais tarde.`);
+  recent.push(now);
+  aiUsage.set(user.id, recent);
+
+  const content = (student.content ?? {}) as PeiContent;
+  const essential = [...new Set((content.objetivos ?? []).flatMap((o) => o.bncc))].slice(0, 30);
+  let out;
+  try {
+    out = await adaptExam({ subjectName: exam.subject_name, gradeName: exam.grade_name, plan: student.plan, essentialSkills: essential, questions });
+  } catch (err) {
+    if (err instanceof GenerationError) throw new HttpError(err.status, err.message);
+    throw err;
+  }
+  const adaptation = { plan: student.plan, report: out.report, perfil_label: perfilLabel(student.plan.perfil), generated_at: new Date().toISOString() };
+  const title = `${exam.title} — ${student.name}`.slice(0, 200);
+  const r = await query(
+    `INSERT INTO school_exams (school_id, creator_id, updated_by, title, subject_id, grade_level_id, class_id, exam_date, instructions,
+                               questions, base_exam_id, adapted_for_student_id, adaptation)
+     VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12::jsonb)
+     ON CONFLICT (base_exam_id, adapted_for_student_id) WHERE base_exam_id IS NOT NULL AND adapted_for_student_id IS NOT NULL
+     DO UPDATE SET title = EXCLUDED.title, questions = EXCLUDED.questions, adaptation = EXCLUDED.adaptation,
+                   instructions = EXCLUDED.instructions, exam_date = EXCLUDED.exam_date, updated_by = EXCLUDED.updated_by,
+                   version = school_exams.version + 1, reviewed_version = NULL, reviewed_at = NULL, reviewed_by = NULL
+     RETURNING id, (xmax <> 0) AS replaced`,
+    [exam.school_id, user.id, title, exam.subject_id, exam.grade_level_id, exam.class_id, exam.exam_date, exam.instructions,
+      JSON.stringify(out.questions), exam.id, student.id, JSON.stringify(adaptation)]);
+  res.status(201).json({ id: r.rows[0].id, replaced: r.rows[0].replaced });
+}));
+
+// POST /:id/revisao — declaração de revisão humana (libera a impressão desta versão).
+router.post('/:id/revisao', route(async (req, res) => {
+  const user = req.user!;
+  const v = parse(z.object({
+    version: z.number({ error: 'Versão da prova ausente. Recarregue a página.' }).int(),
+    declaration: z.literal(true, { error: 'Marque a declaração de revisão.' }),
+  }), req.body);
+  const exam = await loadExam(user, req.params.id);
+  if (!exam.is_adapted) throw new HttpError(400, 'Só a versão adaptada precisa de revisão.');
+  const r = await query(
+    `UPDATE school_exams SET reviewed_version = version, reviewed_at = NOW(), reviewed_by = $2
+      WHERE id = $1 AND version = $3 RETURNING reviewed_at`, [exam.id, user.id, v.version]);
+  if (!r.rows[0]) throw new HttpError(409, 'A prova mudou depois que você abriu. Recarregue a página e revise de novo.');
+  res.json({ reviewed_at: r.rows[0].reviewed_at });
+}));
+
+// GET /:id/impressao — a prova para imprimir. Versão adaptada só depois de revisada.
+router.get('/:id/impressao', route(async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const exam = await loadExam(req.user!, req.params.id);
+  if (exam.is_adapted && !exam.review_ok) {
+    throw new HttpError(409, 'Esta prova adaptada ainda não foi revisada. Abra a prova, confira as mudanças e confirme a revisão para liberar a impressão.');
+  }
+  res.json(exam);
+}));
+
 // ── GET /:id ─────────────────────────────────────────────────
 router.get('/:id', route(async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -279,16 +420,19 @@ router.put('/:id', route(async (req, res) => {
   }
   const saved = await withTransaction(async (client) => {
     const params: unknown[] = [req.params.id];
-    const cur = await client.query(`SELECT e.school_id, e.version, e.subject_id, e.class_id FROM school_exams e WHERE e.id = $1 AND ${examScope(user, params)} FOR UPDATE`, params);
+    const cur = await client.query(`SELECT e.school_id, e.version, e.subject_id, e.class_id, (e.adaptation IS NOT NULL) AS has_adaptation FROM school_exams e WHERE e.id = $1 AND ${examScope(user, params)} FOR UPDATE`, params);
     const exam = cur.rows[0];
     if (!exam) throw new HttpError(404, 'Prova não encontrada.');
     if (exam.version !== v.version) throw new HttpError(409, 'Esta prova foi alterada em outra tela. Recarregue a página para ver a versão atual.');
     await checkHeader(user, exam.school_id, v, exam);
     const r = await client.query(
       `UPDATE school_exams SET title = $2, subject_id = $3, grade_level_id = $4, class_id = $5, exam_date = $6,
-              instructions = $7, questions = $8::jsonb, version = version + 1, updated_by = $9
+              instructions = $7, questions = $8::jsonb, version = version + 1, updated_by = $9,
+              adaptation = CASE WHEN $10::jsonb IS NULL OR adaptation IS NULL THEN adaptation
+                                ELSE jsonb_set(adaptation, '{report,roteiro}', $10::jsonb, true) END
         WHERE id = $1 RETURNING version, updated_at`,
-      [req.params.id, v.title, v.subject_id, v.grade_level_id, v.class_id, v.exam_date, v.instructions, JSON.stringify(questions), user.id]);
+      [req.params.id, v.title, v.subject_id, v.grade_level_id, v.class_id, v.exam_date, v.instructions, JSON.stringify(questions), user.id,
+        v.roteiro && exam.has_adaptation ? JSON.stringify(v.roteiro.filter(Boolean)) : null]);
     return r.rows[0];
   });
   res.json(saved);
@@ -299,6 +443,8 @@ router.post('/:id/duplicar', route(async (req, res) => {
   const user = req.user!;
   const exam = await loadExam(user, req.params.id);
   if (!user.schoolId || user.schoolId !== exam.school_id) throw new HttpError(403, 'Só dá para duplicar provas da sua unidade.');
+  // A cópia sairia sem a trava de revisão e com o conteúdo feito para um aluno.
+  if (exam.is_adapted) throw new HttpError(400, 'Versões adaptadas não podem ser duplicadas. Duplique a prova original e gere a versão adaptada a partir dela.');
   // A turma só vai junto se o professor também der aula nela.
   let classId: string | null = exam.class_id;
   if (classId && user.role === 'professor') {

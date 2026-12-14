@@ -122,9 +122,23 @@ router.get('/', route(async (req, res) => {
       WHERE ${w}
       ORDER BY b.updated_at DESC
       LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
+  // Nada com esses filtros: diz onde estão as questões (componente e ano), para a tela oferecer o atalho.
+  let groups: { subject_id: string; subject_name: string; grade_level_id: string; grade_name: string; n: number }[] = [];
+  if (total.rows[0].n === 0 && all.rows[0].n > 0) {
+    const gParams: unknown[] = [];
+    const g = await query(
+      `SELECT b.subject_id, s.name AS subject_name, b.grade_level_id, gl.name AS grade_name, COUNT(*)::int AS n
+         FROM exam_question_bank b
+         JOIN subjects s ON s.id = b.subject_id
+         JOIN grade_levels gl ON gl.id = b.grade_level_id
+        WHERE ${scope(user, gParams)}
+        GROUP BY 1, 2, 3, 4 ORDER BY n DESC, s.name, gl.name LIMIT 6`, gParams);
+    groups = g.rows;
+  }
   res.json({
     total: total.rows[0].n,
     all: all.rows[0].n,
+    groups,
     page_size: PAGE,
     items: r.rows.map(({ creator_id, school_id, ...it }) => ({ ...it, can_edit: canEdit(user, { creator_id, school_id }), mine: creator_id === user.id })),
   });

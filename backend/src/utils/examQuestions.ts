@@ -42,6 +42,8 @@ export const questionSchema = z.object({
   response_lines_blank: z.boolean({ error: 'Estilo do espaço inválido.' }).optional().default(false),
   justification: opt(3000, 'Gabarito comentado'),
   bloom: z.enum(['', ...BLOOM_LEVELS], { error: 'Nível de Bloom inválido.' }).optional().default(''),
+  /** Passo a passo (prova adaptada): sai num quadro logo abaixo do enunciado. */
+  steps: z.array(str(300, 'Passo a passo')).max(6, 'No máximo 6 passos.').optional().default([]),
   skill_references: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4,15}$/, 'Código BNCC inválido.')).max(5, 'No máximo 5 habilidades BNCC.').optional().default([]),
 });
 export type ExamQuestion = z.infer<typeof questionSchema>;
@@ -74,6 +76,7 @@ export function cleanQuestion(q: ExamQuestion): ExamQuestion {
     complete_text: q.kind === 'complete' ? q.complete_text : '',
     hidden_words: q.kind === 'complete' ? q.hidden_words : [],
     skill_references: [...new Set(q.skill_references)],
+    steps: q.steps.filter(Boolean),
   };
   return out;
 }

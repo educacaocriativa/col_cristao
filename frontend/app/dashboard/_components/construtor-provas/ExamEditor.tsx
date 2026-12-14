@@ -16,8 +16,11 @@ import QuestionForm, { KindPicker } from "./QuestionForm";
 import { QuestionMeta, QuestionSummary } from "./QuestionPreview";
 import AiGenerateModal from "./AiGenerateModal";
 import BankPickerModal from "./BankPickerModal";
+import { AdaptationsSection, AdaptedBanner, ReviewCard } from "./AdaptationPanels";
 
 type Editing = { q: ExamQuestion; index: number; isNew: boolean };
+
+const CONFLICT_MSG = "Esta prova mudou em outra tela (ou foi gerada de novo). Recarregue a página para ver a versão atual.";
 
 const pickHeader = (e: ExamDetail): ExamHeader => ({
   title: e.title, subject_id: e.subject_id, grade_level_id: e.grade_level_id, class_id: e.class_id,
@@ -40,6 +43,9 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const versionRef = useRef(0); // versão da prova no servidor
+  const [version, setVersion] = useState(0); // a mesma, para a tela
+  const [reviewedVersion, setReviewedVersion] = useState<number | null>(null);
+  const [roteiro, setRoteiro] = useState(""); // versão adaptada: um passo por linha
   const changeRef = useRef(0); // contador de alterações locais
 
   const [picking, setPicking] = useState(false);
@@ -60,6 +66,9 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
         setHeader(pickHeader(e));
         setQuestions((e.questions ?? []).map(normalizeQuestion));
         versionRef.current = e.version;
+        setVersion(e.version);
+        setReviewedVersion(e.reviewed_version);
+        setRoteiro((e.adaptation?.report.roteiro ?? []).join("\n"));
         setDirty(false); setConflict(false); setSaveError(null); setLoadError(null);
         return construtorProvasApi.options(e.school_id).then((o) => { if (alive) setOptions(o); });
       })
@@ -73,39 +82,48 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
 
   const headerProblem = header ? headerError(header) : null;
 
-  const salvar = useCallback(async (opts?: { auto?: boolean }): Promise<boolean> => {
-    if (!header || conflict) return false;
+  const isAdapted = !!exam?.is_adapted;
+  /** Salva e devolve a versão salva (null se não salvou). */
+  const salvar = useCallback(async (opts?: { auto?: boolean }): Promise<number | null> => {
     const auto = opts?.auto === true;
-    const problem = headerError(header) ?? questions.map((q, i) => questionProblem(q, i + 1)).find(Boolean) ?? null;
-    if (problem) { if (!auto) notify(problem, "error"); return false; }
+    if (!header) return null;
+    if (conflict) { if (!auto) notify(CONFLICT_MSG, "error"); return null; }
+    const roteiroLines = roteiro.split("\n").map((x) => x.trim()).filter(Boolean);
+    const problem = headerError(header) ?? questions.map((q, i) => questionProblem(q, i + 1)).find(Boolean)
+      ?? (roteiroLines.length > 8 ? "O roteiro aceita no máximo 8 passos." : roteiroLines.some((x) => x.length > 200) ? "Cada passo do roteiro aceita no máximo 200 caracteres." : null);
+    if (problem) { if (!auto) notify(problem, "error"); return null; }
     const changeAtStart = changeRef.current;
     setSaving(true);
     try {
-      const r = await construtorProvasApi.save(examId, { ...header, title: header.title.trim(), version: versionRef.current, questions });
+      const r = await construtorProvasApi.save(examId, {
+        ...header, title: header.title.trim(), version: versionRef.current, questions,
+        ...(isAdapted ? { roteiro: roteiroLines } : {}),
+      });
       versionRef.current = r.version;
+      setVersion(r.version);
       setSavedAt(new Date());
       setSaveError(null);
       if (changeRef.current === changeAtStart) setDirty(false);
       if (!auto) notify("Prova salva.", "success");
-      return true;
+      return r.version;
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Não foi possível salvar a prova.";
-      if (msg === "DEMO_READONLY") { setDirty(false); return false; }
+      if (msg === "DEMO_READONLY") { setDirty(false); return null; }
       if (/alterada em outra tela/i.test(msg)) setConflict(true);
       setSaveError(msg);
       if (!auto) notify(msg, "error");
-      return false;
+      return null;
     } finally {
       setSaving(false);
     }
-  }, [header, questions, examId, conflict]);
+  }, [header, questions, examId, conflict, roteiro, isAdapted]);
 
   // Salvamento automático.
   useEffect(() => {
     if (!dirty || saving || saveError || headerProblem) return;
     const t = window.setTimeout(() => void salvar({ auto: true }), 4000);
     return () => window.clearTimeout(t);
-  }, [dirty, saving, saveError, headerProblem, header, questions, salvar]);
+  }, [dirty, saving, saveError, headerProblem, header, questions, roteiro, salvar]);
 
   // Aviso ao fechar com alteração não salva.
   useEffect(() => {
@@ -115,12 +133,16 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  const reviewOk = reviewedVersion != null && reviewedVersion === version && !dirty;
+  const printBlocked = !!exam?.is_adapted && !reviewOk;
+
   async function imprimir(gabarito: boolean) {
+    if (printBlocked) { notify("Revise a versão adaptada (cartão “Revisão obrigatória”) para liberar a impressão.", "error"); return; }
     // Abre a aba já (o navegador bloqueia janela aberta depois de esperar o servidor).
     const w = window.open("", "_blank");
     if (dirty) {
       const ok = await salvar();
-      if (!ok) { w?.close(); return; }
+      if (ok == null) { w?.close(); return; }
     }
     openExamPrint(examId, gabarito, w);
   }
@@ -185,6 +207,20 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
     } finally { setBankBusy(null); }
   }
 
+  /** Revisão: volta a questão original (ou a recoloca, se a adaptação a tirou). */
+  function restoreOriginal(orig: ExamQuestion) {
+    const order = (exam?.adaptation?.report.changes ?? []).map((c) => c.id);
+    setQs((qs) => {
+      const at = qs.findIndex((q) => q.id === orig.id);
+      if (at >= 0) return qs.map((q, i) => (i === at ? normalizeQuestion(structuredClone(orig)) : q));
+      const pos = order.indexOf(orig.id);
+      let insertAt = 0;
+      qs.forEach((q, i) => { const k = order.indexOf(q.id); if (k >= 0 && k < pos) insertAt = i + 1; });
+      return [...qs.slice(0, insertAt), normalizeQuestion(structuredClone(orig)), ...qs.slice(insertAt)];
+    });
+    notify("Questão original restaurada. Salve e revise de novo.", "success");
+  }
+
   function removeQuestion(i: number) {
     if (!window.confirm(`Excluir a questão ${i + 1}?`)) return;
     setQs((qs) => qs.filter((_, j) => j !== i));
@@ -231,8 +267,10 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
           </p>
         </div>
         <div className="prv-acts">
-          <button type="button" className="pei-btn" onClick={() => imprimir(false)} disabled={conflict}>🖨️ Folha do aluno</button>
-          <button type="button" className="pei-btn" onClick={() => imprimir(true)} disabled={conflict}>🔑 Gabarito</button>
+          <button type="button" className="pei-btn" onClick={() => imprimir(false)} disabled={conflict || printBlocked}
+            title={printBlocked ? "Revise a versão adaptada para liberar a impressão." : undefined}>🖨️ Folha do aluno</button>
+          <button type="button" className="pei-btn" onClick={() => imprimir(true)} disabled={conflict || printBlocked}
+            title={printBlocked ? "Revise a versão adaptada para liberar a impressão." : undefined}>🔑 Gabarito</button>
           {exam.can_delete && <button type="button" className="pei-btn pei-btn-danger" onClick={excluir}>Excluir</button>}
         </div>
       </div>
@@ -243,6 +281,8 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
           <button type="button" className="pei-btn" onClick={() => { setDirty(false); setReload((n) => n + 1); }}>Recarregar</button>
         </div>
       )}
+
+      {exam.is_adapted && <AdaptedBanner exam={exam} basePath={basePath} />}
 
       <section className="pei-card">
         <div className="pei-ch"><span className="b">📋</span><h2>Cabeçalho</h2><span className="hint">{"// sai no topo da prova"}</span></div>
@@ -288,7 +328,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
                       <button type="button" title="Descer" aria-label={`Descer questão ${i + 1}`} disabled={i === questions.length - 1} onClick={() => move(i, i + 1)}>↓</button>
                       <button type="button" title="Editar" aria-label={`Editar questão ${i + 1}`} onClick={() => setEditing({ q, index: i, isNew: false })}>✏️</button>
                       <button type="button" title="Duplicar" aria-label={`Duplicar questão ${i + 1}`} onClick={() => duplicateQuestion(i)}>⧉</button>
-                      <button type="button" title="Salvar no banco da escola" aria-label={`Salvar questão ${i + 1} no banco`} disabled={bankBusy === q.id} onClick={() => saveToBank(q)}>⭐</button>
+                      {!exam.is_adapted && <button type="button" title="Salvar no banco da escola" aria-label={`Salvar questão ${i + 1} no banco`} disabled={bankBusy === q.id} onClick={() => saveToBank(q)}>⭐</button>}
                       <button type="button" className="del" title="Excluir" aria-label={`Excluir questão ${i + 1}`} onClick={() => removeQuestion(i)}>🗑️</button>
                     </div>
                   </li>
@@ -305,6 +345,16 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
           </div>
         </div>
       </section>
+
+      {exam.is_adapted ? (
+        <ReviewCard key={reload} exam={exam} conflict={conflict} onReload={() => { setDirty(false); setReload((n) => n + 1); }} questions={questions} version={version} reviewedVersion={reviewedVersion}
+          dirty={dirty} saving={saving} save={() => salvar()} onRestore={restoreOriginal}
+          roteiro={roteiro} onRoteiro={(t) => { touch(); setRoteiro(t); }}
+          onReviewed={(v, at) => { setReviewedVersion(v); setExam((e) => (e ? { ...e, reviewed_version: v, reviewed_at: at, reviewed_by_name: null } : e)); }} />
+      ) : (
+        <AdaptationsSection examId={examId} basePath={basePath} hasQuestions={questions.length > 0}
+          beforeAdapt={async () => !dirty || (await salvar()) != null} />
+      )}
 
       <div className="pei-foot">
         <span className={`pei-saved${status.err ? " err" : ""}`} role="status">{status.t}</span>
@@ -326,7 +376,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
       {picking && <KindPicker onPick={addQuestion} onClose={() => setPicking(false)} />}
       {editing && (
         <QuestionForm key={editing.q.id} initial={editing.q} number={editing.index + 1} maxAlternatives={maxAlt}
-          onSave={saveQuestion} onClose={() => setEditing(null)} />
+          onSave={saveQuestion} onClose={() => setEditing(null)} withSteps={exam.is_adapted} />
       )}
     </div>
   );

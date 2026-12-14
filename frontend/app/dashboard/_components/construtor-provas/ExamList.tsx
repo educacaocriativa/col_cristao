@@ -128,6 +128,13 @@ export default function ExamList({ basePath }: { basePath: string }) {
                     <td>
                       <Link href={`${basePath}/${r.id}`} className="prv-title">{r.title}</Link>
                       <span className="prv-sub">{r.subject_name}</span>
+                      {(r.is_adapted || r.adapted_count > 0) && (
+                        <span style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                          {r.is_adapted && <span className="prv-chip">🧩 Adaptada{r.student_name ? ` · ${r.student_name}` : ""}</span>}
+                          {r.is_adapted && !r.review_ok && <span className="prv-chip warn">revisão pendente</span>}
+                          {r.adapted_count > 0 && <span className="prv-chip">{r.adapted_count} {r.adapted_count === 1 ? "versão adaptada" : "versões adaptadas"}</span>}
+                        </span>
+                      )}
                     </td>
                     <td className="pei-hide-sm">{r.class_name ?? r.grade_name}</td>
                     <td className="pei-hide-sm prv-num">{fmtDate(r.exam_date) || "—"}</td>
@@ -142,7 +149,7 @@ export default function ExamList({ basePath }: { basePath: string }) {
                         <button type="button" className="txt" onClick={() => router.push(`${basePath}/${r.id}`)}>Abrir</button>
                         <button type="button" title="Imprimir folha do aluno" aria-label={`Imprimir folha do aluno: ${r.title}`} onClick={() => openExamPrint(r.id, false)}>🖨️</button>
                         <button type="button" title="Imprimir gabarito" aria-label={`Imprimir gabarito: ${r.title}`} onClick={() => openExamPrint(r.id, true)}>🔑</button>
-                        {!isSuper && <button type="button" title="Duplicar" aria-label={`Duplicar: ${r.title}`} disabled={busy === r.id} onClick={() => duplicar(r)}>⧉</button>}
+                        {!isSuper && !r.is_adapted && <button type="button" title="Duplicar" aria-label={`Duplicar: ${r.title}`} disabled={busy === r.id} onClick={() => duplicar(r)}>⧉</button>}
                         {r.can_delete && <button type="button" title="Excluir" aria-label={`Excluir: ${r.title}`} disabled={busy === r.id} onClick={() => excluir(r)}>🗑️</button>}
                       </div>
                     </td>

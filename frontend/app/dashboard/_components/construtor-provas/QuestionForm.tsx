@@ -51,7 +51,7 @@ const parseWords = (s: string) => s.split(",").map((w) => w.trim()).filter(Boole
  * ao clicar em "Salvar questão". `number` é a posição na prova (para mensagens).
  */
 export default function QuestionForm({
-  initial, number, maxAlternatives, onSave, onClose, title, extra, saveLabel = "Salvar questão",
+  initial, number, maxAlternatives, onSave, onClose, title, extra, saveLabel = "Salvar questão", withSteps = false,
 }: {
   initial: ExamQuestion;
   number: number;
@@ -63,9 +63,13 @@ export default function QuestionForm({
   /** Campos extras no topo (ex.: componente e ano, no banco). */
   extra?: React.ReactNode;
   saveLabel?: string;
+  /** Mostra o campo "Passo a passo" (prova adaptada). */
+  withSteps?: boolean;
 }) {
   const [q, setQ] = useState<ExamQuestion>(initial);
   const [words, setWords] = useState(initial.hidden_words.join(", "));
+  const [stepsText, setStepsText] = useState((initial.steps ?? []).join("\n"));
+  const showSteps = withSteps || (initial.steps ?? []).length > 0;
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const changed = useRef(false);
@@ -98,9 +102,12 @@ export default function QuestionForm({
       alternatives: q.alternatives.map((a) => ({ ...a, text: a.text.trim() })),
       true_false_items: q.true_false_items.map((t) => ({ ...t, text: t.text.trim() })),
       sub_questions: q.sub_questions.map((s) => ({ text: s.text.trim(), answer: s.answer.trim() })),
+      steps: showSteps ? stepsText.split("\n").map((x) => x.trim()).filter(Boolean) : (q.steps ?? []),
     };
     if (!out.prompt) { setErr("Escreva o enunciado."); return; }
     if (hidden.length > LIMITS.hidden) { setErr(`No máximo ${LIMITS.hidden} palavras ocultas.`); return; }
+    if (out.steps.length > 6) { setErr("No máximo 6 passos (um por linha)."); return; }
+    if (out.steps.some((x) => x.length > 300)) { setErr("Cada passo aceita no máximo 300 caracteres."); return; }
     if (hidden.some((w) => w.length > LIMITS.hiddenWord)) { setErr(`Cada palavra oculta aceita no máximo ${LIMITS.hiddenWord} caracteres.`); return; }
     const problem = questionProblem(out, number);
     if (problem) { setErr(problem.replace(/^Questão \d+: /, "")); return; }
@@ -289,6 +296,16 @@ export default function QuestionForm({
               )}
             </div>
           </div>
+
+          {showSteps && (
+            <div>
+              {fl("prv-q-steps", "Passo a passo", true)}
+              <textarea id="prv-q-steps" value={stepsText} style={{ minHeight: 60 }}
+                onChange={(e) => { changed.current = true; setErr(null); setStepsText(e.target.value); }}
+                placeholder={"Um passo por linha. Ex.:\nLeia o texto.\nCircule a resposta."} />
+              <p className="pei-hint">Sai num quadro antes da resposta, na folha do aluno. Até 6 passos.</p>
+            </div>
+          )}
 
           <div>
             {fl("prv-q-just", "Gabarito comentado", true)}

@@ -221,6 +221,8 @@ const DEMO_EXAM = {
   questions: DEMO_EXAM_QUESTIONS, version: 1, creator_id: null, created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-10T12:00:00Z",
   subject_name: "Matemática", grade_name: "4º Ano", max_alternatives: 4, class_name: null, school_name: "Unidade Centro",
   creator_name: "Professor(a) demo", updated_by_name: "Professor(a) demo", can_delete: true,
+  base_exam_id: null, adapted_for_student_id: null, adaptation: null, reviewed_version: null, reviewed_at: null, reviewed_by_name: null,
+  is_adapted: false, review_ok: false, student_name: null, base_title: null,
 };
 
 // ── Subjects ─────────────────────────────────────────────────
@@ -591,7 +593,8 @@ export function getDemoMockFor(path: string): any {
   if (pathOnly === "/api/construtor-provas") {
     return [{ id: DEMO_EXAM.id, title: DEMO_EXAM.title, exam_date: DEMO_EXAM.exam_date, updated_at: DEMO_EXAM.updated_at,
       subject_name: DEMO_EXAM.subject_name, grade_name: DEMO_EXAM.grade_name, class_name: null, creator_name: DEMO_EXAM.creator_name,
-      school_name: DEMO_EXAM.school_name, question_count: DEMO_EXAM_QUESTIONS.length, total_value: 10, can_delete: true }];
+      school_name: DEMO_EXAM.school_name, question_count: DEMO_EXAM_QUESTIONS.length, total_value: 10, can_delete: true,
+      base_exam_id: null, student_name: null, is_adapted: false, review_ok: false, adapted_count: 1 }];
   }
   if (pathOnly === "/api/construtor-provas/opcoes") {
     return { subjects: DEMO_SUBJECTS.map((s) => ({ id: s.id, name: s.name })),
@@ -599,6 +602,13 @@ export function getDemoMockFor(path: string): any {
       classes: DEMO_TURMAS.map((t) => ({ id: t.id, name: t.full_name, grade_level_id: t.grade_level_id })) };
   }
   if (/^\/api\/construtor-provas\/[^/]+$/.test(pathOnly)) return DEMO_EXAM;
+  if (/^\/api\/construtor-provas\/[^/]+\/impressao$/.test(pathOnly)) return DEMO_EXAM;
+  if (/^\/api\/construtor-provas\/[^/]+\/adaptacoes$/.test(pathOnly)) {
+    return { students: [
+      { id: "demo-aluno-pei-1", name: "Aluno(a) demo com PEI", classes: "4º Ano A", adapted_id: null, review_ok: false, conditions: ["TDAH"], perfil: "TDAH", adaptations: 2 },
+      { id: "demo-aluno-pei-2", name: "Outro(a) aluno(a) demo", classes: "4º Ano A", adapted_id: null, review_ok: false, conditions: ["Dislexia"], perfil: "Dislexia", adaptations: 1 },
+    ] };
+  }
   if (pathOnly === "/api/banco-questoes") {
     const items = DEMO_EXAM_QUESTIONS.slice(0, 3).map((q, i) => ({ id: `demo-banco-${i + 1}`, subject_id: "s1", subject_name: "Matemática", grade_level_id: "gl4", grade_name: "4º Ano",
       question: { ...q, bloom: "" }, usage_count: i, creator_name: "Professor(a) demo", school_name: "Unidade Centro", created_at: DEMO_EXAM.created_at,

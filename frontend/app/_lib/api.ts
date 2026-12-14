@@ -3,7 +3,7 @@ import { getDemoMockFor } from './demoMocks';
 import { notify } from "@/app/_lib/notify";
 import type { PeiDetail, PeiList } from './pei';
 import type { AdaptedCatalog, AdaptedCollection, AdaptedInactive, AdaptedSchool } from './materiaisAdaptados';
-import type { BankFilters, BankPage, ExamDetail, ExamHeader, ExamListRow, ExamOptions, ExamQuestion, GenRequest, GenResult } from './construtorProvas';
+import type { AdaptStudent, BankFilters, BankPage, ExamDetail, ExamHeader, ExamListRow, ExamOptions, ExamQuestion, GenRequest, GenResult } from './construtorProvas';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -577,11 +577,16 @@ export const construtorProvasApi = {
   options: (escola?: string) => api.get<ExamOptions>(`${CP}/opcoes${toQuery({ escola: escola ?? '' })}`),
   get: (id: string) => api.get<ExamDetail>(`${CP}/${id}`),
   create: (body: ExamHeader) => api.post<{ id: string }>(CP, body),
-  save: (id: string, body: ExamHeader & { version: number; questions: ExamQuestion[] }) =>
+  save: (id: string, body: ExamHeader & { version: number; questions: ExamQuestion[]; roteiro?: string[] }) =>
     api.put<{ version: number; updated_at: string }>(`${CP}/${id}`, body),
   duplicate: (id: string) => api.post<{ id: string }>(`${CP}/${id}/duplicar`, {}),
   remove: (id: string) => api.delete(`${CP}/${id}`),
   generate: (body: GenRequest) => api.post<GenResult>(`${CP}/gerar`, body),
+  /** Prova para imprimir (a adaptada só sai depois de revisada). */
+  printable: (id: string) => api.get<ExamDetail>(`${CP}/${id}/impressao`),
+  adaptations: (id: string) => api.get<{ students: AdaptStudent[] }>(`${CP}/${id}/adaptacoes`),
+  adapt: (id: string, student_id: string) => api.post<{ id: string; replaced: boolean }>(`${CP}/${id}/adaptar`, { student_id }),
+  review: (id: string, version: number) => api.post<{ reviewed_at: string }>(`${CP}/${id}/revisao`, { version, declaration: true }),
 };
 
 // Banco de questões da unidade (construtor de provas)

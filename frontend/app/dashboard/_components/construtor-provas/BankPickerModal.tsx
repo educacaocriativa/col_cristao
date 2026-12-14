@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { bancoQuestoesApi } from "../../../_lib/api";
 import type { BankItem, ExamOptions, ExamQuestion } from "../../../_lib/construtorProvas";
-import { BankFilterBar, useBank, usesLabel, type Filters } from "./bankShared";
+import { BankFilterBar, BankGroupsHint, useBank, usesLabel, type Filters } from "./bankShared";
 import { QuestionMeta, QuestionSummary } from "./QuestionPreview";
 
 /** "Banco da escola" dentro do editor: escolher questões do banco e copiar para a prova. */
@@ -18,7 +18,7 @@ export default function BankPickerModal({
   onClose: () => void;
 }) {
   const [f, setF] = useState<Filters>({ q: "", subject_id: subjectId, grade_level_id: gradeId, kind: "", bncc: "", mine: false });
-  const { items, total, all, error, loading, more } = useBank(f, 0);
+  const { items, total, all, groups, error, loading, more } = useBank(f, 0);
   const [picked, setPicked] = useState<Map<string, BankItem>>(new Map());
   const [err, setErr] = useState<string | null>(null);
 
@@ -65,6 +65,7 @@ export default function BankPickerModal({
                 {all === 0
                   ? <>O banco da escola ainda está vazio. Para guardar uma questão nele, clique na ⭐ da questão no editor da prova ou use &quot;+ Nova questão&quot; na página Banco de questões.</>
                   : <>Nenhuma questão com esses filtros. O banco tem {all} quest{all === 1 ? "ão" : "ões"} — mude o componente ou o ano (ou escolha &quot;Todos&quot;) para ver as outras.</>}
+                <BankGroupsHint groups={groups} options={options} set={(p) => setF((x) => ({ ...x, ...p }))} />
               </div>
             ) : (
               <div className="prv-list">

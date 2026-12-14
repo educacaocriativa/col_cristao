@@ -12,7 +12,7 @@ import {
   cloneQuestion, fmtDate, newQuestion, normalizeQuestion,
   type BankItem, type ExamListRow, type ExamOptions, type ExamQuestion, type QuestionKind,
 } from "../../../_lib/construtorProvas";
-import { BankFilterBar, useBank, usesLabel, type Filters } from "./bankShared";
+import { BankFilterBar, BankGroupsHint, useBank, usesLabel, type Filters } from "./bankShared";
 import QuestionForm, { KindPicker } from "./QuestionForm";
 import { QuestionMeta, QuestionSummary, answerOf } from "./QuestionPreview";
 
@@ -27,7 +27,7 @@ export default function QuestionBank({ basePath }: { basePath: string }) {
   const [options, setOptions] = useState<ExamOptions | null>(null);
   const [f, setF] = useState<Filters>({ q: "", subject_id: "", grade_level_id: "", kind: "", bncc: "", mine: false });
   const [reload, setReload] = useState(0);
-  const { items, total, all, error, loading, more } = useBank(f, reload);
+  const { items, total, all, groups, error, loading, more } = useBank(f, reload);
   const [picking, setPicking] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [using, setUsing] = useState<BankItem | null>(null);
@@ -111,6 +111,7 @@ export default function QuestionBank({ basePath }: { basePath: string }) {
               ? `Nenhuma questão com esses filtros. O banco tem ${all} quest${all === 1 ? "ão" : "ões"} — ajuste a busca ou limpe os filtros acima para ver tudo.`
               : "Clique em “+ Nova questão” ou, no editor da prova, use a ⭐ de uma questão para salvá-la aqui. As questões geradas com IA só entram no banco pela ⭐."}
           </p>
+          {options && <BankGroupsHint groups={groups} options={options} set={(p) => setF((x) => ({ ...x, ...p }))} />}
         </div>
       ) : (
         <div className="prv-list">
