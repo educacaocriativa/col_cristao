@@ -144,3 +144,24 @@
 .prv-notes label.kk { display: block; }
 .prv-roteiro { width: 100%; resize: vertical; min-height: 70px; padding: 8px 10px; border-radius: 10px; font: inherit; font-size: 13px; line-height: 1.5; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.12); color: #fff; }
 .prv-roteiro:focus { outline: none; border-color: rgba(240,192,64,0.6); }
+
+/* Aprovação da coordenação (fase 4) */
+.prv-fs { border: 0; padding: 0; margin: 0; min-width: 0; }
+.prv-fs:disabled { opacity: 0.75; }
+.prv-fs:disabled .prv-grip { display: none; }
+.prv-flow.pending { border-color: rgba(251,191,36,0.4) !important; }
+.prv-flow.approved { border-color: rgba(52,211,153,0.4) !important; }
+.prv-flow.returned { border-color: rgba(248,113,113,0.45) !important; }
+.prv-flow-p { font-size: 14px; line-height: 1.55; color: rgba(255,255,255,0.8); margin-bottom: 10px; }
+.prv-flow-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.prv-flow-row input[type="text"] { flex: 1 1 260px; min-width: 0; height: 38px; padding: 0 12px; border-radius: 10px; font: inherit; font-size: 13px; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.12); color: #fff; }
+.prv-flow-ret textarea { width: 100%; min-height: 80px; margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; font: inherit; font-size: 13px; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.12); color: #fff; resize: vertical; }
+.prv-flow-hist { margin-top: 12px; font-size: 13px; color: rgba(255,255,255,0.75); }
+.prv-flow-hist summary { cursor: pointer; color: rgba(255,255,255,0.6); }
+.prv-flow-hist ul { margin: 6px 0 0 18px; line-height: 1.6; }
+.prv-flow .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prv-cfg { padding: 12px 16px; border-radius: 14px; background: rgba(240,192,64,0.05); border: 1px solid rgba(240,192,64,0.25); }
+.prv-cfg label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-size: 14px; }
+.prv-cfg input { accent-color: #f0c040; margin-top: 3px; width: 16px; height: 16px; flex-shrink: 0; }
+.prv-sfilter { display: flex; flex-wrap: wrap; gap: 6px; }
+.prv-chip-btn.on { background: rgba(240,192,64,0.18); border-color: rgba(240,192,64,0.6); color: #f0c040; }

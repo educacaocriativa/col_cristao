@@ -63,6 +63,38 @@ export type ExamDetail = ExamHeader & {
   review_ok: boolean;
   student_name: string | null;
   base_title: string | null;
+  // Aprovação da coordenação (fase 4)
+  status: ExamStatus;
+  approved_version: number | null;
+  status_at: string | null;
+  status_comment: string | null;
+  status_by_name: string | null;
+  approved_ok: boolean;
+  approval_required: boolean;
+  base_status: ExamStatus | null;
+  base_approved_ok: boolean | null;
+  can_approve: boolean;
+  /** Motivo de não poder imprimir (null = pode). */
+  print_block: string | null;
+  /** Só a parte da aprovação. */
+  approval_block: string | null;
+  events?: ExamEvent[];
+};
+
+export type ExamStatus = "draft" | "pending" | "approved" | "returned";
+export const STATUS_LABEL: Record<ExamStatus, string> = {
+  draft: "Rascunho", pending: "Aguardando aprovação", approved: "Aprovada", returned: "Devolvida",
+};
+export type ExamEvent = { action: "submitted" | "cancelled" | "approved" | "returned" | "reopened"; comment: string | null; version: number | null; created_at: string; actor_name: string | null };
+export const EVENT_LABEL: Record<ExamEvent["action"], string> = {
+  submitted: "enviou para aprovação", cancelled: "cancelou o envio", approved: "aprovou", returned: "devolveu", reopened: "reabriu para edição",
+};
+
+/** Pacote da turma: a prova original, os alunos (ordem alfabética) e as versões adaptadas usadas. */
+export type ExamPackage = {
+  exam: ExamDetail;
+  students: { id: string; name: string; adapted_id: string | null; warning: string | null }[];
+  adapted: ExamDetail[];
 };
 
 export type AdaptationPlan = {
@@ -127,12 +159,15 @@ export type ExamListRow = {
   is_adapted: boolean;
   review_ok: boolean;
   adapted_count: number;
+  status: ExamStatus;
+  approved_ok: boolean;
 };
 
 export type ExamOptions = {
   subjects: { id: string; name: string }[];
   grades: { id: string; name: string; max_alternatives: number | null }[];
   classes: { id: string; name: string; grade_level_id: string }[];
+  approval_required?: boolean;
 };
 
 export const KIND_LABELS: Record<QuestionKind, string> = {
@@ -292,6 +327,12 @@ export function completeParts(text: string, hidden: string[]): ({ t: "text"; v: 
   }
   if (last < text.length) out.push({ t: "text", v: text.slice(last) });
   return out;
+}
+
+export function openExamPackage(id: string, w?: Window | null) {
+  const url = `/prova-pacote/${id}`;
+  if (w) w.location.href = url;
+  else window.open(url, "_blank", "noopener");
 }
 
 export function openExamPrint(id: string, gabarito: boolean, w?: Window | null) {

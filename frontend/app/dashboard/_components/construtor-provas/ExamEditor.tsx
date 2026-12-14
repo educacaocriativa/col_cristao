@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { bancoQuestoesApi, construtorProvasApi } from "../../../_lib/api";
 import { notify } from "../../../_lib/notify";
 import {
-  LIMITS, cloneQuestion, fmtValue, newQuestion, normalizeQuestion, openExamPrint, questionProblem, totalValue,
+  LIMITS, cloneQuestion, fmtValue, newQuestion, normalizeQuestion, openExamPackage, openExamPrint, questionProblem, totalValue,
   type ExamDetail, type ExamHeader, type ExamOptions, type ExamQuestion, type QuestionKind,
 } from "../../../_lib/construtorProvas";
 import HeaderFields, { headerError } from "./HeaderFields";
@@ -17,6 +17,7 @@ import { QuestionMeta, QuestionSummary } from "./QuestionPreview";
 import AiGenerateModal from "./AiGenerateModal";
 import BankPickerModal from "./BankPickerModal";
 import { AdaptationsSection, AdaptedBanner, ReviewCard } from "./AdaptationPanels";
+import ApprovalCard from "./ApprovalCard";
 
 type Editing = { q: ExamQuestion; index: number; isNew: boolean };
 
@@ -134,10 +135,16 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
   }, [dirty]);
 
   const reviewOk = reviewedVersion != null && reviewedVersion === version && !dirty;
-  const printBlocked = !!exam?.is_adapted && !reviewOk;
+  /** Por que não dá para imprimir agora (revisão da adaptada ou aprovação da coordenação). */
+  const printReason = exam?.is_adapted && !reviewOk
+    ? "Revise a versão adaptada (cartão “Revisão obrigatória”) para liberar a impressão."
+    : exam?.approval_block ?? null;
+  const printBlocked = !!printReason;
+  /** Enviada ou aprovada: ninguém edita (o fluxo destrava). */
+  const locked = !isAdapted && (exam?.status === "pending" || exam?.status === "approved");
 
   async function imprimir(gabarito: boolean) {
-    if (printBlocked) { notify("Revise a versão adaptada (cartão “Revisão obrigatória”) para liberar a impressão.", "error"); return; }
+    if (printReason) { notify(printReason, "error"); return; }
     // Abre a aba já (o navegador bloqueia janela aberta depois de esperar o servidor).
     const w = window.open("", "_blank");
     if (dirty) {
@@ -145,6 +152,17 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
       if (ok == null) { w?.close(); return; }
     }
     openExamPrint(examId, gabarito, w);
+  }
+
+  async function pacote() {
+    if (printReason) { notify(printReason, "error"); return; }
+    if (!header?.class_id) { notify("Escolha a turma no cabeçalho para gerar o pacote da turma.", "error"); return; }
+    const w = window.open("", "_blank");
+    if (dirty) {
+      const ok = await salvar();
+      if (ok == null) { w?.close(); return; }
+    }
+    openExamPackage(examId, w);
   }
 
   async function excluir() {
@@ -176,6 +194,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
   }
 
   const move = (from: number, to: number) => {
+    if (locked) return;
     if (from === to || to < 0 || to >= questions.length) return;
     setQs((qs) => { const next = [...qs]; const [it] = next.splice(from, 1); next.splice(to, 0, it); return next; });
   };
@@ -268,9 +287,13 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
         </div>
         <div className="prv-acts">
           <button type="button" className="pei-btn" onClick={() => imprimir(false)} disabled={conflict || printBlocked}
-            title={printBlocked ? "Revise a versão adaptada para liberar a impressão." : undefined}>🖨️ Folha do aluno</button>
+            title={printReason ?? undefined}>🖨️ Folha do aluno</button>
           <button type="button" className="pei-btn" onClick={() => imprimir(true)} disabled={conflict || printBlocked}
-            title={printBlocked ? "Revise a versão adaptada para liberar a impressão." : undefined}>🔑 Gabarito</button>
+            title={printReason ?? undefined}>🔑 Gabarito</button>
+          {!isAdapted && (
+            <button type="button" className="pei-btn" onClick={() => void pacote()} disabled={conflict || printBlocked || !header.class_id}
+              title={printReason ?? (!header.class_id ? "Escolha a turma no cabeçalho para gerar o pacote." : "Uma prova por aluno da turma (adaptada para quem tem PEI) e os gabaritos")}>📦 Pacote da turma</button>
+          )}
           {exam.can_delete && <button type="button" className="pei-btn pei-btn-danger" onClick={excluir}>Excluir</button>}
         </div>
       </div>
@@ -283,13 +306,20 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
       )}
 
       {exam.is_adapted && <AdaptedBanner exam={exam} basePath={basePath} />}
+      {exam.is_adapted && reviewOk && exam.approval_block && <div className="prv-msg" role="status">🔒 {exam.approval_block}</div>}
+      {!isAdapted && (exam.approval_required || exam.status !== "draft") && (
+        <ApprovalCard key={`${reload}-${exam.status}`} exam={exam} version={version} dirty={dirty} save={() => salvar()}
+          onChanged={() => { setDirty(false); setReload((n) => n + 1); }} />
+      )}
 
       <section className="pei-card">
         <div className="pei-ch"><span className="b">📋</span><h2>Cabeçalho</h2><span className="hint">{"// sai no topo da prova"}</span></div>
         <div className="pei-cb">
-          {options
-            ? <HeaderFields idPrefix="prv-ed" value={header} options={options} onChange={patchHeader} withInstructions currentGradeName={exam.grade_name} />
-            : <div className="pei-skel" />}
+          <fieldset className="prv-fs" disabled={locked}>
+            {options
+              ? <HeaderFields idPrefix="prv-ed" value={header} options={options} onChange={patchHeader} withInstructions currentGradeName={exam.grade_name} />
+              : <div className="pei-skel" />}
+          </fieldset>
         </div>
       </section>
 
@@ -302,6 +332,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
           </div>
         </div>
         <div className="pei-cb">
+          <fieldset className="prv-fs" disabled={locked}>
           {questions.length === 0 ? (
             <div className="prv-empty">Nenhuma questão ainda. Clique em &quot;+ Adicionar questão&quot; para começar.</div>
           ) : (
@@ -310,7 +341,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
                 return (
                   <li key={q.id}
                     className={`prv-q${dragFrom === i ? " drag" : ""}${dragOver === i && dragFrom !== null && dragFrom !== i ? " over" : ""}`}
-                    draggable
+                    draggable={!locked}
                     onDragStart={(e) => { setDragFrom(i); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); }}
                     onDragOver={(e) => { if (dragFrom === null) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragOver !== i) setDragOver(i); }}
                     onDrop={(e) => { e.preventDefault(); if (dragFrom !== null) move(dragFrom, i); setDragFrom(null); setDragOver(null); }}
@@ -343,6 +374,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
               <button type="button" className="pei-addbtn" onClick={() => setBankOpen(true)} disabled={questions.length >= LIMITS.questions}>📚 Banco da escola</button>
             </div>
           </div>
+          </fieldset>
         </div>
       </section>
 
@@ -359,7 +391,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
       <div className="pei-foot">
         <span className={`pei-saved${status.err ? " err" : ""}`} role="status">{status.t}</span>
         <div className="acts">
-          <button type="button" className="pei-btn pei-btn-primary" onClick={() => void salvar()} disabled={saving || conflict || (!dirty && !saveError)}>
+          <button type="button" className="pei-btn pei-btn-primary" onClick={() => void salvar()} disabled={saving || conflict || locked || (!dirty && !saveError)}>
             {saving ? "Salvando…" : "Salvar"}
           </button>
         </div>

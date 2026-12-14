@@ -3,7 +3,7 @@ import { getDemoMockFor } from './demoMocks';
 import { notify } from "@/app/_lib/notify";
 import type { PeiDetail, PeiList } from './pei';
 import type { AdaptedCatalog, AdaptedCollection, AdaptedInactive, AdaptedSchool } from './materiaisAdaptados';
-import type { AdaptStudent, BankFilters, BankPage, ExamDetail, ExamHeader, ExamListRow, ExamOptions, ExamQuestion, GenRequest, GenResult } from './construtorProvas';
+import type { AdaptStudent, BankFilters, BankPage, ExamDetail, ExamPackage, ExamHeader, ExamListRow, ExamOptions, ExamQuestion, GenRequest, GenResult } from './construtorProvas';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -587,6 +587,16 @@ export const construtorProvasApi = {
   adaptations: (id: string) => api.get<{ students: AdaptStudent[] }>(`${CP}/${id}/adaptacoes`),
   adapt: (id: string, student_id: string) => api.post<{ id: string; replaced: boolean }>(`${CP}/${id}/adaptar`, { student_id }),
   review: (id: string, version: number) => api.post<{ reviewed_at: string }>(`${CP}/${id}/revisao`, { version, declaration: true }),
+  // Aprovação da coordenação
+  config: () => api.get<{ approval_required: boolean; can_edit: boolean }>(`${CP}/config`),
+  setConfig: (approval_required: boolean) => api.put<{ approval_required: boolean }>(`${CP}/config`, { approval_required }),
+  submit: (id: string, version: number, comment?: string) => api.post(`${CP}/${id}/enviar`, { version, comment }),
+  cancelSubmit: (id: string) => api.post(`${CP}/${id}/cancelar-envio`, {}),
+  approve: (id: string, version: number) => api.post(`${CP}/${id}/aprovar`, { version }),
+  sendBack: (id: string, comment: string) => api.post(`${CP}/${id}/devolver`, { comment }),
+  reopen: (id: string) => api.post(`${CP}/${id}/reabrir`, {}),
+  /** Pacote da turma (uma prova por aluno + gabaritos). */
+  classPackage: (id: string) => api.get<ExamPackage>(`${CP}/${id}/pacote`),
 };
 
 // Banco de questões da unidade (construtor de provas)

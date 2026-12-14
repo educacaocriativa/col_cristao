@@ -9,7 +9,7 @@ import { construtorProvasApi } from "../../../_lib/api";
 import { notify } from "../../../_lib/notify";
 import { useStoredUser } from "../../../_lib/useStoredUser";
 import {
-  fmtDate, fmtValue, openExamPrint, type ExamHeader, type ExamListRow, type ExamOptions,
+  STATUS_LABEL, fmtDate, fmtValue, openExamPrint, type ExamHeader, type ExamListRow, type ExamOptions, type ExamStatus,
 } from "../../../_lib/construtorProvas";
 import HeaderFields, { headerError } from "./HeaderFields";
 
@@ -25,6 +25,28 @@ export default function ExamList({ basePath }: { basePath: string }) {
   const [busca, setBusca] = useState("");
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [statusF, setStatusF] = useState<ExamStatus | "">("");
+  const [cfg, setCfg] = useState<{ approval_required: boolean; can_edit: boolean } | null>(null);
+  const [cfgBusy, setCfgBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    construtorProvasApi.config().then((c) => { if (alive) setCfg(c); }).catch(() => { if (alive) setCfg(null); });
+    return () => { alive = false; };
+  }, []);
+
+  async function toggleApproval(on: boolean) {
+    setCfgBusy(true);
+    setCfg((c) => (c ? { ...c, approval_required: on } : c)); // muda na hora; volta se der erro
+    try {
+      const r = await construtorProvasApi.setConfig(on);
+      setCfg((c) => (c ? { ...c, approval_required: r.approval_required } : c));
+      notify(on ? "Aprovação ligada: a partir de agora, só prova aprovada pela coordenação pode ser impressa." : "Aprovação desligada: as provas voltam a ser impressas sem aprovação.", "success");
+    } catch (e) {
+      setCfg((c) => (c ? { ...c, approval_required: !on } : c));
+      if (!(e instanceof Error && e.message === "DEMO_READONLY")) notify(e instanceof Error ? e.message : "Não foi possível mudar a configuração.", "error");
+    } finally { setCfgBusy(false); }
+  }
 
   useEffect(() => {
     let alive = true;
@@ -35,8 +57,14 @@ export default function ExamList({ basePath }: { basePath: string }) {
   }, [reload]);
 
   const q = busca.trim().toLowerCase();
-  const filtered = useMemo(() => (rows ?? []).filter((r) => !q
-    || [r.title, r.subject_name, r.grade_name, r.class_name ?? "", r.creator_name ?? ""].some((v) => v.toLowerCase().includes(q))), [rows, q]);
+  const filtered = useMemo(() => (rows ?? []).filter((r) => (!statusF || (!r.is_adapted && r.status === statusF)) && (!q
+    || [r.title, r.subject_name, r.grade_name, r.class_name ?? "", r.creator_name ?? ""].some((v) => v.toLowerCase().includes(q)))), [rows, q, statusF]);
+  const counts = useMemo(() => {
+    const c: Record<ExamStatus, number> = { draft: 0, pending: 0, approved: 0, returned: 0 };
+    for (const r of rows ?? []) if (!r.is_adapted) c[r.status ?? "draft"] += 1;
+    return c;
+  }, [rows]);
+  const showFlow = !!cfg?.approval_required || counts.pending + counts.approved + counts.returned > 0;
   const multiSchool = useMemo(() => new Set((rows ?? []).map((r) => r.school_name)).size > 1, [rows]);
   const showAuthor = user?.role !== "professor";
   const isSuper = user?.role === "super_admin";
@@ -83,11 +111,33 @@ export default function ExamList({ basePath }: { basePath: string }) {
         </div>
       </div>
       {isSuper && <div className="prv-msg">Você vê as provas de todas as unidades. Para criar uma, use &quot;Entrar como&quot; em Unidades.</div>}
+      {cfg?.can_edit && (
+        <div className="prv-cfg">
+          <label>
+            <input type="checkbox" checked={cfg.approval_required} disabled={cfgBusy} onChange={(e) => void toggleApproval(e.target.checked)} />
+            <span>
+              <b>Aprovação da coordenação antes de imprimir</b>
+              <span className="prv-sub">
+                {cfg.approval_required
+                  ? "Ligada: o professor envia a prova, a coordenação (ou a direção) aprova ou devolve, e só a prova aprovada pode ser impressa."
+                  : "Desligada: as provas são impressas sem aprovação. Só a direção muda esta opção."}
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
 
       <div className="pei-bar">
         <input type="text" className="pei-input pei-search" value={busca} onChange={(e) => setBusca(e.target.value)}
           placeholder="Buscar por título, componente, turma ou autor…" aria-label="Buscar prova" />
       </div>
+      {showFlow && (
+        <div className="prv-sfilter" role="group" aria-label="Filtrar por situação">
+          {([["", "Todas"], ["pending", `Aguardando aprovação (${counts.pending})`], ["returned", `Devolvidas (${counts.returned})`], ["approved", `Aprovadas (${counts.approved})`], ["draft", `Rascunhos (${counts.draft})`]] as const).map(([v, label]) => (
+            <button key={v} type="button" className={`prv-chip prv-chip-btn${statusF === v ? " on" : ""}${v === "pending" && counts.pending ? " warn" : ""}`} aria-pressed={statusF === v} onClick={() => setStatusF(v)}>{label}</button>
+          ))}
+        </div>
+      )}
 
       {!rows && !error ? (
         <><div className="pei-skel" /><div className="pei-skel" /></>
@@ -122,14 +172,19 @@ export default function ExamList({ basePath }: { basePath: string }) {
               </thead>
               <tbody>
                 {filtered.length === 0 ? (
-                  <tr><td colSpan={7} className="pei-empty">Nenhuma prova encontrada para &quot;{busca}&quot;.</td></tr>
+                  <tr><td colSpan={7} className="pei-empty">{q ? <>Nenhuma prova encontrada para &quot;{busca}&quot;.</> : "Nenhuma prova nesta situação."}</td></tr>
                 ) : filtered.map((r) => (
                   <tr key={r.id}>
                     <td>
                       <Link href={`${basePath}/${r.id}`} className="prv-title">{r.title}</Link>
                       <span className="prv-sub">{r.subject_name}</span>
-                      {(r.is_adapted || r.adapted_count > 0) && (
+                      {(r.is_adapted || r.adapted_count > 0 || (!r.is_adapted && (r.status !== "draft" || showFlow))) && (
                         <span style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                          {!r.is_adapted && showFlow && (
+                            <span className={`prv-chip${r.status === "approved" ? " ok" : r.status === "pending" ? " warn" : r.status === "returned" ? " bad" : ""}`}>
+                              {STATUS_LABEL[r.status ?? "draft"]}
+                            </span>
+                          )}
                           {r.is_adapted && <span className="prv-chip">🧩 Adaptada{r.student_name ? ` · ${r.student_name}` : ""}</span>}
                           {r.is_adapted && !r.review_ok && <span className="prv-chip warn">revisão pendente</span>}
                           {r.adapted_count > 0 && <span className="prv-chip">{r.adapted_count} {r.adapted_count === 1 ? "versão adaptada" : "versões adaptadas"}</span>}

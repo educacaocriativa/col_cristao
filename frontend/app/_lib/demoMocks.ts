@@ -223,6 +223,8 @@ const DEMO_EXAM = {
   creator_name: "Professor(a) demo", updated_by_name: "Professor(a) demo", can_delete: true,
   base_exam_id: null, adapted_for_student_id: null, adaptation: null, reviewed_version: null, reviewed_at: null, reviewed_by_name: null,
   is_adapted: false, review_ok: false, student_name: null, base_title: null,
+  status: "draft", approved_version: null, status_at: null, status_comment: null, status_by_name: null, approved_ok: false,
+  approval_required: false, base_status: null, base_approved_ok: null, can_approve: false, print_block: null, approval_block: null, events: [],
 };
 
 // ── Subjects ─────────────────────────────────────────────────
@@ -594,12 +596,19 @@ export function getDemoMockFor(path: string): any {
     return [{ id: DEMO_EXAM.id, title: DEMO_EXAM.title, exam_date: DEMO_EXAM.exam_date, updated_at: DEMO_EXAM.updated_at,
       subject_name: DEMO_EXAM.subject_name, grade_name: DEMO_EXAM.grade_name, class_name: null, creator_name: DEMO_EXAM.creator_name,
       school_name: DEMO_EXAM.school_name, question_count: DEMO_EXAM_QUESTIONS.length, total_value: 10, can_delete: true,
-      base_exam_id: null, student_name: null, is_adapted: false, review_ok: false, adapted_count: 1 }];
+      base_exam_id: null, student_name: null, is_adapted: false, review_ok: false, adapted_count: 1, status: "draft", approved_ok: false }];
   }
   if (pathOnly === "/api/construtor-provas/opcoes") {
     return { subjects: DEMO_SUBJECTS.map((s) => ({ id: s.id, name: s.name })),
       grades: DEMO_GRADE_LEVELS.map((g) => ({ id: g.id, name: g.name, max_alternatives: 4 })),
       classes: DEMO_TURMAS.map((t) => ({ id: t.id, name: t.full_name, grade_level_id: t.grade_level_id })) };
+  }
+  if (pathOnly === "/api/construtor-provas/config") return { approval_required: false, can_edit: false };
+  if (/^\/api\/construtor-provas\/[^/]+\/pacote$/.test(pathOnly)) {
+    return { exam: DEMO_EXAM, adapted: [], students: [
+      { id: "demo-aluno-1", name: "Aluno(a) demo 1", adapted_id: null, warning: null },
+      { id: "demo-aluno-2", name: "Aluno(a) demo 2", adapted_id: null, warning: null },
+    ] };
   }
   if (/^\/api\/construtor-provas\/[^/]+$/.test(pathOnly)) return DEMO_EXAM;
   if (/^\/api\/construtor-provas\/[^/]+\/impressao$/.test(pathOnly)) return DEMO_EXAM;
