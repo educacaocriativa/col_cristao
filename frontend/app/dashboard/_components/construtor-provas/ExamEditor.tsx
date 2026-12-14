@@ -5,15 +5,17 @@ import "./provas.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { construtorProvasApi } from "../../../_lib/api";
+import { bancoQuestoesApi, construtorProvasApi } from "../../../_lib/api";
 import { notify } from "../../../_lib/notify";
 import {
-  KIND_LABELS, LIMITS, cloneQuestion, completeParts, fmtValue, letter, newQuestion, normalizeQuestion, openExamPrint,
-  questionProblem, questionWarnings, totalValue,
+  LIMITS, cloneQuestion, fmtValue, newQuestion, normalizeQuestion, openExamPrint, questionProblem, totalValue,
   type ExamDetail, type ExamHeader, type ExamOptions, type ExamQuestion, type QuestionKind,
 } from "../../../_lib/construtorProvas";
 import HeaderFields, { headerError } from "./HeaderFields";
 import QuestionForm, { KindPicker } from "./QuestionForm";
+import { QuestionMeta, QuestionSummary } from "./QuestionPreview";
+import AiGenerateModal from "./AiGenerateModal";
+import BankPickerModal from "./BankPickerModal";
 
 type Editing = { q: ExamQuestion; index: number; isNew: boolean };
 
@@ -44,6 +46,10 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
   const [editing, setEditing] = useState<Editing | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [bankOpen, setBankOpen] = useState(false);
+  const [bankBusy, setBankBusy] = useState<string | null>(null);
+  const [inBank, setInBank] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     let alive = true;
@@ -157,6 +163,28 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
     setQs((qs) => [...qs.slice(0, i + 1), cloneQuestion(qs[i]), ...qs.slice(i + 1)]);
   }
 
+  /** Insere no fim da prova (IA ou banco). Cada questão ganha um id novo. */
+  function insertQuestions(qs: ExamQuestion[]) {
+    const room = LIMITS.questions - questions.length;
+    const add = qs.slice(0, room).map((q) => cloneQuestion(normalizeQuestion(q)));
+    if (!add.length) return;
+    setQs((cur) => [...cur, ...add]);
+    notify(`${add.length} quest${add.length === 1 ? "ão inserida" : "ões inseridas"} no fim da prova.`, "success");
+    if (qs.length > room) notify(`A prova aceita no máximo ${LIMITS.questions} questões; ${qs.length - room} ficaram de fora.`, "error");
+  }
+
+  async function saveToBank(q: ExamQuestion) {
+    if (!header) return;
+    setBankBusy(q.id);
+    try {
+      const r = await bancoQuestoesApi.save({ subject_id: header.subject_id, grade_level_id: header.grade_level_id, question: q, source_exam_id: examId });
+      setInBank((s) => new Set(s).add(q.id));
+      notify(r.updated ? "Questão atualizada no banco da escola." : "Questão salva no banco da escola.", "success");
+    } catch (e) {
+      if (!(e instanceof Error && e.message === "DEMO_READONLY")) notify(e instanceof Error ? e.message : "Não foi possível salvar no banco.", "error");
+    } finally { setBankBusy(null); }
+  }
+
   function removeQuestion(i: number) {
     if (!window.confirm(`Excluir a questão ${i + 1}?`)) return;
     setQs((qs) => qs.filter((_, j) => j !== i));
@@ -220,7 +248,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
         <div className="pei-ch"><span className="b">📋</span><h2>Cabeçalho</h2><span className="hint">{"// sai no topo da prova"}</span></div>
         <div className="pei-cb">
           {options
-            ? <HeaderFields idPrefix="prv-ed" value={header} options={options} onChange={patchHeader} withInstructions />
+            ? <HeaderFields idPrefix="prv-ed" value={header} options={options} onChange={patchHeader} withInstructions currentGradeName={exam.grade_name} />
             : <div className="pei-skel" />}
         </div>
       </section>
@@ -239,7 +267,6 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
           ) : (
             <ol className="prv-qs" aria-label="Questões da prova">
               {questions.map((q, i) => {
-                const warns = questionWarnings(q);
                 return (
                   <li key={q.id}
                     className={`prv-q${dragFrom === i ? " drag" : ""}${dragOver === i && dragFrom !== null && dragFrom !== i ? " over" : ""}`}
@@ -252,12 +279,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
                     <span className="prv-grip" aria-hidden title="Arraste para mudar a ordem">⠿</span>
                     <span className="prv-qn">{i + 1}</span>
                     <div className="prv-qb">
-                      <div className="prv-qmeta">
-                        <span className="prv-kind">{KIND_LABELS[q.kind]}</span>
-                        {q.value != null && <span className="prv-val">valor {fmtValue(q.value)}</span>}
-                        {q.skill_references.map((c) => <span key={c} className="pei-hab">{c}</span>)}
-                        {warns.map((w) => <span key={w} className="prv-warn">⚠ {w}</span>)}
-                      </div>
+                      <QuestionMeta q={q}>{inBank.has(q.id) && <span className="prv-inbank">★ no banco</span>}</QuestionMeta>
                       <p className={`prv-qp${q.prompt.trim() ? "" : " empty"}`}>{q.prompt.trim() || "(sem enunciado)"}</p>
                       <QuestionSummary q={q} />
                     </div>
@@ -266,6 +288,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
                       <button type="button" title="Descer" aria-label={`Descer questão ${i + 1}`} disabled={i === questions.length - 1} onClick={() => move(i, i + 1)}>↓</button>
                       <button type="button" title="Editar" aria-label={`Editar questão ${i + 1}`} onClick={() => setEditing({ q, index: i, isNew: false })}>✏️</button>
                       <button type="button" title="Duplicar" aria-label={`Duplicar questão ${i + 1}`} onClick={() => duplicateQuestion(i)}>⧉</button>
+                      <button type="button" title="Salvar no banco da escola" aria-label={`Salvar questão ${i + 1} no banco`} disabled={bankBusy === q.id} onClick={() => saveToBank(q)}>⭐</button>
                       <button type="button" className="del" title="Excluir" aria-label={`Excluir questão ${i + 1}`} onClick={() => removeQuestion(i)}>🗑️</button>
                     </div>
                   </li>
@@ -274,7 +297,11 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
             </ol>
           )}
           <div style={{ marginTop: 14 }}>
-            <button type="button" className="pei-addbtn" onClick={() => setPicking(true)} disabled={questions.length >= LIMITS.questions}>+ Adicionar questão</button>
+            <div className="prv-addrow">
+              <button type="button" className="pei-addbtn" onClick={() => setPicking(true)} disabled={questions.length >= LIMITS.questions}>+ Adicionar questão</button>
+              <button type="button" className="pei-addbtn prv-ai" onClick={() => setAiOpen(true)} disabled={questions.length >= LIMITS.questions}>✨ Gerar com IA</button>
+              <button type="button" className="pei-addbtn" onClick={() => setBankOpen(true)} disabled={questions.length >= LIMITS.questions}>📚 Banco da escola</button>
+            </div>
           </div>
         </div>
       </section>
@@ -288,6 +315,14 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
         </div>
       </div>
 
+      {aiOpen && (
+        <AiGenerateModal examId={examId} subjectName={exam.subject_name} gradeName={exam.grade_name}
+          room={LIMITS.questions - questions.length} onInsert={(qs) => { insertQuestions(qs); setAiOpen(false); }} onClose={() => setAiOpen(false)} />
+      )}
+      {bankOpen && options && (
+        <BankPickerModal options={options} subjectId={header.subject_id} gradeId={header.grade_level_id}
+          room={LIMITS.questions - questions.length} onInsert={(qs) => { insertQuestions(qs); setBankOpen(false); }} onClose={() => setBankOpen(false)} />
+      )}
       {picking && <KindPicker onPick={addQuestion} onClose={() => setPicking(false)} />}
       {editing && (
         <QuestionForm key={editing.q.id} initial={editing.q} number={editing.index + 1} maxAlternatives={maxAlt}
@@ -295,35 +330,4 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
       )}
     </div>
   );
-}
-
-/** Resumo do conteúdo da questão no cartão. */
-function QuestionSummary({ q }: { q: ExamQuestion }) {
-  if (q.kind === "multiple_choice" && q.alternatives.length) {
-    return (
-      <p className="prv-qx">
-        {q.alternatives.map((a, i) => (
-          <span key={i} className={a.correct ? "ok" : undefined}>{letter(i)}) {a.text || "…"}{a.correct ? " ✓" : ""}{i < q.alternatives.length - 1 ? "   " : ""}</span>
-        ))}
-      </p>
-    );
-  }
-  if (q.kind === "true_false" && q.true_false_items.length) {
-    return <p className="prv-qx">{q.true_false_items.map((t, i) => <span key={i}>({t.value}) {t.text || "…"}{i < q.true_false_items.length - 1 ? " · " : ""}</span>)}</p>;
-  }
-  if (q.kind === "multiple_questions" && q.sub_questions.length) {
-    return <p className="prv-qx">{q.sub_questions.map((s, i) => <span key={i}>{letter(i)}) {s.text || "…"}{i < q.sub_questions.length - 1 ? " · " : ""}</span>)}</p>;
-  }
-  if (q.kind === "complete" && q.complete_text.trim()) {
-    return (
-      <p className="prv-qx">
-        {completeParts(q.complete_text, q.hidden_words).map((p, i) =>
-          p.t === "text" ? <span key={i}>{p.v}</span> : <span key={i} className="ok">[{p.answer || "___"}]</span>)}
-      </p>
-    );
-  }
-  if (q.kind === "short_answer" || q.kind === "discursive") {
-    return <p className="prv-qx">{q.response_lines} linha{q.response_lines === 1 ? "" : "s"}{q.response_lines_blank ? " (espaço em branco)" : ""}{q.expected_answer ? ` · gabarito: ${q.expected_answer}` : ""}</p>;
-  }
-  return null;
 }

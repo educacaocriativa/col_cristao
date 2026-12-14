@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { peiApi } from "../../../_lib/api";
 import {
-  KIND_ICON, KIND_LABELS, KIND_ORDER, LIMITS, letter, newQuestion, questionProblem,
-  type ExamQuestion, type QuestionKind,
+  BLOOM_LEVELS, KIND_ICON, KIND_LABELS, KIND_ORDER, LIMITS, letter, newQuestion, questionProblem,
+  type BloomLevel, type ExamQuestion, type QuestionKind,
 } from "../../../_lib/construtorProvas";
 
 /** Escolha do tipo ao adicionar questão. */
@@ -51,17 +51,23 @@ const parseWords = (s: string) => s.split(",").map((w) => w.trim()).filter(Boole
  * ao clicar em "Salvar questão". `number` é a posição na prova (para mensagens).
  */
 export default function QuestionForm({
-  initial, number, maxAlternatives, onSave, onClose,
+  initial, number, maxAlternatives, onSave, onClose, title, extra, saveLabel = "Salvar questão",
 }: {
   initial: ExamQuestion;
   number: number;
   maxAlternatives: number;
-  onSave: (q: ExamQuestion) => void;
+  /** Devolve uma mensagem para mostrar quando não der para salvar. */
+  onSave: (q: ExamQuestion) => void | string | null | Promise<void | string | null>;
   onClose: () => void;
+  title?: string;
+  /** Campos extras no topo (ex.: componente e ano, no banco). */
+  extra?: React.ReactNode;
+  saveLabel?: string;
 }) {
   const [q, setQ] = useState<ExamQuestion>(initial);
   const [words, setWords] = useState(initial.hidden_words.join(", "));
   const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const changed = useRef(false);
   const set = (p: Partial<ExamQuestion>) => { changed.current = true; setErr(null); setQ((x) => ({ ...x, ...p })); };
 
@@ -82,7 +88,7 @@ export default function QuestionForm({
     });
   }
 
-  function salvar(e: React.FormEvent) {
+  async function salvar(e: React.FormEvent) {
     e.preventDefault();
     const hidden = q.kind === "complete" ? parseWords(words) : [];
     const out: ExamQuestion = {
@@ -98,7 +104,11 @@ export default function QuestionForm({
     if (hidden.some((w) => w.length > LIMITS.hiddenWord)) { setErr(`Cada palavra oculta aceita no máximo ${LIMITS.hiddenWord} caracteres.`); return; }
     const problem = questionProblem(out, number);
     if (problem) { setErr(problem.replace(/^Questão \d+: /, "")); return; }
-    onSave(out);
+    setBusy(true);
+    try {
+      const msg = await onSave(out);
+      if (msg) setErr(msg);
+    } finally { setBusy(false); }
   }
 
   const hasLines = q.kind === "short_answer" || q.kind === "discursive";
@@ -111,13 +121,14 @@ export default function QuestionForm({
       <form className="pei-mdl prv-wide" role="dialog" aria-modal="true" aria-labelledby="prv-q-t" onSubmit={salvar} noValidate>
         <div className="pei-mh">
           <div>
-            <p className="kk">Questão {number}</p>
+            <p className="kk">{title ?? `Questão ${number}`}</p>
             <h2 id="prv-q-t">{KIND_LABELS[q.kind]}</h2>
           </div>
           <button type="button" className="x" onClick={close} aria-label="Fechar">×</button>
         </div>
         <div className="pei-mb">
-          <div className="pei-c2">
+          {extra}
+          <div className="pei-c3">
             <div>
               {fl("prv-q-kind", "Tipo")}
               <select id="prv-q-kind" value={q.kind} onChange={(e) => trocarTipo(e.target.value as QuestionKind)}>
@@ -128,6 +139,13 @@ export default function QuestionForm({
               {fl("prv-q-val", "Valor da atividade", true)}
               <input id="prv-q-val" type="number" min={0} max={1000} step="0.1" value={q.value ?? ""}
                 onChange={(e) => set({ value: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })} placeholder="Ex.: 2" />
+            </div>
+            <div>
+              {fl("prv-q-bloom", "Nível de Bloom", true)}
+              <select id="prv-q-bloom" value={q.bloom} onChange={(e) => set({ bloom: e.target.value as BloomLevel | "" })}>
+                <option value="">—</option>
+                {BLOOM_LEVELS.map((b) => <option key={b} value={b}>{b}</option>)}
+              </select>
             </div>
           </div>
 
@@ -283,8 +301,8 @@ export default function QuestionForm({
         <div className="pei-mf">
           <span className="note">Só a versão do professor mostra as respostas.</span>
           <div style={{ display: "flex", gap: 8 }}>
-            <button type="button" className="pei-btn" onClick={close}>Cancelar</button>
-            <button type="submit" className="pei-btn pei-btn-primary">Salvar questão</button>
+            <button type="button" className="pei-btn" onClick={close} disabled={busy}>Cancelar</button>
+            <button type="submit" className="pei-btn pei-btn-primary" disabled={busy}>{busy ? "Salvando…" : saveLabel}</button>
           </div>
         </div>
       </form>
@@ -293,7 +311,7 @@ export default function QuestionForm({
 }
 
 /** Campo de código BNCC com sugestões (mesma busca do PEI). */
-function BnccInput({ onAdd }: { onAdd: (code: string) => void }) {
+export function BnccInput({ onAdd }: { onAdd: (code: string) => void }) {
   const [v, setV] = useState("");
   const [sug, setSug] = useState<{ q: string; items: { code: string; description: string }[] }>({ q: "", items: [] });
   const [focus, setFocus] = useState(false);

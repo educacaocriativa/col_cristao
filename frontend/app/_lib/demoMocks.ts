@@ -599,6 +599,12 @@ export function getDemoMockFor(path: string): any {
       classes: DEMO_TURMAS.map((t) => ({ id: t.id, name: t.full_name, grade_level_id: t.grade_level_id })) };
   }
   if (/^\/api\/construtor-provas\/[^/]+$/.test(pathOnly)) return DEMO_EXAM;
+  if (pathOnly === "/api/banco-questoes") {
+    const items = DEMO_EXAM_QUESTIONS.slice(0, 3).map((q, i) => ({ id: `demo-banco-${i + 1}`, subject_id: "s1", subject_name: "Matemática", grade_level_id: "gl4", grade_name: "4º Ano",
+      question: { ...q, bloom: "" }, usage_count: i, creator_name: "Professor(a) demo", school_name: "Unidade Centro", created_at: DEMO_EXAM.created_at,
+      updated_at: DEMO_EXAM.updated_at, source_exam_id: null, can_edit: true, mine: i === 0 }));
+    return { total: items.length, all: items.length, page_size: 30, items };
+  }
 
   // PEI
   if (pathOnly === "/api/pei") return demoPeiList();

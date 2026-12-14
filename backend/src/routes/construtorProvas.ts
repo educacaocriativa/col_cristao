@@ -2,7 +2,9 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { MAX_QUESTIONS, cleanQuestion, questionProblem, questionSchema } from '../utils/examQuestions';
+import { MAX_QUESTIONS, QUESTION_KINDS, cleanQuestion, questionProblem, questionSchema } from '../utils/examQuestions';
+import { DIFFICULTIES, generateExamQuestions } from '../utils/examGenerator';
+import { GenerationError } from '../utils/questionGenerator';
 
 // Construtor de provas (fase 1): o professor monta a prova em papel, questão por
 // questão, e imprime a versão do aluno e a do professor (com gabarito).
@@ -131,7 +133,13 @@ router.get('/opcoes', route(async (req, res) => {
   if (!schoolId) { res.json({ subjects: [], grades: [], classes: [] }); return; }
   const subjects = await query(
     `SELECT id, name FROM subjects WHERE school_id = $1 AND active IS NOT FALSE ORDER BY name`, [schoolId]);
-  const grades = await query(`SELECT id, name, max_alternatives FROM grade_levels ORDER BY order_index, name`);
+  // Anos padrão + os anos das turmas desta unidade (anos criados para outras
+  // unidades, como "1° ano" ou "Kids", não aparecem e não confundem a escolha).
+  const grades = await query(
+    `SELECT id, name, max_alternatives FROM grade_levels
+      WHERE segment <> 'custom' OR name ~ '^Infantil (II|III|IV|V)$'
+         OR id IN (SELECT grade_level_id FROM classes WHERE school_id = $1 AND active IS NOT FALSE)
+      ORDER BY order_index, name`, [schoolId]);
   const params: unknown[] = [schoolId];
   let extra = '';
   if (user.role === 'professor') { params.push(user.id); extra = ` AND c.id IN ${TEACHER_CLASSES('$2')}`; }
@@ -174,6 +182,81 @@ router.post('/', route(async (req, res) => {
      VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
     [user.schoolId, user.id, h.title, h.subject_id, h.grade_level_id, h.class_id, h.exam_date, h.instructions]);
   res.status(201).json({ id: r.rows[0].id });
+}));
+
+// ── POST /gerar — questões com IA para uma prova ─────────────
+// Não grava nada: devolve as questões para o professor escolher quais inserir.
+const AI_LIMIT_PER_HOUR = 30;
+const aiUsage = new Map<string, number[]>(); // userId → horários das gerações (memória)
+const SEGMENT_LABEL: Record<string, string> = {
+  infantil: 'Educação Infantil', fundamental_i: 'Ensino Fundamental I', fundamental_ii: 'Ensino Fundamental II', medio: 'Ensino Médio',
+};
+const optText = (max: number, label: string) =>
+  z.string().trim().max(max, `${label}: no máximo ${max} caracteres.`).optional().default('');
+const genSchema = z.object({
+  exam_id: z.uuid({ error: 'Prova inválida.' }),
+  theme: z.string({ error: 'Informe o tema.' }).trim().min(3, 'Descreva o tema (pelo menos 3 letras).').max(500, 'O tema aceita no máximo 500 caracteres.'),
+  quantity: z.number({ error: 'Escolha a quantidade.' }).int().min(1, 'Escolha de 1 a 10 questões.').max(10, 'Escolha de 1 a 10 questões.'),
+  kinds: z.array(z.enum(QUESTION_KINDS, { error: 'Tipo de questão inválido.' }), { error: 'Selecione pelo menos um tipo de questão.' }).min(1, 'Selecione pelo menos um tipo de questão.').max(6),
+  difficulty: z.enum(DIFFICULTIES, { error: 'Dificuldade inválida.' }).optional().default('mista'),
+  content: optText(2000, 'Conteúdo'),
+  objective: optText(1000, 'Objetivo pedagógico'),
+  support_text: optText(6000, 'Texto de apoio'),
+  instructions: optText(1000, 'Orientações adicionais'),
+  bncc: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4,15}$/, 'Código BNCC inválido.')).max(10, 'No máximo 10 habilidades da BNCC.').optional().default([]),
+  christian_worldview: z.boolean().optional().default(false),
+  neurodiversity: z.boolean().optional().default(false),
+});
+
+router.post('/gerar', route(async (req, res) => {
+  const user = req.user!;
+  const v = parse(genSchema, req.body);
+  const params: unknown[] = [v.exam_id];
+  const r = await query(
+    `SELECT s.name AS subject_name, g.name AS grade_name, g.segment, g.max_alternatives
+       FROM school_exams e JOIN subjects s ON s.id = e.subject_id JOIN grade_levels g ON g.id = e.grade_level_id
+      WHERE e.id = $1 AND ${examScope(user, params)}`, params);
+  const info = r.rows[0];
+  if (!info) throw new HttpError(404, 'Prova não encontrada.');
+
+  // Limite por pessoa, para controlar o custo.
+  const now = Date.now();
+  const recent = (aiUsage.get(user.id) ?? []).filter((t) => now - t < 3600_000);
+  if (recent.length >= AI_LIMIT_PER_HOUR) {
+    throw new HttpError(429, `Você já gerou ${AI_LIMIT_PER_HOUR} vezes na última hora. Tente de novo mais tarde.`);
+  }
+
+  const codes = [...new Set(v.bncc)];
+  const chosen = codes.length
+    ? await query('SELECT DISTINCT ON (code) code, description FROM bncc_skills WHERE code = ANY($1)', [codes])
+    : { rows: [] as { code: string; description: string }[] };
+  const described = new Map(chosen.rows.map((x) => [x.code, x.description]));
+  const hints = codes.length ? { rows: [] } : await query(
+    `SELECT code, description FROM bncc_skills
+      WHERE grade_level ILIKE $1 AND (LOWER(subject_area) = LOWER($2) OR LOWER(component) = LOWER($2))
+      ORDER BY code LIMIT 60`, [info.grade_name, info.subject_name]);
+
+  recent.push(now);
+  aiUsage.set(user.id, recent);
+  try {
+    const out = await generateExamQuestions({
+      subjectName: info.subject_name,
+      gradeName: info.grade_name,
+      segment: SEGMENT_LABEL[info.segment as string] ?? null,
+      theme: v.theme, quantity: v.quantity, kinds: v.kinds, difficulty: v.difficulty,
+      content: v.content, objective: v.objective, supportText: v.support_text, instructions: v.instructions,
+      alternativesCount: Math.min(5, Math.max(3, Number(info.max_alternatives) || 4)),
+      christianWorldview: v.christian_worldview, neurodiversity: v.neurodiversity,
+      chosenSkills: codes.map((code) => ({ code, description: described.get(code) ?? null })),
+      bnccHints: hints.rows as { code: string; description: string }[],
+    });
+    // O texto de apoio do professor vai junto na primeira questão gerada.
+    if (v.support_text && out.questions[0]) out.questions[0].support_text = v.support_text;
+    res.json(out);
+  } catch (err) {
+    if (err instanceof GenerationError) throw new HttpError(err.status, err.message);
+    throw err;
+  }
 }));
 
 // ── GET /:id ─────────────────────────────────────────────────

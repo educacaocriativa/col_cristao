@@ -3,7 +3,7 @@ import { getDemoMockFor } from './demoMocks';
 import { notify } from "@/app/_lib/notify";
 import type { PeiDetail, PeiList } from './pei';
 import type { AdaptedCatalog, AdaptedCollection, AdaptedInactive, AdaptedSchool } from './materiaisAdaptados';
-import type { ExamDetail, ExamHeader, ExamListRow, ExamOptions, ExamQuestion } from './construtorProvas';
+import type { BankFilters, BankPage, ExamDetail, ExamHeader, ExamListRow, ExamOptions, ExamQuestion, GenRequest, GenResult } from './construtorProvas';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -581,4 +581,16 @@ export const construtorProvasApi = {
     api.put<{ version: number; updated_at: string }>(`${CP}/${id}`, body),
   duplicate: (id: string) => api.post<{ id: string }>(`${CP}/${id}/duplicar`, {}),
   remove: (id: string) => api.delete(`${CP}/${id}`),
+  generate: (body: GenRequest) => api.post<GenResult>(`${CP}/gerar`, body),
+};
+
+// Banco de questões da unidade (construtor de provas)
+const BQ = '/api/banco-questoes';
+export const bancoQuestoesApi = {
+  list: (f: BankFilters) => api.get<BankPage>(`${BQ}${toQuery(f as Record<string, string>)}`),
+  save: (body: { subject_id: string; grade_level_id: string; question: ExamQuestion; source_exam_id?: string | null }) =>
+    api.post<{ id: string; updated: boolean }>(BQ, body),
+  update: (id: string, body: { subject_id: string; grade_level_id: string; question: ExamQuestion }) => api.put(`${BQ}/${id}`, body),
+  remove: (id: string) => api.delete(`${BQ}/${id}`),
+  used: (ids: string[]) => api.post(`${BQ}/usos`, { ids }),
 };

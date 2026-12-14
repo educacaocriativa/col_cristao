@@ -10,6 +10,9 @@ export const QUESTION_KINDS = [
 
 export const MAX_QUESTIONS = 100;
 
+/** Taxonomia de Bloom revisada (mesmos rótulos do SuperPro). */
+export const BLOOM_LEVELS = ['Lembrar', 'Entender', 'Aplicar', 'Analisar', 'Avaliar', 'Criar'] as const;
+
 const str = (max: number, label: string) =>
   z.string({ error: `${label}: texto inválido.` }).trim().max(max, `${label}: no máximo ${max} caracteres.`);
 const opt = (max: number, label: string) => str(max, label).optional().default('');
@@ -38,6 +41,7 @@ export const questionSchema = z.object({
   response_lines: z.number({ error: 'Linhas: use um número.' }).int('Linhas: use um número inteiro.').min(0).max(40, 'No máximo 40 linhas.').optional().default(3),
   response_lines_blank: z.boolean({ error: 'Estilo do espaço inválido.' }).optional().default(false),
   justification: opt(3000, 'Gabarito comentado'),
+  bloom: z.enum(['', ...BLOOM_LEVELS], { error: 'Nível de Bloom inválido.' }).optional().default(''),
   skill_references: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4,15}$/, 'Código BNCC inválido.')).max(5, 'No máximo 5 habilidades BNCC.').optional().default([]),
 });
 export type ExamQuestion = z.infer<typeof questionSchema>;

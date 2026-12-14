@@ -18,8 +18,12 @@ export type ExamQuestion = {
   response_lines: number;
   response_lines_blank: boolean;
   justification: string;
+  bloom: BloomLevel | "";
   skill_references: string[];
 };
+
+export const BLOOM_LEVELS = ["Lembrar", "Entender", "Aplicar", "Analisar", "Avaliar", "Criar"] as const;
+export type BloomLevel = (typeof BLOOM_LEVELS)[number];
 
 export type ExamHeader = {
   title: string;
@@ -82,6 +86,46 @@ export const KIND_ICON: Record<QuestionKind, string> = {
   multiple_choice: "🔘", true_false: "✅", short_answer: "✏️", discursive: "📝", complete: "🧩", multiple_questions: "🔢",
 };
 
+// ── Banco de questões da unidade ─────────────────────────────
+export type BankItem = {
+  id: string;
+  subject_id: string;
+  subject_name: string;
+  grade_level_id: string;
+  grade_name: string;
+  question: ExamQuestion;
+  usage_count: number;
+  creator_name: string | null;
+  school_name: string;
+  created_at: string;
+  updated_at: string;
+  source_exam_id: string | null;
+  can_edit: boolean;
+  mine: boolean;
+};
+export type BankPage = { total: number; all: number; page_size: number; items: BankItem[] };
+export type BankFilters = { q?: string; subject_id?: string; grade_level_id?: string; kind?: string; bncc?: string; mine?: string; offset?: string };
+
+// ── Geração com IA ───────────────────────────────────────────
+export const DIFFICULTY_OPTS = [
+  { value: "mista", label: "Mista" }, { value: "facil", label: "Fácil" }, { value: "media", label: "Média" }, { value: "dificil", label: "Difícil" },
+] as const;
+export type GenRequest = {
+  exam_id: string;
+  theme: string;
+  quantity: number;
+  kinds: QuestionKind[];
+  difficulty: (typeof DIFFICULTY_OPTS)[number]["value"];
+  content: string;
+  objective: string;
+  support_text: string;
+  instructions: string;
+  bncc: string[];
+  christian_worldview: boolean;
+  neurodiversity: boolean;
+};
+export type GenResult = { questions: ExamQuestion[]; warnings: string[] };
+
 export const LIMITS = {
   prompt: 4000, support: 6000, alternative: 1000, alternatives: 8, tf: 10, sub: 12, subText: 1200, subAnswer: 2000,
   complete: 4000, hidden: 20, hiddenWord: 80, answer: 3000, lines: 40, bncc: 5, questions: 100,
@@ -109,6 +153,7 @@ export function newQuestion(kind: QuestionKind, alternatives = 4): ExamQuestion 
     response_lines: kind === "discursive" ? 5 : 3,
     response_lines_blank: false,
     justification: "",
+    bloom: "",
     skill_references: [],
   };
 }

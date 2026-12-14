@@ -71,13 +71,16 @@ export default function ExamList({ basePath }: { basePath: string }) {
           <h1>Construtor de provas</h1>
           <p>
             Monte a prova questão por questão (múltipla escolha, V ou F, resposta curta, discursiva, completar e
-            múltiplas perguntas) e imprima a folha do aluno e o gabarito do professor.
+            múltiplas perguntas), gere questões com IA ou use o banco da escola, e imprima a folha do aluno e o gabarito.
           </p>
         </div>
-        <button type="button" className="pei-btn pei-btn-primary" onClick={() => setCreating(true)} disabled={isSuper}
-          title={isSuper ? "Para criar uma prova, entre como alguém da unidade." : undefined}>
-          + Nova prova
-        </button>
+        <div className="prv-acts">
+          <Link href={`${basePath}/banco`} className="pei-btn">📚 Banco de questões</Link>
+          <button type="button" className="pei-btn pei-btn-primary" onClick={() => setCreating(true)} disabled={isSuper}
+            title={isSuper ? "Para criar uma prova, entre como alguém da unidade." : undefined}>
+            + Nova prova
+          </button>
+        </div>
       </div>
       {isSuper && <div className="prv-msg">Você vê as provas de todas as unidades. Para criar uma, use &quot;Entrar como&quot; em Unidades.</div>}
 

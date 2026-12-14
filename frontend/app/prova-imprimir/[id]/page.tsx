@@ -153,10 +153,12 @@ function Question({ q, n, gab }: { q: ExamQuestion; n: number; gab: boolean }) {
       )}
       {gab && q.kind === "complete" && q.expected_answer.trim() && <p className="ans pre">{q.expected_answer}</p>}
 
-      {gab && (q.justification.trim() || q.skill_references.length > 0) && (
+      {gab && (q.justification.trim() || q.skill_references.length > 0 || q.bloom) && (
         <div className="coment">
           {q.justification.trim() && <p className="pre"><b>Gabarito comentado:</b> {q.justification}</p>}
-          {q.skill_references.length > 0 && <p className="bncc">BNCC: {q.skill_references.join(", ")}</p>}
+          {(q.skill_references.length > 0 || q.bloom) && (
+            <p className="bncc">{[q.skill_references.length ? `BNCC: ${q.skill_references.join(", ")}` : "", q.bloom ? `Bloom: ${q.bloom}` : ""].filter(Boolean).join(" · ")}</p>
+          )}
         </div>
       )}
     </li>

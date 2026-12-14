@@ -1,6 +1,7 @@
 "use client";
 
 import { LIMITS, type ExamHeader, type ExamOptions } from "../../../_lib/construtorProvas";
+import { useStoredUser } from "../../../_lib/useStoredUser";
 
 /**
  * Campos do cabeçalho da prova (título, componente, ano, turma, data e, no
@@ -8,20 +9,25 @@ import { LIMITS, type ExamHeader, type ExamOptions } from "../../../_lib/constru
  * turma que não é dele.
  */
 export default function HeaderFields({
-  value, options, onChange, withInstructions = false, idPrefix,
+  value, options, onChange, withInstructions = false, idPrefix, currentGradeName,
 }: {
   value: ExamHeader;
   options: ExamOptions;
   onChange: (patch: Partial<ExamHeader>) => void;
   withInstructions?: boolean;
   idPrefix: string;
+  /** Nome do ano já salvo na prova (pode não estar mais na lista). */
+  currentGradeName?: string;
 }) {
+  const { user } = useStoredUser();
   const classes = value.grade_level_id
     ? options.classes.filter((c) => c.grade_level_id === value.grade_level_id)
     : options.classes;
   // Prova antiga pode apontar para componente/turma que saiu da lista: mantém visível.
   const subjectMissing = value.subject_id && !options.subjects.some((s) => s.id === value.subject_id);
   const classMissing = value.class_id && !options.classes.some((c) => c.id === value.class_id);
+  const gradeMissing = value.grade_level_id && !options.grades.some((g) => g.id === value.grade_level_id);
+  const noClasses = !!value.grade_level_id && classes.length === 0 && !classMissing;
   const id = (k: string) => `${idPrefix}-${k}`;
 
   return (
@@ -48,6 +54,7 @@ export default function HeaderFields({
             onChange({ grade_level_id: g, class_id: keep ? value.class_id : null });
           }}>
             <option value="">Escolha…</option>
+            {gradeMissing && <option value={value.grade_level_id}>{currentGradeName ?? "(ano atual)"}</option>}
             {options.grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
           </select>
         </div>
@@ -61,6 +68,11 @@ export default function HeaderFields({
             {classMissing && <option value={value.class_id!}>(turma atual)</option>}
             {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
+          {noClasses && (
+            <p className="pei-hint2" role="status">
+              {user?.role === "professor" ? "Nenhuma turma sua neste ano." : "Nenhuma turma da unidade neste ano."}
+            </p>
+          )}
         </div>
         <div className="pei-fgrp">
           <label className="pei-fl" htmlFor={id("date")}>Data <span style={{ fontWeight: 400 }}>(opcional)</span></label>
