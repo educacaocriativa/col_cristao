@@ -23,7 +23,7 @@ export default function ExamList({ basePath }: { basePath: string }) {
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [busca, setBusca] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<false | "blank" | "import">(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [statusF, setStatusF] = useState<ExamStatus | "">("");
   const [cfg, setCfg] = useState<{ approval_required: boolean; can_edit: boolean } | null>(null);
@@ -104,7 +104,11 @@ export default function ExamList({ basePath }: { basePath: string }) {
         </div>
         <div className="prv-acts">
           <Link href={`${basePath}/banco`} className="pei-btn">📚 Banco de questões</Link>
-          <button type="button" className="pei-btn pei-btn-primary" onClick={() => setCreating(true)} disabled={isSuper}
+          <button type="button" className="pei-btn" onClick={() => setCreating("import")} disabled={isSuper}
+            title={isSuper ? "Para criar uma prova, entre como alguém da unidade." : "Crie a prova a partir das fotos ou do PDF de uma prova impressa"}>
+            📷 Importar prova
+          </button>
+          <button type="button" className="pei-btn pei-btn-primary" onClick={() => setCreating("blank")} disabled={isSuper}
             title={isSuper ? "Para criar uma prova, entre como alguém da unidade." : undefined}>
             + Nova prova
           </button>
@@ -153,7 +157,12 @@ export default function ExamList({ basePath }: { basePath: string }) {
           <div className="ic">📝</div>
           <h2>Nenhuma prova ainda</h2>
           <p>Crie a primeira prova: escolha o componente e o ano, depois vá adicionando as questões.</p>
-          {!isSuper && <button type="button" className="pei-btn pei-btn-primary" onClick={() => setCreating(true)}>+ Nova prova</button>}
+          {!isSuper && (
+            <div className="prv-acts" style={{ justifyContent: "center" }}>
+              <button type="button" className="pei-btn" onClick={() => setCreating("import")}>📷 Importar prova</button>
+              <button type="button" className="pei-btn pei-btn-primary" onClick={() => setCreating("blank")}>+ Nova prova</button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="pei-tbl">
@@ -217,12 +226,13 @@ export default function ExamList({ basePath }: { basePath: string }) {
         </div>
       )}
 
-      {creating && <NewExamModal onClose={() => setCreating(false)} onCreated={(id) => router.push(`${basePath}/${id}`)} />}
+      {creating && <NewExamModal importing={creating === "import"} onClose={() => setCreating(false)}
+        onCreated={(id) => router.push(`${basePath}/${id}${creating === "import" ? "?importar=1" : ""}`)} />}
     </div>
   );
 }
 
-function NewExamModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+function NewExamModal({ onClose, onCreated, importing }: { onClose: () => void; onCreated: (id: string) => void; importing?: boolean }) {
   const [options, setOptions] = useState<ExamOptions | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [form, setForm] = useState<ExamHeader>(EMPTY);
@@ -264,8 +274,8 @@ function NewExamModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
         <div className="pei-mh">
           <div>
             <p className="kk">Construtor de provas</p>
-            <h2 id="prv-new-t">Nova prova</h2>
-            <p>Depois de criar, você adiciona as questões.</p>
+            <h2 id="prv-new-t">{importing ? "Importar prova" : "Nova prova"}</h2>
+            <p>{importing ? "Preencha o cabeçalho; em seguida você envia as fotos ou o PDF da prova." : "Depois de criar, você adiciona as questões."}</p>
           </div>
           <button type="button" className="x" onClick={onClose} aria-label="Fechar">×</button>
         </div>
@@ -282,7 +292,7 @@ function NewExamModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
           <span className="note">* obrigatório</span>
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="pei-btn" onClick={onClose} disabled={saving}>Cancelar</button>
-            <button type="submit" className="pei-btn pei-btn-primary" disabled={saving || !options}>{saving ? "Criando…" : "Criar e abrir"}</button>
+            <button type="submit" className="pei-btn pei-btn-primary" disabled={saving || !options}>{saving ? "Criando…" : importing ? "Criar e importar" : "Criar e abrir"}</button>
           </div>
         </div>
       </form>

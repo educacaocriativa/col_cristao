@@ -27,8 +27,8 @@ const DIFF_PT: Record<(typeof DIFFICULTIES)[number], string> = {
   facil: 'fácil', media: 'média', dificil: 'difícil', mista: 'misture fácil, média e difícil',
 };
 
-const Generated = z.object({
-  questions: z.array(z.object({
+/** Uma questão no formato que a IA devolve (reaproveitado pela importação). */
+export const GeneratedQuestion = z.object({
     kind: z.enum(QUESTION_KINDS),
     prompt: z.string().describe('Enunciado, como o aluno vai ler'),
     support_text: z.string().describe('Texto-base / situação-problema, ou ""'),
@@ -44,7 +44,9 @@ const Generated = z.object({
     justification: z.string().describe('Gabarito comentado: por que a resposta está certa'),
     bloom: z.enum(BLOOM_LEVELS),
     skill_references: z.array(z.string()).describe('Códigos BNCC (0 a 3)'),
-  })),
+});
+const Generated = z.object({
+  questions: z.array(GeneratedQuestion),
   warnings: z.array(z.string()).describe('Avisos para o professor revisar, ou []'),
 });
 
@@ -150,7 +152,7 @@ export function sanitizeGenerated(
       const alts = q.alternatives.map((a) => ({ text: cut(a.text.replace(LETTER_PREFIX, ''), 1000), correct: !!a.correct })).filter((a) => a.text);
       ok = alts.length >= 2 && alts.length <= 8 && alts.filter((a) => a.correct).length === 1;
       base.alternatives = alts;
-      if (ok && alts.length !== r.alternativesCount) notes.push(`Uma questão de múltipla escolha veio com ${alts.length} alternativas.`);
+      if (ok && r.alternativesCount && alts.length !== r.alternativesCount) notes.push(`Uma questão de múltipla escolha veio com ${alts.length} alternativas.`);
     } else if (q.kind === 'true_false') {
       base.true_false_items = q.true_false_items.map((t) => ({ text: cut(t.text, 1000), value: t.value })).filter((t) => t.text).slice(0, 10);
       ok = base.true_false_items.length >= 2;

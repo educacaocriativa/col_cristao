@@ -3,7 +3,7 @@ import { getDemoMockFor } from './demoMocks';
 import { notify } from "@/app/_lib/notify";
 import type { PeiDetail, PeiList } from './pei';
 import type { AdaptedCatalog, AdaptedCollection, AdaptedInactive, AdaptedSchool } from './materiaisAdaptados';
-import type { AdaptStudent, BankFilters, BankPage, ExamDetail, ExamPackage, ExamHeader, ExamListRow, ExamOptions, ExamQuestion, GenRequest, GenResult } from './construtorProvas';
+import type { AdaptStudent, BankFilters, BankPage, ExamDetail, ExamPackage, ExamHeader, ExamListRow, ExamOptions, ExamQuestion, GenRequest, GenResult, ImportResult } from './construtorProvas';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -582,6 +582,12 @@ export const construtorProvasApi = {
   duplicate: (id: string) => api.post<{ id: string }>(`${CP}/${id}/duplicar`, {}),
   remove: (id: string) => api.delete(`${CP}/${id}`),
   generate: (body: GenRequest) => api.post<GenResult>(`${CP}/gerar`, body),
+  /** Lê a prova (fotos ou um PDF) com a IA; nada é guardado. */
+  importFiles: async (id: string, files: Blob[], names: string[]) => {
+    const form = new FormData();
+    files.forEach((f, i) => form.append('arquivos', f, names[i]));
+    return (await fileFetch(`${CP}/${id}/importar`, { method: 'POST', body: form })).json() as Promise<ImportResult>;
+  },
   /** Prova para imprimir (a adaptada só sai depois de revisada). */
   printable: (id: string) => api.get<ExamDetail>(`${CP}/${id}/impressao`),
   adaptations: (id: string) => api.get<{ students: AdaptStudent[] }>(`${CP}/${id}/adaptacoes`),

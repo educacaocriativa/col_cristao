@@ -17,6 +17,7 @@ import { QuestionMeta, QuestionSummary } from "./QuestionPreview";
 import AiGenerateModal from "./AiGenerateModal";
 import BankPickerModal from "./BankPickerModal";
 import { AdaptationsSection, AdaptedBanner, ReviewCard } from "./AdaptationPanels";
+import ImportModal from "./ImportModal";
 import ApprovalCard from "./ApprovalCard";
 
 type Editing = { q: ExamQuestion; index: number; isNew: boolean };
@@ -56,6 +57,8 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [imported, setImported] = useState(0); // conta importações (chama a atenção para adaptar)
   const [bankOpen, setBankOpen] = useState(false);
   const [bankBusy, setBankBusy] = useState<string | null>(null);
   const [inBank, setInBank] = useState<Set<string>>(() => new Set());
@@ -73,6 +76,13 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
         setReviewedVersion(e.reviewed_version);
         setRoteiro((e.adaptation?.report.roteiro ?? []).join("\n"));
         setDirty(false); setConflict(false); setSaveError(null); setLoadError(null);
+        // Veio do atalho "📷 Importar prova" da lista: abre a importação uma vez.
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("importar") === "1") {
+          url.searchParams.delete("importar");
+          window.history.replaceState(null, "", url.pathname + url.search);
+          if (!e.is_adapted) setImportOpen(true);
+        }
         return construtorProvasApi.options(e.school_id).then((o) => { if (alive) setOptions(o); });
       })
       .catch((err) => { if (alive) setLoadError(err instanceof Error ? err.message : "Não foi possível carregar a prova."); });
@@ -390,6 +400,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
               <button type="button" className="pei-addbtn" onClick={() => setPicking(true)} disabled={questions.length >= LIMITS.questions}>+ Adicionar questão</button>
               <button type="button" className="pei-addbtn prv-ai" onClick={() => setAiOpen(true)} disabled={questions.length >= LIMITS.questions}>✨ Gerar com IA</button>
               <button type="button" className="pei-addbtn" onClick={() => setBankOpen(true)} disabled={questions.length >= LIMITS.questions}>📚 Banco da escola</button>
+              {!isAdapted && <button type="button" className="pei-addbtn" onClick={() => setImportOpen(true)} disabled={questions.length >= LIMITS.questions}>📷 Importar PDF/foto</button>}
             </div>
           </div>
           </fieldset>
@@ -402,7 +413,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
           roteiro={roteiro} onRoteiro={(t) => { touch(); setRoteiro(t); }} locked={locked}
           onReviewed={(v, at) => { setReviewedVersion(v); setExam((e) => (e ? { ...e, reviewed_version: v, reviewed_at: at, reviewed_by_name: null } : e)); }} />
       ) : (
-        <AdaptationsSection examId={examId} basePath={basePath} hasQuestions={questions.length > 0} locked={locked}
+        <AdaptationsSection examId={examId} basePath={basePath} hasQuestions={questions.length > 0} locked={locked} nudge={imported}
           beforeAdapt={async () => !dirty || (await salvar()) != null} />
       )}
 
@@ -418,6 +429,11 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
       {aiOpen && (
         <AiGenerateModal examId={examId} subjectName={exam.subject_name} gradeName={exam.grade_name}
           room={LIMITS.questions - questions.length} onInsert={(qs) => { insertQuestions(qs); setAiOpen(false); }} onClose={() => setAiOpen(false)} />
+      )}
+      {importOpen && (
+        <ImportModal examId={examId} subjectId={header.subject_id} gradeId={header.grade_level_id} subjectName={exam.subject_name} gradeName={exam.grade_name}
+          room={LIMITS.questions - questions.length} canInsert={!locked}
+          onInsert={(qs) => { insertQuestions(qs); setImported((n) => n + 1); }} onClose={() => setImportOpen(false)} />
       )}
       {bankOpen && options && (
         <BankPickerModal options={options} subjectId={header.subject_id} gradeId={header.grade_level_id}

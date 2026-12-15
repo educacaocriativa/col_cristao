@@ -228,6 +228,9 @@ export type GenRequest = {
   neurodiversity: boolean;
 };
 export type GenResult = { questions: ExamQuestion[]; warnings: string[] };
+/** Importar de PDF/foto: questões lidas pela IA + marcas por questão. */
+export type ImportFlags = { number: string; figure: string; ai_answer: boolean };
+export type ImportResult = { questions: ExamQuestion[]; flags: Record<string, ImportFlags>; warnings: string[] };
 
 export const LIMITS = {
   prompt: 4000, support: 6000, alternative: 1000, alternatives: 8, tf: 10, sub: 12, subText: 1200, subAnswer: 2000,

@@ -17,8 +17,10 @@ const errMsg = (e: unknown, fb: string) => (e instanceof Error ? e.message : fb)
  * tem turma) e gera a versão adaptada de cada um. `beforeAdapt` salva a prova
  * antes, para a IA adaptar o que está na tela.
  */
-export function AdaptationsSection({ examId, basePath, hasQuestions, beforeAdapt, locked }: {
+export function AdaptationsSection({ examId, basePath, hasQuestions, beforeAdapt, locked, nudge }: {
   examId: string;
+  /** Acabou de importar questões: chama a atenção para gerar as versões adaptadas. */
+  nudge?: number;
   /** Prova enviada ou aprovada: não gera nem regera versões. */
   locked?: boolean;
   basePath: string;
@@ -40,6 +42,12 @@ export function AdaptationsSection({ examId, basePath, hasQuestions, beforeAdapt
     return () => { ok = false; };
   }, [examId, reload]);
 
+  const sectionRef = useRef<HTMLElement>(null);
+  const hasStudents = !!students?.length;
+  useEffect(() => {
+    if (nudge && hasStudents) sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [nudge, hasStudents]);
+
   async function gerar(s: AdaptStudent) {
     if (busy) return;
     if (s.adapted_id && !window.confirm(`Gerar de novo a versão de ${s.name}? A versão atual será substituída (as edições feitas nela se perdem) e precisará de nova revisão.`)) return;
@@ -58,7 +66,7 @@ export function AdaptationsSection({ examId, basePath, hasQuestions, beforeAdapt
   }
 
   return (
-    <section className="pei-card" aria-labelledby="prv-adapt-t">
+    <section ref={sectionRef} className={`pei-card${nudge && hasStudents ? " prv-nudge" : ""}`} aria-labelledby="prv-adapt-t">
       <div className="pei-ch">
         <span className="b">🧩</span><h2 id="prv-adapt-t">Provas adaptadas (PEI)</h2>
         <span className="hint">{"// uma versão por aluno, revisada por você"}</span>
@@ -76,6 +84,7 @@ export function AdaptationsSection({ examId, basePath, hasQuestions, beforeAdapt
               A IA reescreve o texto das questões conforme o PEI; o gabarito, os valores e a BNCC vêm da prova original.
               O nome do aluno e os textos do PEI não são enviados à IA. Leva de 30 segundos a 2 minutos por aluno.
             </p>
+            {!!nudge && !locked && <p className="prv-msg" style={{ marginTop: 0, marginBottom: 10 }}>📷 Questões importadas. Confira a prova acima e depois gere a versão adaptada de cada aluno com PEI.</p>}
             {locked && <p className="pei-hint2" style={{ marginTop: 0, marginBottom: 10 }}>🔒 A prova está enviada ou aprovada pela coordenação: as versões adaptadas ficam travadas. Para gerar ou mudar, reabra (ou cancele o envio) primeiro.</p>}
             <ul className="prv-adl">
               {students.map((s) => (

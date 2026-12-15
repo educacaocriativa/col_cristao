@@ -1,9 +1,11 @@
-import { Router, Response } from 'express';
+import { Router, Response, NextFunction } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { MAX_QUESTIONS, QUESTION_KINDS, cleanQuestion, questionProblem, questionSchema } from '../utils/examQuestions';
 import { DIFFICULTIES, generateExamQuestions } from '../utils/examGenerator';
+import { importExamQuestions, type ImportFile } from '../utils/examImport';
 import { GenerationError } from '../utils/questionGenerator';
 import { adaptExam, buildPlan, perfilLabel } from '../utils/examAdaptation';
 import { normalizeConditions, type Condition, type PeiContent } from '../utils/pei';
@@ -16,6 +18,7 @@ import { normalizeConditions, type Condition, type PeiContent } from '../utils/p
 //   - aluno e responsável: nada (a prova não pode vazar antes da aplicação).
 // Excluir: quem criou, a direção da unidade ou o super admin.
 // Fase 4: aprovação da coordenação (a direção liga por unidade) e pacote da turma.
+// Fase 5: importar prova de PDF ou foto (a IA lê; nada é guardado).
 
 const router = Router();
 router.use(authenticate, authorize('super_admin', 'admin', 'pedagogico', 'professor'));
@@ -320,6 +323,69 @@ router.post('/gerar', route(async (req, res) => {
     });
     // O texto de apoio do professor vai junto na primeira questão gerada.
     if (v.support_text && out.questions[0]) out.questions[0].support_text = v.support_text;
+    res.json(out);
+  } catch (err) {
+    if (err instanceof GenerationError) throw new HttpError(err.status, err.message);
+    throw err;
+  }
+}));
+
+// ── Importar de PDF ou foto (fase 5) ─────────────────────────
+// Os arquivos ficam só na memória durante a leitura: nada vai para o disco.
+const IMPORT_MAX_FILES = 10;
+const IMPORT_MAX_MB = 15;
+const importUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: IMPORT_MAX_MB * 1024 * 1024, files: IMPORT_MAX_FILES } });
+function uploadImport(req: AuthRequest, res: Response, next: NextFunction): void {
+  importUpload.array('arquivos', IMPORT_MAX_FILES)(req, res, (err: unknown) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') { res.status(413).json({ message: `Arquivo muito grande. Limite: ${IMPORT_MAX_MB} MB por arquivo.` }); return; }
+    if (err instanceof multer.MulterError && (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE')) { res.status(400).json({ message: `Envie no máximo ${IMPORT_MAX_FILES} fotos por vez.` }); return; }
+    res.status(400).json({ message: 'Não foi possível receber os arquivos.' });
+  });
+}
+/** Tipo pelo conteúdo (não confia na extensão nem no tipo que o navegador diz). */
+function sniff(b: Buffer): ImportFile['mime'] | null {
+  if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  if (b.length > 5 && b.toString('latin1', 0, 5) === '%PDF-') return 'application/pdf';
+  return null;
+}
+const pdfPages = (b: Buffer) => (b.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
+
+// POST /:id/importar — lê a prova (fotos ou um PDF) e devolve as questões para conferir.
+router.post('/:id/importar', uploadImport, route(async (req, res) => {
+  const user = req.user!;
+  const exam = await loadExam(user, req.params.id);
+  if (exam.is_adapted) throw new HttpError(400, 'Importe na prova original; a versão adaptada é gerada a partir dela.');
+  const raw = (req.files ?? []) as Express.Multer.File[];
+  if (!raw.length) throw new HttpError(400, 'Escolha as fotos ou o PDF da prova.');
+  const files: ImportFile[] = [];
+  for (const f of raw) {
+    const mime = sniff(f.buffer);
+    if (!mime) throw new HttpError(400, `"${f.originalname}" não é foto (JPG, PNG, WEBP) nem PDF.`);
+    if (mime !== 'application/pdf' && f.size > 5 * 1024 * 1024) throw new HttpError(413, `A foto "${f.originalname}" passa de 5 MB. Tire a foto de novo ou diminua o tamanho.`);
+    files.push({ mime, data: f.buffer });
+  }
+  const pdfs = files.filter((f) => f.mime === 'application/pdf');
+  if (pdfs.length && files.length > 1) throw new HttpError(400, 'Envie um PDF sozinho, ou só fotos.');
+  if (pdfs.length && pdfPages(pdfs[0].data) > 20) throw new HttpError(400, 'O PDF tem mais de 20 páginas. Envie só as páginas da prova.');
+
+  const now = Date.now();
+  const recent = (aiUsage.get(user.id) ?? []).filter((t) => now - t < 3600_000);
+  if (recent.length >= AI_LIMIT_PER_HOUR) throw new HttpError(429, `Você já usou a IA ${AI_LIMIT_PER_HOUR} vezes na última hora. Tente de novo mais tarde.`);
+  recent.push(now);
+  aiUsage.set(user.id, recent);
+
+  const hints = await query(
+    `SELECT code, description FROM bncc_skills
+      WHERE grade_level ILIKE $1 AND (LOWER(subject_area) = LOWER($2) OR LOWER(component) = LOWER($2))
+      ORDER BY code LIMIT 60`, [exam.grade_name, exam.subject_name]);
+  try {
+    const out = await importExamQuestions({
+      files, subjectName: exam.subject_name, gradeName: exam.grade_name,
+      bnccHints: hints.rows as { code: string; description: string }[],
+    });
     res.json(out);
   } catch (err) {
     if (err instanceof GenerationError) throw new HttpError(err.status, err.message);
