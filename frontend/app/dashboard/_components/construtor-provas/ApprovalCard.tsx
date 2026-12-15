@@ -86,7 +86,7 @@ export default function ApprovalCard({ exam, version, dirty, save, onChanged }: 
           </p>
         )}
 
-        {(st === "draft" || st === "returned") && (
+        {(st === "draft" || st === "returned") && exam.can_flow && (
           <div className="prv-flow-row">
             <input type="text" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} placeholder="Recado para a coordenação (opcional)" aria-label="Recado para a coordenação" />
             <button type="button" className="pei-btn pei-btn-primary" disabled={busy} onClick={() => void enviar()}>
@@ -113,13 +113,13 @@ export default function ApprovalCard({ exam, version, dirty, save, onChanged }: 
             </div>
           </div>
         )}
-        {st === "pending" && !exam.can_approve && (
+        {st === "pending" && !exam.can_approve && exam.can_manage && (
           <div className="prv-flow-row">
             <button type="button" className="pei-btn" disabled={busy}
               onClick={() => void act(() => construtorProvasApi.cancelSubmit(exam.id), "Envio cancelado. A prova voltou para rascunho.")}>Cancelar envio</button>
           </div>
         )}
-        {st === "approved" && (
+        {st === "approved" && exam.can_manage && (
           <div className="prv-flow-row">
             <button type="button" className="pei-btn" disabled={busy}
               onClick={() => {

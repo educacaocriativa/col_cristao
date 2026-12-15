@@ -74,6 +74,10 @@ export type ExamDetail = ExamHeader & {
   base_status: ExamStatus | null;
   base_approved_ok: boolean | null;
   can_approve: boolean;
+  /** Da unidade da prova (pode enviar para aprovação). */
+  can_flow: boolean;
+  /** Pode cancelar o envio ou reabrir: quem criou, a coordenação ou a direção. */
+  can_manage: boolean;
   /** Motivo de não poder imprimir (null = pode). */
   print_block: string | null;
   /** Só a parte da aprovação. */

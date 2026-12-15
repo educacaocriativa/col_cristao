@@ -17,8 +17,10 @@ const errMsg = (e: unknown, fb: string) => (e instanceof Error ? e.message : fb)
  * tem turma) e gera a versão adaptada de cada um. `beforeAdapt` salva a prova
  * antes, para a IA adaptar o que está na tela.
  */
-export function AdaptationsSection({ examId, basePath, hasQuestions, beforeAdapt }: {
+export function AdaptationsSection({ examId, basePath, hasQuestions, beforeAdapt, locked }: {
   examId: string;
+  /** Prova enviada ou aprovada: não gera nem regera versões. */
+  locked?: boolean;
   basePath: string;
   hasQuestions: boolean;
   beforeAdapt: () => Promise<boolean>;
@@ -74,6 +76,7 @@ export function AdaptationsSection({ examId, basePath, hasQuestions, beforeAdapt
               A IA reescreve o texto das questões conforme o PEI; o gabarito, os valores e a BNCC vêm da prova original.
               O nome do aluno e os textos do PEI não são enviados à IA. Leva de 30 segundos a 2 minutos por aluno.
             </p>
+            {locked && <p className="pei-hint2" style={{ marginTop: 0, marginBottom: 10 }}>🔒 A prova está enviada ou aprovada pela coordenação: as versões adaptadas ficam travadas. Para gerar ou mudar, reabra (ou cancele o envio) primeiro.</p>}
             <ul className="prv-adl">
               {students.map((s) => (
                 <li key={s.id}>
@@ -86,11 +89,11 @@ export function AdaptationsSection({ examId, basePath, hasQuestions, beforeAdapt
                     : <span className="prv-chip warn">revisão pendente</span>)}
                   <div className="acts">
                     {s.adapted_id && <Link className="pei-btn" href={`${basePath}/${s.adapted_id}`}>Abrir</Link>}
-                    <button type="button" className="pei-btn pei-btn-primary" disabled={!!busy || !hasQuestions}
+                    {!locked && <button type="button" className="pei-btn pei-btn-primary" disabled={!!busy || !hasQuestions}
                       title={hasQuestions ? undefined : "Adicione questões antes de adaptar."}
                       onClick={() => void gerar(s)}>
                       {busy === s.id ? "Adaptando…" : s.adapted_id ? "Gerar de novo" : "✨ Gerar versão adaptada"}
-                    </button>
+                    </button>}
                   </div>
                 </li>
               ))}
@@ -141,8 +144,10 @@ const same = (a: ExamQuestion | undefined, b: ExamQuestion | null) => !!a && !!b
  * A impressão só libera depois de revisar a versão salva; qualquer edição
  * depois disso pede nova revisão.
  */
-export function ReviewCard({ exam, conflict, onReload, questions, version, reviewedVersion, dirty, saving, save, onRestore, onReviewed, roteiro, onRoteiro }: {
+export function ReviewCard({ exam, conflict, onReload, questions, version, reviewedVersion, dirty, saving, save, onRestore, onReviewed, roteiro, onRoteiro, locked }: {
   exam: ExamDetail;
+  /** Original enviada ou aprovada: a versão adaptada não muda (revisar continua valendo). */
+  locked?: boolean;
   /** A prova mudou em outra tela: não dá para salvar nem revisar até recarregar. */
   conflict: boolean;
   onReload: () => void;
@@ -217,7 +222,7 @@ export function ReviewCard({ exam, conflict, onReload, questions, version, revie
         )}
         <div className="prv-notes">
           <label className="kk" htmlFor="prv-roteiro">Roteiro “O que você vai fazer nesta prova” (sai no topo da folha do aluno)</label>
-          <textarea id="prv-roteiro" className="prv-roteiro" value={roteiro} onChange={(e) => onRoteiro(e.target.value)} rows={Math.min(8, Math.max(3, roteiro.split("\n").length + 1))}
+          <textarea id="prv-roteiro" className="prv-roteiro" value={roteiro} onChange={(e) => onRoteiro(e.target.value)} disabled={locked} rows={Math.min(8, Math.max(3, roteiro.split("\n").length + 1))}
             placeholder={"Um passo por linha. Ex.:\nLeia cada questão com calma.\nResponda uma de cada vez."} />
           <p className="pei-hint2" style={{ marginTop: 4 }}>Um passo por linha, até 8. Deixe em branco para não imprimir o roteiro. Mudou as questões? Confira se o roteiro ainda bate.</p>
         </div>
@@ -236,7 +241,7 @@ export function ReviewCard({ exam, conflict, onReload, questions, version, revie
                     {restored && <span className="prv-chip">igual à original</span>}
                     {!cur && !c.removed && <span className="prv-chip bad">excluída nesta versão</span>}
                     {c.original && !restored && (
-                      <button type="button" className="pei-btn" onClick={() => onRestore(c.original!)}>↺ Restaurar original</button>
+                      <button type="button" className="pei-btn" disabled={locked} onClick={() => onRestore(c.original!)}>↺ Restaurar original</button>
                     )}
                   </div>
                   {c.change && !restored && <p className="why">{c.change}</p>}

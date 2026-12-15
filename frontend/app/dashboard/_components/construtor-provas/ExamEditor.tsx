@@ -48,6 +48,8 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
   const [reviewedVersion, setReviewedVersion] = useState<number | null>(null);
   const [roteiro, setRoteiro] = useState(""); // versão adaptada: um passo por linha
   const changeRef = useRef(0); // contador de alterações locais
+  const savedChangeRef = useRef(0); // contador no último salvamento bem-sucedido
+  const inFlightRef = useRef<Promise<number | null> | null>(null); // salvamento em andamento
 
   const [picking, setPicking] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -88,6 +90,12 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
   const salvar = useCallback(async (opts?: { auto?: boolean }): Promise<number | null> => {
     const auto = opts?.auto === true;
     if (!header) return null;
+    // Um salvamento por vez: dois PUTs com a mesma versão dariam um falso conflito.
+    while (inFlightRef.current) {
+      const prev = await inFlightRef.current;
+      if (auto) return prev;
+      if (prev != null && changeRef.current === savedChangeRef.current) return prev; // já salvou tudo
+    }
     if (conflict) { if (!auto) notify(CONFLICT_MSG, "error"); return null; }
     const roteiroLines = roteiro.split("\n").map((x) => x.trim()).filter(Boolean);
     const problem = headerError(header) ?? questions.map((q, i) => questionProblem(q, i + 1)).find(Boolean)
@@ -95,12 +103,17 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
     if (problem) { if (!auto) notify(problem, "error"); return null; }
     const changeAtStart = changeRef.current;
     setSaving(true);
+    let release!: (v: number | null) => void;
+    inFlightRef.current = new Promise<number | null>((res) => { release = res; });
+    let result: number | null = null;
     try {
       const r = await construtorProvasApi.save(examId, {
         ...header, title: header.title.trim(), version: versionRef.current, questions,
         ...(isAdapted ? { roteiro: roteiroLines } : {}),
       });
       versionRef.current = r.version;
+      savedChangeRef.current = changeAtStart;
+      result = r.version;
       setVersion(r.version);
       setSavedAt(new Date());
       setSaveError(null);
@@ -115,6 +128,8 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
       if (!auto) notify(msg, "error");
       return null;
     } finally {
+      inFlightRef.current = null;
+      release(result);
       setSaving(false);
     }
   }, [header, questions, examId, conflict, roteiro, isAdapted]);
@@ -141,7 +156,9 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
     : exam?.approval_block ?? null;
   const printBlocked = !!printReason;
   /** Enviada ou aprovada: ninguém edita (o fluxo destrava). */
-  const locked = !isAdapted && (exam?.status === "pending" || exam?.status === "approved");
+  const locked = isAdapted
+    ? exam?.base_status === "pending" || exam?.base_status === "approved"
+    : exam?.status === "pending" || exam?.status === "approved";
 
   async function imprimir(gabarito: boolean) {
     if (printReason) { notify(printReason, "error"); return; }
@@ -306,6 +323,7 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
       )}
 
       {exam.is_adapted && <AdaptedBanner exam={exam} basePath={basePath} />}
+      {exam.is_adapted && locked && <div className="prv-msg" role="status">🔒 A prova original está enviada ou aprovada pela coordenação, então esta versão adaptada fica travada para edição. Para mudar, reabra (ou cancele o envio) da prova original.</div>}
       {exam.is_adapted && reviewOk && exam.approval_block && <div className="prv-msg" role="status">🔒 {exam.approval_block}</div>}
       {!isAdapted && (exam.approval_required || exam.status !== "draft") && (
         <ApprovalCard key={`${reload}-${exam.status}`} exam={exam} version={version} dirty={dirty} save={() => salvar()}
@@ -381,10 +399,10 @@ export default function ExamEditor({ examId, basePath }: { examId: string; baseP
       {exam.is_adapted ? (
         <ReviewCard key={reload} exam={exam} conflict={conflict} onReload={() => { setDirty(false); setReload((n) => n + 1); }} questions={questions} version={version} reviewedVersion={reviewedVersion}
           dirty={dirty} saving={saving} save={() => salvar()} onRestore={restoreOriginal}
-          roteiro={roteiro} onRoteiro={(t) => { touch(); setRoteiro(t); }}
+          roteiro={roteiro} onRoteiro={(t) => { touch(); setRoteiro(t); }} locked={locked}
           onReviewed={(v, at) => { setReviewedVersion(v); setExam((e) => (e ? { ...e, reviewed_version: v, reviewed_at: at, reviewed_by_name: null } : e)); }} />
       ) : (
-        <AdaptationsSection examId={examId} basePath={basePath} hasQuestions={questions.length > 0}
+        <AdaptationsSection examId={examId} basePath={basePath} hasQuestions={questions.length > 0} locked={locked}
           beforeAdapt={async () => !dirty || (await salvar()) != null} />
       )}
 

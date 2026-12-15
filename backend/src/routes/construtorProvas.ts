@@ -86,6 +86,8 @@ function examScope(user: User, params: unknown[]): string {
 const isApprover = (user: User, schoolId: string) =>
   (user.role === 'pedagogico' || user.role === 'admin') && !!user.schoolId && user.schoolId === schoolId;
 
+const LOCKED_BASE = (status: string | null | undefined) => status === 'pending' || status === 'approved';
+const ADAPT_LOCKED = 'A prova original está enviada ou aprovada pela coordenação, então as versões adaptadas ficam travadas. Para mudar, reabra (ou cancele o envio) da prova original.';
 const REVIEW_BLOCK = 'Esta prova adaptada ainda não foi revisada. Abra a prova, confira as mudanças e confirme a revisão para liberar a impressão.';
 /**
  * Por que a prova não pode ser impressa agora (null = pode).
@@ -101,8 +103,14 @@ function printBlock(user: User, e: Record<string, any>): string | null {
 /** Só a parte da aprovação (a tela confere a revisão por conta própria). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function approvalBlock(user: User, e: Record<string, any>): string | null {
-  if (!e.approval_required || user.role === 'super_admin' || isApprover(user, e.school_id)) return null;
-  if (e.is_adapted) return !e.base_exam_id || e.base_approved_ok ? null : 'A prova original ainda não foi aprovada pela coordenação. A versão adaptada libera junto com ela.';
+  if (!e.approval_required || user.role === 'super_admin') return null;
+  // Quem aprova imprime para conferir — menos a própria prova (ninguém aprova a própria).
+  const author = e.is_adapted ? e.base_creator_id : e.creator_id;
+  if (isApprover(user, e.school_id) && author !== user.id) return null;
+  if (e.is_adapted) {
+    if (!e.base_exam_id) return 'A prova original desta versão adaptada foi excluída. Com a aprovação da coordenação ligada, ela não pode ser impressa.';
+    return e.base_approved_ok ? null : 'A prova original ainda não foi aprovada pela coordenação. A versão adaptada libera junto com ela.';
+  }
   return e.approved_ok ? null : 'Esta prova ainda não foi aprovada pela coordenação. Envie para aprovação: a impressão libera quando ela for aprovada.';
 }
 
@@ -140,7 +148,7 @@ const SELECT = `
          e.status, e.approved_version, e.status_at, e.status_comment, usb.name AS status_by_name,
          (e.status = 'approved' AND e.approved_version = e.version) AS approved_ok,
          sc.exam_approval_required AS approval_required,
-         be.status AS base_status, (be.status = 'approved' AND be.approved_version = be.version) AS base_approved_ok,
+         be.status AS base_status, be.creator_id AS base_creator_id, (be.status = 'approved' AND be.approved_version = be.version) AS base_approved_ok,
          s.name AS subject_name, g.name AS grade_name, g.max_alternatives, c.full_name AS class_name,
          sc.name AS school_name, u.name AS creator_name, ub.name AS updated_by_name
     FROM school_exams e
@@ -168,6 +176,10 @@ async function loadExam(user: User, id: unknown) {
     ...exam,
     can_delete: canDelete(user, exam),
     can_approve: !exam.is_adapted && isApprover(user, exam.school_id) && exam.creator_id !== user.id,
+    can_flow: !exam.is_adapted && !!user.schoolId && user.schoolId === exam.school_id,
+    /** Cancelar envio / reabrir: quem criou, a coordenação ou a direção. */
+    can_manage: !exam.is_adapted && !!user.schoolId && user.schoolId === exam.school_id
+      && (exam.creator_id === user.id || isApprover(user, exam.school_id)),
     print_block: printBlock(user, exam),
     approval_block: approvalBlock(user, exam),
   };
@@ -375,6 +387,7 @@ router.post('/:id/adaptar', route(async (req, res) => {
   const exam = await loadExam(user, req.params.id);
   if (exam.is_adapted) throw new HttpError(400, 'Esta já é uma versão adaptada. Adapte a partir da prova original.');
   if (!user.schoolId || user.schoolId !== exam.school_id) throw new HttpError(403, 'Para adaptar, entre como alguém da unidade.');
+  if (LOCKED_BASE(exam.status)) throw new HttpError(423, 'A prova está enviada ou aprovada pela coordenação. Para gerar versões adaptadas, reabra (ou cancele o envio) primeiro.');
   const questions = (exam.questions ?? []).map((q: unknown) => questionSchema.parse(q));
   if (!questions.length) throw new HttpError(400, 'A prova ainda não tem questões para adaptar.');
   const semEnunciado = questions.findIndex((q: z.infer<typeof questionSchema>) => !q.prompt);
@@ -399,9 +412,15 @@ router.post('/:id/adaptar', route(async (req, res) => {
   }
   const adaptation = { plan: student.plan, report: out.report, perfil_label: perfilLabel(student.plan.perfil), generated_at: new Date().toISOString() };
   // O título vira o nome do PDF: sem o nome do aluno (circula por WhatsApp/e-mail).
-  const seq = await query('SELECT COUNT(*)::int + 1 AS n FROM school_exams WHERE base_exam_id = $1', [exam.id]);
-  const title = `${exam.title} — versão adaptada ${seq.rows[0].n}`.slice(0, 200);
-  const r = await query(
+  const r = await withTransaction(async (client) => {
+    // Trava a original: duas gerações juntas não pegam o mesmo número.
+    const lock = await client.query('SELECT status FROM school_exams WHERE id = $1 FOR UPDATE', [exam.id]);
+    if (LOCKED_BASE(lock.rows[0]?.status)) throw new HttpError(423, 'A prova foi enviada para aprovação enquanto a versão era gerada. Reabra (ou cancele o envio) para gerar versões adaptadas.');
+    const seq = await client.query(
+      `SELECT COALESCE(MAX(NULLIF(substring(title from 'versão adaptada ([0-9]+)$'), '')::int), 0) + 1 AS n
+         FROM school_exams WHERE base_exam_id = $1`, [exam.id]);
+    const title = `${exam.title} — versão adaptada ${seq.rows[0].n}`.slice(0, 200);
+    return client.query(
     `INSERT INTO school_exams (school_id, creator_id, updated_by, title, subject_id, grade_level_id, class_id, exam_date, instructions,
                                questions, base_exam_id, adapted_for_student_id, adaptation)
      VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12::jsonb)
@@ -412,6 +431,7 @@ router.post('/:id/adaptar', route(async (req, res) => {
      RETURNING id, (xmax <> 0) AS replaced`,
     [exam.school_id, user.id, title, exam.subject_id, exam.grade_level_id, exam.class_id, exam.exam_date, exam.instructions,
       JSON.stringify(out.questions), exam.id, student.id, JSON.stringify(adaptation)]);
+  });
   res.status(201).json({ id: r.rows[0].id, replaced: r.rows[0].replaced });
 }));
 
@@ -510,6 +530,7 @@ router.post('/:id/enviar', route(async (req, res) => {
 router.post('/:id/cancelar-envio', route(async (req, res) => {
   const user = req.user!;
   const exam = await loadForFlow(user, req.params.id);
+  if (exam.creator_id !== user.id && !isApprover(user, exam.school_id)) throw new HttpError(403, 'Só quem criou a prova, a coordenação ou a direção podem cancelar o envio.');
   if (exam.status !== 'pending') throw new HttpError(400, 'A prova não está aguardando aprovação.');
   if (!(await transition(exam.id, ['pending'], 'draft', user.id, 'cancelled'))) throw new HttpError(409, CHANGED);
   res.json({ status: 'draft' });
@@ -545,6 +566,7 @@ router.post('/:id/devolver', route(async (req, res) => {
 router.post('/:id/reabrir', route(async (req, res) => {
   const user = req.user!;
   const exam = await loadForFlow(user, req.params.id);
+  if (exam.creator_id !== user.id && !isApprover(user, exam.school_id)) throw new HttpError(403, 'Só quem criou a prova, a coordenação ou a direção podem reabri-la.');
   if (exam.status !== 'approved') throw new HttpError(400, 'Só uma prova aprovada pode ser reaberta.');
   if (!(await transition(exam.id, ['approved'], 'draft', user.id, 'reopened'))) throw new HttpError(409, CHANGED);
   res.json({ status: 'draft' });
@@ -586,7 +608,7 @@ router.get('/:id/pacote', route(async (req, res) => {
   res.json({
     exam,
     students,
-    adapted: ad.rows.filter((a) => used.has(a.id)).map((a) => ({ ...a, print_block: null, can_delete: false, can_approve: false })),
+    adapted: ad.rows.filter((a) => used.has(a.id)).map((a) => ({ ...a, print_block: null, can_delete: false, can_approve: false, can_flow: false, can_manage: false })),
   });
 }));
 
@@ -615,12 +637,15 @@ router.put('/:id', route(async (req, res) => {
   }
   const saved = await withTransaction(async (client) => {
     const params: unknown[] = [req.params.id];
-    const cur = await client.query(`SELECT e.school_id, e.version, e.subject_id, e.class_id, e.status, (e.adaptation IS NOT NULL) AS has_adaptation FROM school_exams e WHERE e.id = $1 AND ${examScope(user, params)} FOR UPDATE`, params);
+    const cur = await client.query(`SELECT e.school_id, e.version, e.subject_id, e.class_id, e.status, (e.adaptation IS NOT NULL) AS has_adaptation,
+              (SELECT b.status FROM school_exams b WHERE b.id = e.base_exam_id) AS base_status
+         FROM school_exams e WHERE e.id = $1 AND ${examScope(user, params)} FOR UPDATE`, params);
     const exam = cur.rows[0];
     if (!exam) throw new HttpError(404, 'Prova não encontrada.');
     if (exam.version !== v.version) throw new HttpError(409, 'Esta prova foi alterada em outra tela. Recarregue a página para ver a versão atual.');
     if (exam.status === 'pending') throw new HttpError(423, 'Esta prova está aguardando a aprovação da coordenação e não pode ser editada. Cancele o envio para editar.');
     if (exam.status === 'approved') throw new HttpError(423, 'Esta prova já foi aprovada. Clique em "Reabrir para edição" para alterá-la; ela precisará de nova aprovação.');
+    if (LOCKED_BASE(exam.base_status)) throw new HttpError(423, ADAPT_LOCKED);
     await checkHeader(user, exam.school_id, v, exam);
     const r = await client.query(
       `UPDATE school_exams SET title = $2, subject_id = $3, grade_level_id = $4, class_id = $5, exam_date = $6,

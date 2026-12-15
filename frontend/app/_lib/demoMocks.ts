@@ -224,7 +224,7 @@ const DEMO_EXAM = {
   base_exam_id: null, adapted_for_student_id: null, adaptation: null, reviewed_version: null, reviewed_at: null, reviewed_by_name: null,
   is_adapted: false, review_ok: false, student_name: null, base_title: null,
   status: "draft", approved_version: null, status_at: null, status_comment: null, status_by_name: null, approved_ok: false,
-  approval_required: false, base_status: null, base_approved_ok: null, can_approve: false, print_block: null, approval_block: null, events: [],
+  approval_required: false, base_status: null, base_approved_ok: null, can_approve: false, can_flow: false, can_manage: false, print_block: null, approval_block: null, events: [],
 };
 
 // ── Subjects ─────────────────────────────────────────────────
