@@ -5,17 +5,19 @@ type User = NonNullable<AuthRequest['user']>;
 
 /**
  * Filhos de um responsável: alunos cujo e-mail da mãe ou do pai é o e-mail da conta.
- * O vínculo é sempre pelo e-mail cadastrado no perfil do aluno.
+ * O vínculo é sempre pelo e-mail cadastrado no perfil do aluno, e só vale dentro
+ * da unidade do responsável (o e-mail digitado em outra unidade não dá acesso).
  */
-export async function parentChildIds(parentEmail: string | null | undefined): Promise<string[]> {
-  if (!parentEmail) return [];
+export async function parentChildIds(parentEmail: string | null | undefined, schoolId: string | null | undefined): Promise<string[]> {
+  if (!parentEmail || !schoolId) return [];
   const r = await query(
     `SELECT sp.user_id
      FROM student_profiles sp
      JOIN users u ON u.id = sp.user_id AND u.deleted_at IS NULL
-     WHERE LOWER(TRIM(sp.mother_email)) = LOWER(TRIM($1))
-        OR LOWER(TRIM(sp.father_email)) = LOWER(TRIM($1))`,
-    [parentEmail]
+     WHERE u.school_id = $2
+       AND (LOWER(TRIM(sp.mother_email)) = LOWER(TRIM($1))
+         OR LOWER(TRIM(sp.father_email)) = LOWER(TRIM($1)))`,
+    [parentEmail, schoolId]
   );
   return r.rows.map((row) => row.user_id as string);
 }
@@ -28,7 +30,7 @@ export async function canViewStudent(user: User, studentId: string): Promise<boo
     case 'aluno':
       return user.id === studentId;
     case 'pais':
-      return (await parentChildIds(user.email)).includes(studentId);
+      return (await parentChildIds(user.email, user.schoolId)).includes(studentId);
     case 'admin':
     case 'pedagogico': {
       const r = await query(`SELECT 1 FROM users WHERE id = $1 AND role = 'aluno' AND school_id = $2`, [studentId, user.schoolId]);
@@ -65,7 +67,7 @@ async function classesOfStudents(studentIds: string[]): Promise<string[]> {
 /** Turmas que aluno (as próprias) ou responsável (as dos filhos) acompanham. */
 export async function familyClassIds(user: User): Promise<string[]> {
   if (user.role === 'aluno') return classesOfStudents([user.id]);
-  if (user.role === 'pais') return classesOfStudents(await parentChildIds(user.email));
+  if (user.role === 'pais') return classesOfStudents(await parentChildIds(user.email, user.schoolId));
   return [];
 }
 

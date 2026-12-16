@@ -14,7 +14,7 @@ export const DEMO_READONLY_MESSAGE =
 // encerra a sessão. Se era o super admin "acessando como" outra pessoa, volta
 // para a conta do super admin em vez de deslogar.
 let endingSession = false;
-function endInactiveSession(motivo: 'unidade-inativa' | 'conta-inativa'): void {
+function endInactiveSession(motivo: 'unidade-inativa' | 'conta-inativa' | 'sessao-expirada'): void {
   if (typeof window === 'undefined' || endingSession) return;
   endingSession = true;
   if (isImpersonating()) {
@@ -63,6 +63,7 @@ async function apiFetch<T = unknown>(
     const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
     if (res.status === 403 && err.code === 'SCHOOL_INACTIVE') endInactiveSession('unidade-inativa');
     if (res.status === 403 && err.code === 'ACCOUNT_INACTIVE') endInactiveSession('conta-inativa');
+    if (res.status === 401 && err.code === 'TOKEN_INVALID') endInactiveSession('sessao-expirada');
     // Senha inicial/provisória da equipe: só segue depois de trocar
     if (res.status === 403 && err.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined'
         && !window.location.pathname.startsWith('/trocar-senha')) {
@@ -187,6 +188,8 @@ export const atividadesApi = {
     api.put(`/api/atividades/${id}`, body),
   gerarQuestoes: (body: unknown) =>
     api.post('/api/atividades/gerar-questoes', body),
+  iniciar: (id: string) =>
+    api.post(`/api/atividades/${id}/iniciar`, {}) as Promise<{ started_at: string; time_left_seconds: number | null }>,
   submeter: (id: string, body: unknown) =>
     api.post(`/api/atividades/${id}/submeter`, body),
   delete: (id: string) =>
@@ -526,6 +529,7 @@ async function fileFetch(path: string, options: RequestInit = {}): Promise<Respo
     const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
     if (res.status === 403 && err.code === 'SCHOOL_INACTIVE') endInactiveSession('unidade-inativa');
     if (res.status === 403 && err.code === 'ACCOUNT_INACTIVE') endInactiveSession('conta-inativa');
+    if (res.status === 401 && err.code === 'TOKEN_INVALID') endInactiveSession('sessao-expirada');
     throw new Error(err.message || `HTTP ${res.status}`);
   }
   return res;

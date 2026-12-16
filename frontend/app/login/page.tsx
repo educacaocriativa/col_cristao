@@ -46,6 +46,7 @@ export default function LoginPage() {
   const motivoMessage =
     motivo === "unidade-inativa" ? "Sua unidade está desativada. Entre em contato com a direção da rede." :
     motivo === "conta-inativa"   ? "Sua conta está desativada. Entre em contato com a secretaria da sua unidade." :
+    motivo === "sessao-expirada" ? "Sua sessão expirou. Entre de novo." :
     null;
   const [motivoDismissed, setMotivoDismissed] = useState(false);
   const shownError = error ?? (motivoDismissed ? null : motivoMessage);

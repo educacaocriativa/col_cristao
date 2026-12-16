@@ -110,7 +110,7 @@ export const authenticate = async (req: AuthRequest, res: Response, next: NextFu
   try {
     user = verifyToken(authHeader.split(' ')[1]);
   } catch {
-    res.status(401).json({ message: 'Token inválido ou expirado.' });
+    res.status(401).json({ message: 'Sua sessão expirou. Entre de novo.', code: 'TOKEN_INVALID' });
     return;
   }
   await admitUser(user, req, res, next);
@@ -131,7 +131,7 @@ export const authenticateFile = async (req: AuthRequest, res: Response, next: Ne
   try {
     user = verifyToken(token);
   } catch {
-    res.status(401).json({ message: 'Token inválido ou expirado.' });
+    res.status(401).json({ message: 'Sua sessão expirou. Entre de novo.', code: 'TOKEN_INVALID' });
     return;
   }
   await admitUser(user, req, res, next);

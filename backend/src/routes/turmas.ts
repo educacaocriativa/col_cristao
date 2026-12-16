@@ -211,7 +211,11 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
         const classId = classRes.rows[0].id;
 
         // Resolve subject_ids (pelos IDs já prontos ou pelos nomes — cria se não existir)
-        const subjectIds: string[] = Array.isArray(r.subject_ids) ? [...r.subject_ids] : [];
+        // Só disciplinas desta unidade (ids de outra unidade são ignorados)
+        const askedIds = (Array.isArray(r.subject_ids) ? r.subject_ids : []).map(String).filter((s: string) => TURMA_UUID_RE.test(s));
+        const subjectIds: string[] = askedIds.length
+          ? (await query(`SELECT id FROM subjects WHERE id = ANY($1::uuid[]) AND school_id = $2`, [askedIds, userSchoolId])).rows.map((x) => x.id as string)
+          : [];
         if (Array.isArray(r.subject_names)) {
           for (const sn of r.subject_names as string[]) {
             const sid = await resolveSubjectByName(userSchoolId!, sn);
@@ -781,8 +785,10 @@ router.post('/:id/chamada', authorize('professor', 'admin', 'super_admin'), asyn
     const { date, subject_id, records } = req.body;
     const teacherId = req.user!.id;
     if (!(await classAccess(req, id))) return res.status(404).json({ message: 'Turma não encontrada.' });
-    if (subject_id && !(await teachesSubject(req, id, subject_id))) {
-      return res.status(403).json({ message: 'Você não leciona esta disciplina nesta turma.' });
+    if (subject_id) {
+      // A disciplina precisa ser desta turma (e o professor precisa lecioná-la)
+      const problem = TURMA_UUID_RE.test(String(subject_id)) ? await gradeSubjectAllowed(req, id, String(subject_id)) : 'Esta disciplina não é desta turma.';
+      if (problem) return res.status(problem.startsWith('Você') ? 403 : 400).json({ message: problem });
     }
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({ message: 'Data inválida.' });
@@ -966,7 +972,7 @@ router.get('/:id/grade-items', authorize('professor', 'admin', 'pedagogico', 'su
               sub.name AS subject_name, sub.color AS subject_color,
               a.title AS activity_title, a.max_score AS activity_max_score,
               (SELECT COUNT(*)::int FROM activity_results ar WHERE ar.activity_id = gi.activity_id
-                AND ar.status = 'completed') AS completed_count
+                AND ar.status IN ('completed', 'late')) AS completed_count
        FROM grade_items gi
        JOIN subjects sub ON sub.id = gi.subject_id
        LEFT JOIN activities a ON a.id = gi.activity_id
@@ -1023,7 +1029,7 @@ router.get('/:id/activities-for-grading', authorize('professor', 'admin', 'super
       `SELECT a.id, a.title, a.activity_type, a.bimester, a.max_score, a.published,
               sub.name AS subject_name, sub.color AS subject_color,
               COUNT(DISTINCT aq.id)::int AS question_count,
-              COUNT(DISTINCT ar.id) FILTER (WHERE ar.status = 'completed')::int AS completed_count
+              COUNT(DISTINCT ar.id) FILTER (WHERE ar.status IN ('completed', 'late'))::int AS completed_count
        FROM activities a
        JOIN subjects sub ON sub.id = a.subject_id
        LEFT JOIN activity_questions aq ON aq.activity_id = a.id

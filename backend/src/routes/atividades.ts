@@ -7,6 +7,14 @@ import { familyClassIds } from '../utils/access';
 import { generateQuestions, GenerationError } from '../utils/questionGenerator';
 
 const router = Router();
+
+/** Data e hora no horário de Brasília (ex.: "10/03/2026 às 08:00"). */
+function fmtDateTimeBR(d: string | Date): string {
+  const dt = new Date(d);
+  const date = dt.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const time = dt.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+  return `${date} às ${time}`;
+}
 router.use(authenticate);
 
 const ACTIVITY_TYPES = ['atividade', 'prova', 'simulado', 'tarefa', 'leitura'];
@@ -85,12 +93,12 @@ router.get('/', async (req: AuthRequest, res) => {
     if (role === 'aluno') {
       sql = sql.replace('WHERE a.school_id = $1', `
         WHERE a.class_id IN (SELECT class_id FROM class_students WHERE student_id = $1 AND active = true)
-        AND a.published = true`);
+        AND a.published = true AND (a.available_from IS NULL OR a.available_from <= NOW())`);
       params[0] = userId;
     }
     // Responsável: só as expedições publicadas das turmas dos filhos
     if (role === 'pais') {
-      sql = sql.replace('WHERE a.school_id = $1', 'WHERE a.class_id = ANY($1::uuid[]) AND a.published = true');
+      sql = sql.replace('WHERE a.school_id = $1', 'WHERE a.class_id = ANY($1::uuid[]) AND a.published = true AND (a.available_from IS NULL OR a.available_from <= NOW())');
       params[0] = await familyClassIds(req.user!);
     }
 
@@ -169,6 +177,29 @@ router.get('/:id', async (req: AuthRequest, res) => {
       }
     }
 
+    // Aluno e responsável: antes da data de início a expedição não abre
+    if (isFamily && ativ.rows[0].available_from && new Date(ativ.rows[0].available_from) > new Date()) {
+      res.status(403).json({ message: `Esta expedição abre em ${fmtDateTimeBR(ativ.rows[0].available_from)}.` });
+      return;
+    }
+
+    // Aluno: resultado anterior (e, com tempo limite, quando começou)
+    let studentResult: { status: string; final_score: number | null; finished_at: string | null; started_at: string | null } | null = null;
+    if (isStudent) {
+      const sr = await query(
+        `SELECT status, final_score, finished_at, started_at FROM activity_results
+         WHERE activity_id = $1 AND student_id = $2`,
+        [id, userId]
+      );
+      if (sr.rows.length) studentResult = sr.rows[0];
+    }
+    const limitMin = Number(ativ.rows[0].time_limit_minutes) || 0;
+    // Com tempo limite, as questões só saem depois de "Iniciar" (o servidor marca a hora)
+    const hideQuestions = isStudent && limitMin > 0 && !studentResult;
+    const timeLeft = isStudent && limitMin > 0 && studentResult?.status === 'in_progress' && studentResult.started_at
+      ? Math.max(0, Math.round(limitMin * 60 - (Date.now() - new Date(studentResult.started_at).getTime()) / 1000))
+      : null;
+
     // Para o aluno, o gabarito (is_correct e partial_score) nunca sai do servidor
     const questions = await query(
       `SELECT q.id, q.question_type, q.difficulty, q.bloom_level, q.command, q.context,
@@ -194,25 +225,22 @@ router.get('/:id', async (req: AuthRequest, res) => {
       [id, isFamily]
     );
 
-    // For student: get their previous result if any
-    let studentResult = null;
-    if (isStudent) {
-      const sr = await query(
-        `SELECT status, final_score, finished_at FROM activity_results
-         WHERE activity_id = $1 AND student_id = $2`,
-        [id, userId]
-      );
-      if (sr.rows.length) studentResult = sr.rows[0];
-    }
-
     // Para a equipe: quantos alunos já responderam (com respostas, as questões ficam travadas)
     let resultsCount: number | undefined;
     if (!isFamily) {
-      const rc = await query(`SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1`, [id]);
+      const rc = await query(`SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1 AND status IN ('completed', 'late')`, [id]);
       resultsCount = rc.rows[0].n;
     }
 
-    res.json({ ...ativ.rows[0], questions: questions.rows, studentResult, results_count: resultsCount });
+    res.json({
+      ...ativ.rows[0],
+      questions: hideQuestions ? [] : questions.rows,
+      question_count: questions.rows.length,
+      needs_start: hideQuestions,
+      time_left_seconds: timeLeft,
+      studentResult,
+      results_count: resultsCount,
+    });
   } catch (err) {
     console.error('GET /atividades/:id:', err);
     res.status(500).json({ message: 'Erro ao buscar atividade.' });
@@ -384,7 +412,7 @@ async function loadEditableActivity(id: string, user: { role: string; schoolId?:
   if (!UUID_RE.test(id)) throw new HttpError(404, 'Atividade não encontrada.');
   const found = await query(
     `SELECT a.id, a.creator_id, a.school_id, a.class_id, a.subject_id, a.max_score,
-            (SELECT COUNT(*) FROM activity_results r WHERE r.activity_id = a.id)::int AS results
+            (SELECT COUNT(*) FROM activity_results r WHERE r.activity_id = a.id AND r.status IN ('completed', 'late'))::int AS results
      FROM activities a WHERE a.id = $1`,
     [id]
   );
@@ -539,7 +567,7 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
       // Confere de novo dentro da transação: um aluno pode ter respondido agora há pouco
       if (!locked) {
         const r = await db.query(
-          `SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1`, [current.id]
+          `SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1 AND status IN ('completed', 'late')`, [current.id]
         );
         if (r.rows[0].n > 0) {
           throw new HttpError(409, 'Um aluno acabou de responder esta expedição. Recarregue a página e tente de novo.');
@@ -583,21 +611,70 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
   }
 });
 
+// ── POST /api/atividades/:id/iniciar ─────────────────────────
+// Expedição com tempo limite: marca no servidor a hora em que o aluno começou.
+router.post('/:id/iniciar', authorize('aluno'), async (req: AuthRequest, res) => {
+  try {
+    const activityId = String(req.params.id);
+    const { id: studentId } = req.user!;
+    const act = await query(
+      `SELECT id, class_id, available_from, time_limit_minutes FROM activities WHERE id = $1 AND published = true`,
+      [activityId]
+    );
+    const a = act.rows[0];
+    if (!a || !(await studentInActivityClass(studentId, a.class_id))) {
+      res.status(404).json({ message: 'Atividade não disponível.' });
+      return;
+    }
+    if (a.available_from && new Date(a.available_from) > new Date()) {
+      res.status(403).json({ message: `Esta expedição abre em ${fmtDateTimeBR(a.available_from)}.` });
+      return;
+    }
+    await query(
+      `INSERT INTO activity_results (activity_id, student_id, started_at, status)
+       VALUES ($1,$2,NOW(),'in_progress')
+       ON CONFLICT (activity_id, student_id) DO NOTHING`,
+      [activityId, studentId]
+    );
+    const r = await query(`SELECT status, started_at FROM activity_results WHERE activity_id = $1 AND student_id = $2`, [activityId, studentId]);
+    if (r.rows[0].status !== 'in_progress') {
+      res.status(409).json({ message: 'Você já entregou esta expedição.' });
+      return;
+    }
+    const limitMin = Number(a.time_limit_minutes) || 0;
+    const left = limitMin > 0
+      ? Math.max(0, Math.round(limitMin * 60 - (Date.now() - new Date(r.rows[0].started_at).getTime()) / 1000))
+      : null;
+    res.json({ started_at: r.rows[0].started_at, time_left_seconds: left });
+  } catch (err) {
+    console.error('POST /atividades/:id/iniciar:', err);
+    res.status(500).json({ message: 'Erro ao iniciar a expedição.' });
+  }
+});
+
 // ── POST /api/atividades/:id/submeter ────────────────────────
+// Depois do prazo (ou do tempo limite, com 2 min de tolerância) a entrega vale,
+// fica "Atrasada" e não ganha moedas.
+const TIME_LIMIT_GRACE_MS = 2 * 60 * 1000;
 router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) => {
   try {
     const activityId = String(req.params.id);
     const { id: studentId } = req.user!;
-    const { responses, started_at } = req.body;
+    const { responses } = req.body;
     // responses: [{ question_id, alternative_id? }]
 
     const actCheck = await query(
-      `SELECT id, class_id, max_score, coins_reward, title FROM activities WHERE id = $1 AND published = true`,
+      `SELECT id, class_id, max_score, coins_reward, title, available_from, available_until, time_limit_minutes
+       FROM activities WHERE id = $1 AND published = true`,
       [activityId]
     );
     const activity = actCheck.rows[0];
     if (!activity || !(await studentInActivityClass(studentId, activity.class_id))) {
       res.status(404).json({ message: 'Atividade não disponível.' });
+      return;
+    }
+    if (activity.available_from && new Date(activity.available_from) > new Date()) {
+      res.status(403).json({ message: `Esta expedição abre em ${fmtDateTimeBR(activity.available_from)}.` });
       return;
     }
 
@@ -611,17 +688,21 @@ router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) =
       // Trava o resultado do aluno: um envio só, mesmo com cliques simultâneos
       await db.query(
         `INSERT INTO activity_results (activity_id, student_id, started_at, status)
-         VALUES ($1,$2,$3,'in_progress')
+         VALUES ($1,$2,NOW(),'in_progress')
          ON CONFLICT (activity_id, student_id) DO NOTHING`,
-        [activityId, studentId, started_at || new Date()]
-      );
-      const current = await db.query(
-        `SELECT status FROM activity_results WHERE activity_id = $1 AND student_id = $2 FOR UPDATE`,
         [activityId, studentId]
       );
-      if (current.rows[0]?.status === 'completed') {
+      const current = await db.query(
+        `SELECT status, started_at FROM activity_results WHERE activity_id = $1 AND student_id = $2 FOR UPDATE`,
+        [activityId, studentId]
+      );
+      if (current.rows[0]?.status === 'completed' || current.rows[0]?.status === 'late') {
         throw new HttpError(409, 'Você já entregou esta expedição.');
       }
+      const now = Date.now();
+      const limitMin = Number(activity.time_limit_minutes) || 0;
+      const late = (activity.available_until && now > new Date(activity.available_until).getTime())
+        || (limitMin > 0 && now > new Date(current.rows[0].started_at).getTime() + limitMin * 60_000 + TIME_LIMIT_GRACE_MS);
 
       // Todas as questões da atividade contam para o total (as não respondidas valem 0)
       const qs = await db.query(
@@ -671,15 +752,16 @@ router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) =
         : 0;
 
       await db.query(
-        `UPDATE activity_results SET status='completed', finished_at=NOW(), final_score=$1, raw_score=$2
+        `UPDATE activity_results SET status=$5, finished_at=NOW(), final_score=$1, raw_score=$2
          WHERE activity_id=$3 AND student_id=$4`,
-        [finalScore, totalScore, activityId, studentId]
+        [finalScore, totalScore, activityId, studentId, late ? 'late' : 'completed']
       );
 
-      const coinsReward = Number(activity.coins_reward) || 0;
+      // Atrasada: a nota vale, mas sem moedas
+      const coinsReward = late ? 0 : Number(activity.coins_reward) || 0;
       await awardCoins(db, studentId, coinsReward, 'activity', activityId, `Expedição concluída: ${activity.title}`);
 
-      return { finalScore, coinsReward, correctCount, totalQuestions: qs.rows.length };
+      return { finalScore, coinsReward, correctCount, totalQuestions: qs.rows.length, late: !!late };
     });
 
     // Boletim: avaliações ligadas a esta expedição recebem a nota na hora
@@ -691,7 +773,8 @@ router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) =
       coinsAwarded: outcome.coinsReward,
       correctCount: outcome.correctCount,
       totalQuestions: outcome.totalQuestions,
-      message: 'Atividade enviada com sucesso!',
+      late: outcome.late,
+      message: outcome.late ? 'Entregue com atraso: a nota vale, mas sem moedas.' : 'Atividade enviada com sucesso!',
     });
   } catch (err) {
     if (err instanceof HttpError) { res.status(err.status).json({ message: err.message }); return; }
@@ -708,7 +791,7 @@ router.delete('/:id', authorize('professor', 'admin', 'super_admin'), async (req
 
     const usage = await query(
       `SELECT
-         (SELECT COUNT(*) FROM activity_results WHERE activity_id = $1)::int AS results,
+         (SELECT COUNT(*) FROM activity_results WHERE activity_id = $1 AND status IN ('completed', 'late'))::int AS results,
          (SELECT COUNT(*) FROM grade_items WHERE activity_id = $1)::int AS grade_items,
          (SELECT COUNT(*) FROM trail_steps WHERE activity_id = $1)::int AS trail_steps`,
       [id]

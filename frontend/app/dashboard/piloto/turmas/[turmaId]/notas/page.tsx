@@ -312,7 +312,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
 
         // For expedição: scores from autoScores
         const autoScoresForItem = (gradeData?.autoScores ?? []).filter((s) => s.item_id === item.id);
-        const completedStudents = autoScoresForItem.filter((s) => s.activity_status === "completed").length;
+        const completedStudents = autoScoresForItem.filter((s) => s.activity_status === "completed" || s.activity_status === "late").length;
         const scoredCount = isExpedicao
           ? completedStudents
           : students.filter((s) => scoreEdits[item.id]?.[s.id] !== undefined && scoreEdits[item.id]?.[s.id] !== "").length;
@@ -529,7 +529,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                           scoreVal = v !== undefined && v !== "" ? Number(v) : null;
                         } else {
                           const auto = gradeData?.autoScores.find((s) => s.item_id === item.id && s.student_id === st.id);
-                          if (auto?.score != null && auto.activity_status === "completed") {
+                          if (auto?.score != null && (auto.activity_status === "completed" || auto.activity_status === "late")) {
                             const actMax = item.activity_max_score ?? 100;
                             scoreVal = (auto.score / actMax) * item.max_score;
                           }

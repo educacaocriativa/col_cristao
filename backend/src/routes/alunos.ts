@@ -379,7 +379,7 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
 // Para responsáveis: todos os alunos cujo e-mail da mãe/pai é o e-mail da conta
 router.get('/filhos', authorize('pais'), async (req: AuthRequest, res) => {
   try {
-    const ids = await parentChildIds(req.user!.email);
+    const ids = await parentChildIds(req.user!.email, req.user!.schoolId);
     if (!ids.length) { res.json([]); return; }
     const result = await query(
       `SELECT u.id, u.name, u.email, u.profile_code,
@@ -503,6 +503,7 @@ router.get('/:id/atividades', async (req: AuthRequest, res) => {
        WHERE a.class_id IN (
          SELECT class_id FROM class_students WHERE student_id = $1 AND active = true
        ) AND a.published = true
+         AND (a.available_from IS NULL OR a.available_from <= NOW())
        ORDER BY a.available_from DESC NULLS LAST, a.created_at DESC`,
       [targetId]
     );

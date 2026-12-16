@@ -34,7 +34,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
          LEFT JOIN schools s ON u.school_id = s.id
          LEFT JOIN student_profiles sp ON sp.user_id = u.id
         WHERE LOWER(u.email) = $1
-           OR (u.role = 'aluno' AND sp.internal_enrollment = $2)`,
+           OR (u.role = 'aluno' AND UPPER(TRIM(sp.internal_enrollment)) = UPPER(TRIM($2)))`,
       [emailIdentifier, identifier]
     );
 

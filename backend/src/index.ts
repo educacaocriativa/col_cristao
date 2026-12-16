@@ -90,7 +90,7 @@ for (const router of [
   comunicadosRoutes, socialRoutes, diarioRoutes, calendarRoutes, relatoriosRoutes,
   usuariosRoutes, trilhasRoutes, coinsRoutes, lojaRoutes, schoolsRoutes, bnccRoutes,
   subjectsRoutes, scheduleRoutes, booksRoutes, provasRoutes, peiRoutes, materiaisAdaptadosRoutes, construtorProvasRoutes, bancoQuestoesRoutes,
-]) rejectInvalidIds(router);
+]) rejectInvalidIds(router, { allowMe: router === alunosRoutes });
 
 app.get('/api/health', (_, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
