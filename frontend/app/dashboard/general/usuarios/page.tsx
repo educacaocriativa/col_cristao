@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usuariosApi, schoolsApi, impersonateApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import { startImpersonation, ROLE_DASHBOARD, type AuthUser, type UserRole } from "../../../_lib/auth";
 import { notify } from "@/app/_lib/notify";
@@ -52,10 +53,10 @@ export default function UsuariosPage() {
   const schoolRequired = !editingUser && form.role !== "super_admin";
   const canSave = !!form.name.trim() && (!emailRequired || !!form.email.trim()) && (!schoolRequired || !!form.school_id) && !saving;
 
-  const { data: users, loading, refetch } = useQuery<User[]>(
+  const { data: users, loading, refetch, error: usersError } = useQuery<User[]>(
     () => usuariosApi.list() as Promise<User[]>, []
   );
-  const { data: schools } = useQuery<School[]>(
+  const { data: schools, refetch: retrySchools, error: schoolsError } = useQuery<School[]>(
     () => schoolsApi.list() as Promise<School[]>, []
   );
 
@@ -139,6 +140,8 @@ export default function UsuariosPage() {
 
   const activeCount   = (users ?? []).filter((u) => u.active).length;
   const inactiveCount = (users ?? []).filter((u) => !u.active).length;
+
+  if (usersError ?? schoolsError) return <LoadError error={usersError ?? schoolsError} onRetry={() => { if (usersError) refetch(); if (schoolsError) retrySchools(); }} />;
 
   return (
     <div className="p-6 space-y-5">

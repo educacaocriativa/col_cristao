@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { turmasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 
 interface Turma {
   id: string; full_name: string; segment: string;
@@ -37,14 +38,14 @@ export default function ListaChamadaPage() {
   const [selectedTurma, setSelectedTurma] = useState<string>("");
   const [selectedSubject, setSelectedSubject] = useState<string>("");
 
-  const { data: turmas } = useQuery<Turma[]>(
+  const { data: turmas, refetch: retryTurmas, error: turmasError } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>,
     []
   );
 
   const turma = turmas?.find((t) => t.id === selectedTurma);
 
-  const { data: historico, loading: histLoading } = useQuery<Historico>(
+  const { data: historico, loading: histLoading, refetch: retryHistorico, error: historicoError } = useQuery<Historico>(
     selectedTurma
       ? () => (turmasApi as unknown as {
           getChamadaHistorico: (id: string, params?: Record<string,string>) => Promise<Historico>
@@ -99,6 +100,8 @@ export default function ListaChamadaPage() {
 
   const isLoading = histLoading;
   const hasData = students.length > 0 && sessions.length > 0;
+
+  if (turmasError ?? historicoError) return <LoadError error={turmasError ?? historicoError} onRetry={() => { if (turmasError) retryTurmas(); if (historicoError) retryHistorico(); }} />;
 
   return (
     <div className="p-6 space-y-5">

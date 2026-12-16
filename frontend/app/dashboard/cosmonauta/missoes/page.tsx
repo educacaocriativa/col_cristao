@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { trilhasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 
 interface Trail {
   id: string;
@@ -25,7 +26,7 @@ interface SubjectGroup {
 }
 
 export default function MissoesPage() {
-  const { data: trails, loading } = useQuery<Trail[]>(
+  const { data: trails, loading, refetch: retryTrails, error: trailsError } = useQuery<Trail[]>(
     () => trilhasApi.list() as Promise<Trail[]>,
     []
   );
@@ -48,6 +49,8 @@ export default function MissoesPage() {
       });
     }
   }
+
+  if (trailsError) return <LoadError error={trailsError} onRetry={() => { retryTrails(); }} />;
 
   return (
     <div className="p-6">

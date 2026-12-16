@@ -4,6 +4,7 @@ import { useState } from "react";
 import { schoolsApi } from "../../_lib/api";
 import { getStoredUser } from "../../_lib/auth";
 import { useQuery } from "../../_lib/useQuery";
+import LoadError from "./LoadError";
 
 interface School { id: string; name: string; }
 
@@ -14,15 +15,18 @@ interface School { id: string; name: string; }
  */
 export function useSuperSchool() {
   const isSuper = getStoredUser()?.role === "super_admin";
-  const { data: schools } = useQuery<School[]>(isSuper ? () => schoolsApi.list() as Promise<School[]> : null, [isSuper]);
+  const { data: schools, error, refetch } = useQuery<School[]>(isSuper ? () => schoolsApi.list() as Promise<School[]> : null, [isSuper]);
   const [picked, setPicked] = useState("");
   const schoolId = picked || schools?.[0]?.id || "";
   // null = Admin geral ainda sem unidade carregada (não buscar)
   const params: Record<string, string> | undefined | null = !isSuper ? undefined : schoolId ? { school_id: schoolId } : null;
-  return { isSuper, schools: schools ?? [], schoolId, setSchoolId: setPicked, params };
+  return { isSuper, schools: schools ?? [], schoolId, setSchoolId: setPicked, params, error, retry: refetch };
 }
 
-export function SuperSchoolPicker({ schools, value, onChange }: { schools: School[]; value: string; onChange: (id: string) => void }) {
+export function SuperSchoolPicker({ schools, value, onChange, error, onRetry }: {
+  schools: School[]; value: string; onChange: (id: string) => void; error: string | null; onRetry: () => void;
+}) {
+  if (error) return <LoadError compact error={error} onRetry={onRetry} />;
   return (
     <div className="flex items-center gap-3 px-4 py-3 rounded-2xl flex-wrap"
       style={{ background: "rgba(240,192,64,0.06)", border: "1px solid rgba(240,192,64,0.2)" }}>

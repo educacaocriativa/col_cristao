@@ -4,6 +4,7 @@ import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { turmasApi, gradeItemsApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
+import LoadError from "../../../../_components/LoadError";
 import { getInitials, getScoreColor } from "../../../../_lib/dashboardUtils";
 import { notify } from "@/app/_lib/notify";
 
@@ -54,7 +55,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
   const [savingScores, setSavingScores]     = useState<string | null>(null);
   const [expandedItem, setExpandedItem]     = useState<string | null>(null);
 
-  const { data: turma } = useQuery<TurmaBase>(
+  const { data: turma, refetch: retryTurma, error: turmaError } = useQuery<TurmaBase>(
     () => turmasApi.get(turmaId) as Promise<TurmaBase>,
     [turmaId]
   );
@@ -64,7 +65,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
     setSubjectId(turma.subjects[0].subject_id);
   }
 
-  const { data: gradeData, loading, refetch } = useQuery<GradeData>(
+  const { data: gradeData, loading, refetch, error: gradeDataError } = useQuery<GradeData>(
     subjectId
       ? () => gradeItemsApi.list(turmaId, { subject_id: subjectId, bimester: String(activeBimester) }) as Promise<GradeData>
       : null,
@@ -72,7 +73,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
   );
 
   // Activities available for linking (expedition type)
-  const { data: availableActivities } = useQuery<ActivityOption[]>(
+  const { data: availableActivities, refetch: retryAvailableActivities, error: availableActivitiesError } = useQuery<ActivityOption[]>(
     subjectId && showAddItem && itemForm.item_type === "expedicao"
       ? () => gradeItemsApi.activitiesForGrading(turmaId, { subject_id: subjectId }) as Promise<ActivityOption[]>
       : null,
@@ -201,6 +202,8 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
     setEditingItem(null);
     setItemForm({ ...BLANK_ITEM });
   }
+
+  if (turmaError ?? gradeDataError ?? availableActivitiesError) return <LoadError error={turmaError ?? gradeDataError ?? availableActivitiesError} onRetry={() => { if (turmaError) retryTurma(); if (gradeDataError) refetch(); if (availableActivitiesError) retryAvailableActivities(); }} />;
 
   return (
     <div className="p-6 space-y-5">

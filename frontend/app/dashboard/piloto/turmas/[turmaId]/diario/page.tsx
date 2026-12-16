@@ -4,6 +4,7 @@ import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { diarioApi, turmasApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
+import LoadError from "../../../../_components/LoadError";
 import { useHydrated } from "../../../../../_lib/useStoredUser";
 import { notify } from "@/app/_lib/notify";
 
@@ -47,7 +48,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
   const [saving, setSaving]   = useState(false);
   const [saved, setSaved]     = useState(false);
 
-  const { data: turma } = useQuery<TurmaBase>(
+  const { data: turma, refetch: retryTurma, error: turmaError } = useQuery<TurmaBase>(
     () => turmasApi.get(turmaId) as Promise<TurmaBase>,
     [turmaId]
   );
@@ -73,7 +74,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
     }
   }
 
-  const { data: entries, loading, refetch } = useQuery<DiaryEntry[]>(
+  const { data: entries, loading, refetch, error: entriesError } = useQuery<DiaryEntry[]>(
     () => diarioApi.list({ class_id: turmaId }) as Promise<DiaryEntry[]>,
     [turmaId]
   );
@@ -259,6 +260,8 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
   }
 
   // ── LIST VIEW ────────────────────────────────────────────
+  if (turmaError ?? entriesError) return <LoadError error={turmaError ?? entriesError} onRetry={() => { if (turmaError) retryTurma(); if (entriesError) refetch(); }} />;
+
   return (
     <div className="p-6 space-y-5">
       <div>

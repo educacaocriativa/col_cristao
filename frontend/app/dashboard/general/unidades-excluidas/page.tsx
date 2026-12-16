@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { schoolsApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 interface DeletedSchool {
@@ -22,7 +23,7 @@ function formatDate(iso: string) {
 export default function UnidadesExcluidasPage() {
   const [restoring, setRestoring] = useState<string | null>(null);
 
-  const { data: schools, loading, refetch } = useQuery<DeletedSchool[]>(
+  const { data: schools, loading, refetch, error: schoolsError } = useQuery<DeletedSchool[]>(
     () => schoolsApi.listDeleted() as Promise<DeletedSchool[]>, []
   );
 
@@ -38,6 +39,8 @@ export default function UnidadesExcluidasPage() {
       setRestoring(null);
     }
   }
+
+  if (schoolsError) return <LoadError error={schoolsError} onRetry={() => { refetch(); }} />;
 
   return (
     <div className="p-6 space-y-5">

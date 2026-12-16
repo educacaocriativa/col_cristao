@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { trilhasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 interface Trail {
@@ -35,13 +36,13 @@ export default function TrilhasPage() {
     title: "", description: "", subject_id: "", class_id: "", bimester: "",
   });
 
-  const { data: trails, loading, refetch } = useQuery<Trail[]>(
+  const { data: trails, loading, refetch, error: trailsError } = useQuery<Trail[]>(
     () => trilhasApi.list() as Promise<Trail[]>,
     []
   );
 
   // Só turma + disciplina que o professor leciona
-  const { data: opcoesData } = useQuery<Opcao[]>(
+  const { data: opcoesData, refetch: retryOpcoesData, error: opcoesDataError } = useQuery<Opcao[]>(
     () => trilhasApi.opcoes() as Promise<Opcao[]>,
     []
   );
@@ -90,6 +91,8 @@ export default function TrilhasPage() {
     }
     refetch();
   }
+
+  if (trailsError ?? opcoesDataError) return <LoadError error={trailsError ?? opcoesDataError} onRetry={() => { if (trailsError) refetch(); if (opcoesDataError) retryOpcoesData(); }} />;
 
   return (
     <div className="p-6 space-y-5">

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { lojaApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 interface Product {
@@ -35,12 +36,12 @@ export default function AdminLojaPage() {
   const [form, setForm]         = useState({ ...EMPTY_FORM });
   const [busyId, setBusyId]     = useState<string | null>(null);
 
-  const { data: products, loading, refetch } = useQuery<Product[]>(
+  const { data: products, loading, refetch, error: productsError } = useQuery<Product[]>(
     () => lojaApi.list() as Promise<Product[]>,
     []
   );
 
-  const { data: purchases, loading: purchasesLoading, refetch: refetchPurchases } = useQuery<Purchase[]>(
+  const { data: purchases, loading: purchasesLoading, refetch: refetchPurchases, error: purchasesError } = useQuery<Purchase[]>(
     tab === "pedidos" ? () => lojaApi.getAdminCompras() as Promise<Purchase[]> : null,
     [tab]
   );
@@ -130,6 +131,8 @@ ${pur.coins_spent} Estelares voltam para o aluno e o item volta ao estoque.`)) r
   }
 
   const pendingCount = purchases?.filter((p) => p.status === "pending").length ?? 0;
+
+  if (productsError ?? purchasesError) return <LoadError error={productsError ?? purchasesError} onRetry={() => { if (productsError) refetch(); if (purchasesError) refetchPurchases(); }} />;
 
   return (
     <div className="p-6 space-y-6">

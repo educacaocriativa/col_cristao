@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { subjectsApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
 
@@ -34,7 +35,7 @@ export default function DisciplinasPage() {
   const [reactivating,   setReactivating]   = useState<string | null>(null);
   const [showInactive,   setShowInactive]   = useState(false);
 
-  const { data: allSubjects, loading, refetch } = useQuery<Subject[]>(
+  const { data: allSubjects, loading, refetch, error: allSubjectsError } = useQuery<Subject[]>(
     () => subjectsApi.listAll() as Promise<Subject[]>, []
   );
 
@@ -116,6 +117,8 @@ export default function DisciplinasPage() {
       setReactivating(null);
     }
   }
+
+  if (allSubjectsError) return <LoadError error={allSubjectsError} onRetry={() => { refetch(); }} />;
 
   return (
     <div className="p-6 space-y-6">

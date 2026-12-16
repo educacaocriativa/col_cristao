@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { FilhoGate, useFilho } from "../_lib/FilhoContext";
 import { getScoreColor } from "../../_lib/dashboardUtils";
 
@@ -30,7 +31,7 @@ function Badge({ v }: { v: number | null }) {
 export default function ControleNotasPage() {
   const { filho } = useFilho();
 
-  const { data: grades, loading } = useQuery<GradeRow[]>(
+  const { data: grades, loading, refetch: retryGrades, error: gradesError } = useQuery<GradeRow[]>(
     filho ? () => alunosApi.getNotas(filho.id) as Promise<GradeRow[]> : null,
     [filho?.id]
   );
@@ -66,6 +67,8 @@ export default function ControleNotasPage() {
 
 
   if (!filho) return <FilhoGate title="Boletim Escolar" />;
+  if (gradesError) return <LoadError error={gradesError} onRetry={() => { retryGrades(); }} />;
+
   return (
     <div className="p-6 space-y-6">
       <div>

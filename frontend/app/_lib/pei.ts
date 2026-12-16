@@ -103,7 +103,7 @@ export const ETAPA_LABEL: Record<Etapa, string> = {
 
 // ── Diagnóstico ──────────────────────────────────────────────
 export const DIAG_OPTS: { value: Condition; label: string }[] = [
-  { value: "tea1", label: "TEA nível 1 — suporte substancial" },
+  { value: "tea1", label: "TEA nível 1 — necessita de apoio" },
   { value: "tea2", label: "TEA nível 2 — suporte substancial" },
   { value: "tea3", label: "TEA nível 3 — suporte muito substancial" },
   { value: "adhd", label: "TDAH" },

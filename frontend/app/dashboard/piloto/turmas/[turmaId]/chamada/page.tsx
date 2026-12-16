@@ -4,6 +4,7 @@ import { use, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { turmasApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
+import LoadError from "../../../../_components/LoadError";
 import { getInitials, turmaAreaBase } from "../../../../_lib/dashboardUtils";
 import { notify } from "@/app/_lib/notify";
 
@@ -42,7 +43,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   const [showDiaryPrompt, setShowDiaryPrompt] = useState(false);
 
   // Load turma (for subjects list and name)
-  const { data: turma } = useQuery<TurmaBase>(
+  const { data: turma, refetch: retryTurma, error: turmaError } = useQuery<TurmaBase>(
     () => turmasApi.get(turmaId) as Promise<TurmaBase>,
     [turmaId]
   );
@@ -54,7 +55,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   }
 
   // Load chamada whenever date or subjectId changes
-  const { data: chamada, loading: chamadaLoading } = useQuery<AttendanceData>(
+  const { data: chamada, loading: chamadaLoading, refetch: retryChamada, error: chamadaError } = useQuery<AttendanceData>(
     subjectId
       ? () => turmasApi.getChamada(turmaId, { date, subject_id: subjectId }) as Promise<AttendanceData>
       : null,
@@ -131,6 +132,8 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
 
   const activeSubject = turma?.subjects.find((s) => s.subject_id === subjectId);
   const subjectColor = activeSubject?.color || "#f0c040";
+
+  if (turmaError ?? chamadaError) return <LoadError error={turmaError ?? chamadaError} onRetry={() => { if (turmaError) retryTurma(); if (chamadaError) retryChamada(); }} />;
 
   return (
     <div className="p-6 space-y-5">

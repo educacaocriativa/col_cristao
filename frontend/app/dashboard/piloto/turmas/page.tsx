@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { useHydrated } from "../../../_lib/useStoredUser";
 import { turmasApi, scheduleApi } from "../../../_lib/api";
 import { turmaAreaBase } from "../../_lib/dashboardUtils";
@@ -62,11 +63,11 @@ export default function TurmasPage() {
   }
   const [search, setSearch] = useState("");
 
-  const { data, loading } = useQuery<Turma[]>(
+  const { data, loading, refetch: retryData, error: dataError } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>
   );
 
-  const { data: weekSlots, loading: weekLoading } = useQuery<WeekSlot[]>(
+  const { data: weekSlots, loading: weekLoading, refetch: retryWeekSlots, error: weekSlotsError } = useQuery<WeekSlot[]>(
     () => (isTeacher ? scheduleApi.week() : Promise.resolve([])) as Promise<WeekSlot[]>,
     []
   );
@@ -108,6 +109,8 @@ export default function TurmasPage() {
       `${base}/turmas/${slot.class_id}/chamada?date=${date}&subject_id=${slot.subject_id}`
     );
   }
+
+  if (dataError ?? weekSlotsError) return <LoadError error={dataError ?? weekSlotsError} onRetry={() => { if (dataError) retryData(); if (weekSlotsError) retryWeekSlots(); }} />;
 
   return (
     <div className="p-6 space-y-5">

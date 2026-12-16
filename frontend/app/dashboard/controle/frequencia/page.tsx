@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { FilhoGate, useFilho } from "../_lib/FilhoContext";
 
 interface FreqRow {
@@ -19,24 +20,26 @@ interface FreqRow {
 export default function FrequenciaPage() {
   const { filho } = useFilho();
 
-  const { data: freq, loading } = useQuery<FreqRow[]>(
+  const { data: freq, loading, refetch: retryFreq, error: freqError } = useQuery<FreqRow[]>(
     filho ? () => alunosApi.getFrequencia(filho.id) as Promise<FreqRow[]> : null,
     [filho?.id]
   );
 
   const totals = useMemo(() => {
-    if (!freq) return { total: 0, present: 0, just: 0, absences: 0, rate: 100 };
+    if (!freq) return { total: 0, present: 0, just: 0, absences: 0, rate: null };
     const total    = freq.reduce((s, r) => s + Number(r.total), 0);
     const present  = freq.reduce((s, r) => s + Number(r.presencas), 0);
     const just     = freq.reduce((s, r) => s + Number(r.justificadas), 0);
     const absences = freq.reduce((s, r) => s + Number(r.faltas), 0);
     // Falta justificada conta como presença na frequência
-    const rate     = total ? ((present + just) / total) * 100 : 100;
+    const rate     = total ? ((present + just) / total) * 100 : null;
     return { total, present, just, absences, rate };
   }, [freq]);
 
 
   if (!filho) return <FilhoGate title="Frequência" />;
+  if (freqError) return <LoadError error={freqError} onRetry={() => { retryFreq(); }} />;
+
   return (
     <div className="p-6 space-y-6">
       <div>
@@ -49,7 +52,7 @@ export default function FrequenciaPage() {
       {/* Stats */}
       <div className="grid grid-cols-4 gap-3">
         {[
-          { icon: "📊", label: "Freq. Geral",  value: `${totals.rate.toFixed(0)}%`,  color: totals.rate >= 75 ? "#34d399" : "#f87171" },
+          { icon: "📊", label: "Freq. Geral",  value: totals.rate === null ? "—" : `${totals.rate.toFixed(0)}%`, color: totals.rate === null ? "rgba(255,255,255,0.3)" : totals.rate >= 75 ? "#34d399" : "#f87171" },
           { icon: "✅", label: "Presenças",    value: totals.present,                 color: "#34d399" },
           { icon: "❌", label: "Faltas",       value: totals.absences,                color: totals.absences > 5 ? "#f87171" : "#fbbf24" },
           { icon: "📝", label: "Justificadas", value: totals.just,                    color: "#fbbf24" },

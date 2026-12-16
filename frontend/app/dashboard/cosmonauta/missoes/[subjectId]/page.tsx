@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { trilhasApi, coinsApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
+import LoadError from "../../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 interface TrailStep {
@@ -291,13 +292,13 @@ export default function SubjectMissoesPage({ params }: { params: Promise<{ subje
   const [openSingle,  setOpenSingle]    = useState<TrailStep | null>(null);
   const [toast,       setToast]         = useState<number | null>(null);
 
-  const { data: trails, loading } = useQuery<Trail[]>(
+  const { data: trails, loading, refetch: retryTrails, error: trailsError } = useQuery<Trail[]>(
     () => trilhasApi.list() as Promise<Trail[]>, []
   );
   const { data: coinsData, refetch: refetchCoins } = useQuery<CoinsData>(
     () => coinsApi.getBalance() as Promise<CoinsData>, []
   );
-  const { data: trailDetail, refetch: refetchDetail } = useQuery<Trail>(
+  const { data: trailDetail, refetch: refetchDetail, error: trailDetailError } = useQuery<Trail>(
     activeTrail ? () => trilhasApi.get(activeTrail) as Promise<Trail> : null,
     [activeTrail]
   );
@@ -327,6 +328,8 @@ export default function SubjectMissoesPage({ params }: { params: Promise<{ subje
         style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
     </div>
   );
+
+  if (trailsError ?? trailDetailError) return <LoadError error={trailsError ?? trailDetailError} onRetry={() => { if (trailsError) retryTrails(); if (trailDetailError) refetchDetail(); }} />;
 
   return (
     <div className="flex flex-col h-full">
@@ -394,7 +397,7 @@ export default function SubjectMissoesPage({ params }: { params: Promise<{ subje
               <p className="text-xs font-bold uppercase tracking-wider" style={{ color }}>{firstTrail.subject_name}</p>
             </div>
             <h1 className="text-lg font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>
-              {subjectTrails.length} trilha{subjectTrails.length !== 1 ? "s" : ""} disponível{subjectTrails.length !== 1 ? "is" : ""}
+              {subjectTrails.length} trilha{subjectTrails.length !== 1 ? "s" : ""} {subjectTrails.length !== 1 ? "disponíveis" : "disponível"}
             </h1>
           </>
         ) : null}

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { turmasApi, scheduleApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
 
@@ -118,21 +119,21 @@ export default function CronogramaPage() {
   const [saving, setSaving] = useState(false);
 
   // Data
-  const { data: turmas } = useQuery<Turma[]>(
+  const { data: turmas, refetch: retryTurmas, error: turmasError } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
   );
-  const { data: classDetail, loading: loadingDetail } = useQuery<ClassDetail>(
+  const { data: classDetail, loading: loadingDetail, refetch: retryClassDetail, error: classDetailError } = useQuery<ClassDetail>(
     classId ? () => turmasApi.get(classId) as Promise<ClassDetail> : null,
     [classId]
   );
   // A resposta leva o id da turma, para não aplicar a grade de uma turma na outra ao trocar.
-  const { data: existingSlots } = useQuery<{ classId: string; slots: SlotRow[] }>(
+  const { data: existingSlots, refetch: retryExistingSlots, error: existingSlotsError } = useQuery<{ classId: string; slots: SlotRow[] }>(
     classId
       ? () => (scheduleApi.get(classId) as Promise<SlotRow[]>).then((slots) => ({ classId, slots }))
       : null,
     [classId]
   );
-  const { data: freqData, loading: loadingFreq } = useQuery<FreqData>(
+  const { data: freqData, loading: loadingFreq, refetch: retryFreqData, error: freqDataError } = useQuery<FreqData>(
     classId && tab === "frequencia"
       ? () => scheduleApi.frequencia(classId, bimester) as Promise<FreqData>
       : null,
@@ -242,6 +243,8 @@ export default function CronogramaPage() {
     const seen = new Set<string>();
     return freqData.totals.filter(r => { if (seen.has(r.student_id)) return false; seen.add(r.student_id); return true; });
   }, [freqData]);
+
+  if (turmasError ?? classDetailError ?? existingSlotsError ?? freqDataError) return <LoadError error={turmasError ?? classDetailError ?? existingSlotsError ?? freqDataError} onRetry={() => { if (turmasError) retryTurmas(); if (classDetailError) retryClassDetail(); if (existingSlotsError) retryExistingSlots(); if (freqDataError) retryFreqData(); }} />;
 
   return (
     <div className="p-6 space-y-5">

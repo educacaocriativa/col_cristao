@@ -3,6 +3,7 @@
 import { useState, useRef, useCallback } from "react";
 import { bnccApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 interface Skill {
@@ -68,11 +69,11 @@ export default function BNCCPage() {
   const [importing, setImporting]         = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const { data: skills, loading, refetch } = useQuery<Skill[]>(
+  const { data: skills, loading, refetch, error: skillsError } = useQuery<Skill[]>(
     () => bnccApi.list({ search, subject_area: filterArea, grade_level: filterLevel }) as Promise<Skill[]>,
     [search, filterArea, filterLevel]
   );
-  const { data: meta } = useQuery<Meta>(() => bnccApi.meta() as Promise<Meta>, []);
+  const { data: meta, refetch: retryMeta, error: metaError } = useQuery<Meta>(() => bnccApi.meta() as Promise<Meta>, []);
 
   const openAdd  = () => { setForm({ ...EMPTY_FORM }); setEditId(null); setModal("add"); };
   const openEdit = (s: Skill) => {
@@ -131,6 +132,12 @@ export default function BNCCPage() {
     acc[k] = (acc[k] ?? 0) + 1;
     return acc;
   }, {});
+  // Com uma área escolhida, a lista só traz essa área: as outras vêm do cadastro (sem a contagem).
+  const areas = filterArea
+    ? [...new Set([...(meta?.subject_areas ?? []), filterArea])].sort((a, b) => a.localeCompare(b, "pt-BR"))
+    : Object.keys(totalByArea);
+
+  if (skillsError ?? metaError) return <LoadError error={skillsError ?? metaError} onRetry={() => { if (skillsError) refetch(); if (metaError) retryMeta(); }} />;
 
   return (
     <div className="p-6 space-y-5">
@@ -186,9 +193,9 @@ export default function BNCCPage() {
       </div>
 
       {/* Stats by area */}
-      {Object.keys(totalByArea).length > 0 && (
+      {areas.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {Object.entries(totalByArea).slice(0, 8).map(([area, cnt]) => (
+          {areas.map((area) => (
             <button key={area}
               onClick={() => setFilterArea(filterArea === area ? "" : area)}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold"
@@ -197,7 +204,7 @@ export default function BNCCPage() {
                 color: filterArea === area ? "#f0c040" : "rgba(255,255,255,0.5)",
                 border: `1px solid ${filterArea === area ? "rgba(240,192,64,0.3)" : "rgba(255,255,255,0.08)"}`,
               }}>
-              {area} ({cnt})
+              {area}{totalByArea[area] !== undefined ? ` (${totalByArea[area]})` : ""}
             </button>
           ))}
         </div>

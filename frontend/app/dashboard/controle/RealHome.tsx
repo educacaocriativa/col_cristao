@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { alunosApi, comunicadosApi } from "../../_lib/api";
 import { useQuery } from "../../_lib/useQuery";
+import LoadError from "../_components/LoadError";
 import { getScoreColor } from "../_lib/dashboardUtils";
 import { FilhoGate, useFilho } from "./_lib/FilhoContext";
 
@@ -20,15 +21,15 @@ function formatNumber(n: number) {
 export default function RealHome({ parentName }: { parentName: string }) {
   const { filho } = useFilho();
 
-  const { data: grades } = useQuery<GradeRow[]>(
+  const { data: grades, refetch: retryGrades, error: gradesError } = useQuery<GradeRow[]>(
     filho ? () => alunosApi.getNotas(filho.id) as Promise<GradeRow[]> : null,
     [filho?.id]
   );
-  const { data: freq } = useQuery<FreqRow[]>(
+  const { data: freq, refetch: retryFreq, error: freqError } = useQuery<FreqRow[]>(
     filho ? () => alunosApi.getFrequencia(filho.id) as Promise<FreqRow[]> : null,
     [filho?.id]
   );
-  const { data: comunicados } = useQuery<Comunicado[]>(
+  const { data: comunicados, refetch: retryComunicados, error: comunicadosError } = useQuery<Comunicado[]>(
     () => comunicadosApi.list() as Promise<Comunicado[]>,
     []
   );
@@ -77,6 +78,10 @@ export default function RealHome({ parentName }: { parentName: string }) {
         <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.4)" }}>{filho.classes || "Sem turma no momento"}</p>
       </div>
 
+      {(gradesError ?? freqError ?? comunicadosError) && (
+        <LoadError compact error={gradesError ?? freqError ?? comunicadosError} onRetry={() => { if (gradesError) retryGrades(); if (freqError) retryFreq(); if (comunicadosError) retryComunicados(); }} />
+      )}
+
       {/* Resumo */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <Link href="/dashboard/controle/notas" className="rounded-2xl px-5 py-4 transition-all duration-150" style={card}>
@@ -85,7 +90,7 @@ export default function RealHome({ parentName }: { parentName: string }) {
             {overall === null ? "—" : formatNumber(overall)}
           </p>
           <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>
-            {subjects.length ? `${subjects.length} disciplina(s) com nota` : "Nenhuma nota lançada ainda"}
+            {subjects.length ? `${subjects.length} disciplina(s) com nota` : gradesError ? "Não foi possível carregar" : "Nenhuma nota lançada ainda"}
           </p>
         </Link>
         <Link href="/dashboard/controle/frequencia" className="rounded-2xl px-5 py-4 transition-all duration-150" style={card}>
@@ -94,7 +99,7 @@ export default function RealHome({ parentName }: { parentName: string }) {
             {attendance.rate === null ? "—" : `${attendance.rate.toFixed(0)}%`}
           </p>
           <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>
-            {attendance.total ? `${attendance.faltas} falta(s) em ${attendance.total} aula(s)` : "Nenhuma chamada registrada"}
+            {attendance.total ? `${attendance.faltas} falta(s) em ${attendance.total} aula(s)` : freqError ? "Não foi possível carregar" : "Nenhuma chamada registrada"}
           </p>
         </Link>
         <Link href="/dashboard/controle/comunicados" className="rounded-2xl px-5 py-4 transition-all duration-150" style={card}>
@@ -127,7 +132,7 @@ export default function RealHome({ parentName }: { parentName: string }) {
           <Link href="/dashboard/controle/comunicados" className="text-xs" style={{ color: "#f0c040" }}>Ver todos →</Link>
         </div>
         {latest.length === 0 ? (
-          <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Nenhum comunicado no momento.</p>
+          <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>{comunicadosError ? "Não foi possível carregar os comunicados." : "Nenhum comunicado no momento."}</p>
         ) : latest.map((c) => (
           <div key={c.id} className="px-4 py-3 rounded-xl" style={{ background: "rgba(255,255,255,0.03)" }}>
             <div className="flex items-center gap-2">

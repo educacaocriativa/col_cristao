@@ -80,7 +80,7 @@ export default function RealHome({ fullName }: { fullName: string }) {
 
   return (
     <div className="p-6 space-y-6">
-      {sup.isSuper && <SuperSchoolPicker schools={sup.schools} value={sup.schoolId} onChange={sup.setSchoolId} />}
+      {sup.isSuper && <SuperSchoolPicker schools={sup.schools} value={sup.schoolId} onChange={sup.setSchoolId} error={sup.error} onRetry={sup.retry} />}
       <div className="relative rounded-2xl px-6 py-5 overflow-hidden"
         style={{ background: "linear-gradient(135deg,#1b3a8f,#0a1638)", border: "1px solid rgba(240,192,64,0.2)" }}>
         <div className="absolute right-6 top-1/2 -translate-y-1/2 opacity-10 text-9xl pointer-events-none select-none" aria-hidden="true">🧭</div>

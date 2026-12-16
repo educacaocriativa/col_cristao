@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { comunicadosApi } from "../../../_lib/api";
 
 const PRIORITY_CONFIG = {
@@ -24,7 +25,7 @@ interface Comunicado {
 }
 
 export default function ComunicadosPage() {
-  const { data: rawList, loading } = useQuery<Comunicado[]>(
+  const { data: rawList, loading, refetch: retryRawList, error: rawListError } = useQuery<Comunicado[]>(
     () => comunicadosApi.list() as Promise<Comunicado[]>
   );
 
@@ -47,6 +48,8 @@ export default function ComunicadosPage() {
       </div>
     </div>
   );
+
+  if (rawListError) return <LoadError error={rawListError} onRetry={() => { retryRawList(); }} />;
 
   return (
     <div className="p-6 space-y-5">

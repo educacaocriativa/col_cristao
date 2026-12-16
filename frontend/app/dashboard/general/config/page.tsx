@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { subjectsApi, schoolsApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { subjectStyle } from "../../_lib/subjectStyle";
 import { notify } from "@/app/_lib/notify";
 
@@ -48,10 +49,10 @@ export default function ConfigPage() {
   // Na criação, ícone e cor acompanham o nome até a pessoa escolher outros
   const [styleTouched,   setStyleTouched]   = useState(false);
 
-  const { data: schools } = useQuery<School[]>(
+  const { data: schools, refetch: retrySchools, error: schoolsError } = useQuery<School[]>(
     () => schoolsApi.list() as Promise<School[]>, []
   );
-  const { data: subjects, loading: loadSub, refetch: refetchSub } = useQuery<Subject[]>(
+  const { data: subjects, loading: loadSub, refetch: refetchSub, error: subjectsError } = useQuery<Subject[]>(
     () => subjectsApi.list(selectedSchool ? { school_id: selectedSchool } : undefined) as Promise<Subject[]>,
     [selectedSchool]
   );
@@ -103,6 +104,8 @@ export default function ConfigPage() {
     refetchSub();
   }
 
+
+  if (schoolsError ?? subjectsError) return <LoadError error={schoolsError ?? subjectsError} onRetry={() => { if (schoolsError) retrySchools(); if (subjectsError) refetchSub(); }} />;
 
   return (
     <div className="p-6 space-y-6 max-w-5xl">

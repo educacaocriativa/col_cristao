@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { atividadesApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
 
@@ -36,7 +37,7 @@ export default function AtividadesPage() {
   // Na coordenação a tela é só de consulta (quem cria e edita é o professor)
   const readOnly = usePathname()?.startsWith("/dashboard/navegador") ?? false;
   const [classFilter, setClassFilter] = useState("");
-  const { data, loading, refetch } = useQuery<Activity[]>(
+  const { data, loading, refetch, error: dataError } = useQuery<Activity[]>(
     () => atividadesApi.list() as Promise<Activity[]>
   );
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -61,6 +62,8 @@ export default function AtividadesPage() {
   const counts = (["atividade","prova","simulado","tarefa"] as const).map((t) => ({
     type: t, count: activities.filter(a => a.activity_type === t).length, ...TYPE_CONFIG[t],
   }));
+
+  if (dataError) return <LoadError error={dataError} onRetry={() => { refetch(); }} />;
 
   return (
     <div className="p-6 space-y-5">

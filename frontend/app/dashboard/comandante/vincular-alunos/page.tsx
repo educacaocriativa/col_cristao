@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { alunosApi, turmasApi } from "../../../_lib/api";
 
 interface Aluno { id: string; name: string; email: string; internal_enrollment: string | null; active: boolean; }
@@ -22,9 +23,12 @@ export default function VincularAlunosPage() {
   // alunos já na turma (carregados quando uma turma é selecionada)
   const [alunosNaTurma, setAlunosNaTurma] = useState<Set<string>>(new Set());
   const [loadingTurma,  setLoadingTurma]  = useState(false);
+  // Se a lista da turma não carregar, não dá para saber quem já está nela: nada de salvar.
+  const [turmaFailed,   setTurmaFailed]   = useState(false);
+  const [turmaReload,   setTurmaReload]   = useState(0);
 
-  const { data: turmas }  = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>, []);
-  const { data: alunos, loading } = useQuery<Aluno[]>(() => alunosApi.list() as Promise<Aluno[]>, []);
+  const { data: turmas, refetch: retryTurmas, error: turmasError }  = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>, []);
+  const { data: alunos, loading, refetch: retryAlunos, error: alunosError } = useQuery<Aluno[]>(() => alunosApi.list() as Promise<Aluno[]>, []);
 
   // Quando muda a turma, carrega quem já está nela e pré-marca
   // (limpa a seleção já no render da troca; o efeito só busca a lista)
@@ -35,6 +39,7 @@ export default function VincularAlunosPage() {
     setSavedMsg("");
     if (!selectedTurma) setAlunosNaTurma(new Set());
     else setLoadingTurma(true);
+    setTurmaFailed(false);
   }
   useEffect(() => {
     if (!selectedTurma) return;
@@ -44,9 +49,9 @@ export default function VincularAlunosPage() {
         setAlunosNaTurma(ids);
         setChecked(new Set(ids)); // pré-marca quem já está
       })
-      .catch(() => {})
+      .catch(() => setTurmaFailed(true))
       .finally(() => setLoadingTurma(false));
-  }, [selectedTurma]);
+  }, [selectedTurma, turmaReload]);
 
   const filtered = (alunos ?? []).filter(a =>
     a.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -115,6 +120,10 @@ export default function VincularAlunosPage() {
   }
 
   const turmaAtual = (turmas ?? []).find(t => t.id === selectedTurma);
+
+  if (turmasError ?? alunosError) return <LoadError error={turmasError ?? alunosError} onRetry={() => { if (turmasError) retryTurmas(); if (alunosError) retryAlunos(); }} />;
+
+  if (turmaFailed) return <LoadError error={null} onRetry={() => { setTurmaFailed(false); setLoadingTurma(true); setTurmaReload((n) => n + 1); }} />;
 
   return (
     <div className="p-6 space-y-6">
