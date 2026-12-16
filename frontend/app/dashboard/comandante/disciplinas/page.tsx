@@ -273,7 +273,7 @@ export default function DisciplinasPage() {
             {/* Nome */}
             <div>
               <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Nome *</label>
-              <input type="text" value={form.name}
+              <input type="text" value={form.name} maxLength={150}
                 onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
                 placeholder="Ex: Matemática, Língua Portuguesa…"
                 className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
@@ -284,7 +284,7 @@ export default function DisciplinasPage() {
             {/* Código */}
             <div>
               <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Código / Sigla</label>
-              <input type="text" value={form.code}
+              <input type="text" value={form.code} maxLength={20}
                 onChange={e => setForm(p => ({ ...p, code: e.target.value }))}
                 placeholder="Ex: MAT, PORT, CIEN…"
                 className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"

@@ -3,12 +3,13 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { randomUUID } from 'crypto';
-import { query } from '../config/database';
+import { query, withTransaction } from '../config/database';
 // authenticateFile: auth para download de arquivo, aceita token via header
 // Authorization OU via ?token= (necessário para abrir PDF em nova aba).
 import { authenticate, authenticateFile, authorize, AuthRequest } from '../middleware/auth';
 
 const router = Router();
+const BOOK_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ── Storage ──────────────────────────────────────────────────────
 const UPLOAD_DIR = path.resolve(process.env.UPLOADS_DIR || './uploads', 'books');
@@ -123,10 +124,26 @@ async function createBookItem(req: AuthRequest, collectionId: string | null, fil
     (err as any).status = 400;
     throw err;
   }
+  const badId = [collectionId, ...schoolIds, ...gradeIds].some((id) => id !== null && !BOOK_UUID_RE.test(String(id)));
+  const known = badId ? null : await query(
+    `SELECT (SELECT COUNT(*) FROM schools WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL)::int AS schools,
+            (SELECT COUNT(*) FROM grade_levels WHERE id = ANY($2::uuid[]))::int AS grades`,
+    [[...new Set(schoolIds)], [...new Set(gradeIds)]]
+  );
+  if (badId || known!.rows[0].schools !== new Set(schoolIds).size || known!.rows[0].grades !== new Set(gradeIds).size) {
+    fs.unlink(file.path, () => {});
+    const noBook = collectionId !== null && !BOOK_UUID_RE.test(collectionId);
+    const err = new Error(noBook ? 'Livro não encontrado.' : 'Unidade ou ano escolar inválido. Recarregue a página e escolha de novo.');
+    (err as any).status = noBook ? 404 : 400;
+    throw err;
+  }
+
+  // Tudo ou nada: se algo falhar, não fica livro sem arquivo nem vínculo pela metade.
+  const bookId = await withTransaction(async (db) => {
 
   let finalCollectionId = collectionId;
   if (!finalCollectionId) {
-    const collectionRes = await query(
+    const collectionRes = await db.query(
       `INSERT INTO book_collections (name, subject, for_aluno, for_professor, created_by)
        VALUES ($1,$2,$3,$4,$5) RETURNING id`,
       [
@@ -140,7 +157,7 @@ async function createBookItem(req: AuthRequest, collectionId: string | null, fil
     finalCollectionId = collectionRes.rows[0].id;
   }
 
-  const collectionRes = await query(
+  const collectionRes = await db.query(
     `SELECT name, subject, for_aluno, for_professor
        FROM book_collections
       WHERE id = $1 AND deleted_at IS NULL`,
@@ -154,7 +171,7 @@ async function createBookItem(req: AuthRequest, collectionId: string | null, fil
   }
   const collection = collectionRes.rows[0];
 
-  const bookRes = await query(
+  const bookRes = await db.query(
     `INSERT INTO books (collection_id, name, subject, file_path, file_size, mime_type, for_aluno, for_professor, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
     [
@@ -169,20 +186,22 @@ async function createBookItem(req: AuthRequest, collectionId: string | null, fil
       req.user?.id ?? null,
     ]
   );
-  const bookId = bookRes.rows[0].id;
+  const newBookId = bookRes.rows[0].id as string;
 
   for (const sid of schoolIds) {
-    await query(
+    await db.query(
       `INSERT INTO book_schools (book_id, school_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-      [bookId, sid]
+      [newBookId, sid]
     );
   }
   for (const gid of gradeIds) {
-    await query(
+    await db.query(
       `INSERT INTO book_grade_levels (book_id, grade_level_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-      [bookId, gid]
+      [newBookId, gid]
     );
   }
+  return newBookId;
+  });
 
   return loadBookWithLinks(bookId);
 }
@@ -202,7 +221,7 @@ router.post(
     } catch (err: any) {
       console.error('POST /books:', err);
       if (req.file) fs.unlink(req.file.path, () => {});
-      res.status(err.status || 500).json({ message: err.message || 'Erro ao cadastrar livro.' });
+      res.status(err.status || 500).json({ message: err.status ? err.message : 'Erro ao cadastrar livro.' });
     }
   }
 );
@@ -255,7 +274,7 @@ router.post(
     } catch (err: any) {
       console.error('POST /books/collections/:id/items:', err);
       if (req.file) fs.unlink(req.file.path, () => {});
-      res.status(err.status || 500).json({ message: err.message || 'Erro ao adicionar PDF ao livro.' });
+      res.status(err.status || 500).json({ message: err.status ? err.message : 'Erro ao adicionar PDF ao livro.' });
     }
   }
 );

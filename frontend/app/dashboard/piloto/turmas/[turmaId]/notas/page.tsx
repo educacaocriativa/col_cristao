@@ -595,7 +595,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
               <div>
                 <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Nome *</label>
                 <input type="text" placeholder="Ex: Prova 1, Trabalho de Grupo…"
-                  value={itemForm.name}
+                  value={itemForm.name} maxLength={200}
                   onChange={(e) => setItemForm((p) => ({ ...p, name: e.target.value }))}
                   className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
                   style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }}
@@ -627,8 +627,8 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                     <label className="text-xs font-semibold mb-1.5 block" style={{ color: "#f0c040" }}>
                       ⭐ Moedas Estelares (proporcional à nota)
                     </label>
-                    <input type="number" min="0" max="9999" value={itemForm.max_coins}
-                      onChange={(e) => setItemForm((p) => ({ ...p, max_coins: Number(e.target.value) }))}
+                    <input type="number" min="0" max="9999" step="1" value={itemForm.max_coins}
+                      onChange={(e) => setItemForm((p) => ({ ...p, max_coins: Math.max(0, Math.round(Number(e.target.value) || 0)) }))}
                       className="w-full px-3 py-2.5 rounded-xl text-sm text-white outline-none"
                       style={{ background: "rgba(240,192,64,0.07)", border: "1px solid rgba(240,192,64,0.2)" }}
                       placeholder="0 = sem moedas"

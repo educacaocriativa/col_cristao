@@ -1,3 +1,4 @@
+import { originalName as uploadOriginalName } from '../utils/uploadNames';
 import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -150,11 +151,7 @@ async function assertPdf(file: Express.Multer.File | undefined): Promise<void> {
 }
 
 /** Nome original do arquivo: o multer lê como latin1; aqui volta a UTF-8, sem barras nem controles. */
-function originalName(file: Express.Multer.File): string {
-  const utf8 = Buffer.from(file.originalname || '', 'latin1').toString('utf8');
-  const clean = Array.from(utf8.replace(/[\x00-\x1f\x7f\\/]/g, '_')).slice(0, 200).join('').trim();
-  return clean || 'licao.pdf';
-}
+const originalName = (file: Express.Multer.File) => uploadOriginalName(file, 'licao.pdf');
 
 /** O tipo da foto vem dos bytes, não do que o navegador diz. */
 function sniffCover(b: Buffer): { type: string; ext: string } | null {

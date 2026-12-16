@@ -670,7 +670,7 @@ export default function TurmasAdminPage() {
                   <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>
                     Nome da Turma *
                   </label>
-                  <input type="text" value={form.name}
+                  <input type="text" value={form.name} maxLength={100}
                     onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
                     placeholder="Ex: Cativante, Turma A, 101…"
                     className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"

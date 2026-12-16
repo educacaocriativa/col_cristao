@@ -1,3 +1,4 @@
+import { attachmentHeader, originalName } from '../utils/uploadNames';
 import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -94,7 +95,7 @@ router.post(
          RETURNING id, name, original_filename, file_size, mime_type, created_at`,
         [
           name,
-          file.originalname,
+          originalName(file, 'prova.pdf'),
           path.basename(file.path),
           file.size,
           file.mimetype,
@@ -138,7 +139,7 @@ router.get('/:id/download', authenticateFile, authorize('super_admin', 'admin'),
       .replace(/[\\/:*?"<>|]/g, '-');
     const downloadName = `${safeName}.pdf`;
     res.setHeader('Content-Type', mime_type || 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+    res.setHeader('Content-Disposition', attachmentHeader(downloadName));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     fs.createReadStream(filePath).pipe(res);
   } catch (err) {

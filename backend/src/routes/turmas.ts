@@ -28,6 +28,7 @@ async function awardCoins(userId: string, amount: number, reason: string, refId?
   );
 }
 
+const VALID_SHIFTS = ['manha', 'tarde', 'noturno', 'integral'];
 const TURMA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ── Acesso à turma ───────────────────────────────────────────
@@ -250,9 +251,23 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
 // ── POST /api/turmas — criar turma (admin / super_admin) ─────
 router.post('/', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
-    const { schoolId: userSchoolId } = req.user!;
-    const { school_id, grade_level_id, name, shift } = req.body;
-    const targetSchoolId = school_id || userSchoolId;
+    const { schoolId: userSchoolId, role } = req.user!;
+    const { school_id, grade_level_id, shift: rawShift } = req.body;
+    // Só o Admin geral escolhe a unidade; a direção cria sempre na própria.
+    const targetSchoolId = role === 'super_admin' ? (school_id || userSchoolId) : userSchoolId;
+    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    const shift = rawShift || 'manha';
+    if (!targetSchoolId || !TURMA_UUID_RE.test(String(targetSchoolId))) return res.status(400).json({ message: 'Escolha a unidade da turma.' });
+    if (role === 'super_admin') {
+      const s = await query(`SELECT 1 FROM schools WHERE id = $1 AND deleted_at IS NULL`, [targetSchoolId]);
+      if (!s.rows.length) return res.status(400).json({ message: 'Unidade não encontrada.' });
+    }
+    if (!name) return res.status(400).json({ message: 'Dê um nome à turma.' });
+    if (name.length > 100) return res.status(400).json({ message: 'O nome da turma pode ter no máximo 100 caracteres.' });
+    if (!VALID_SHIFTS.includes(shift)) return res.status(400).json({ message: 'Turno inválido.' });
+    if (!grade_level_id || !TURMA_UUID_RE.test(String(grade_level_id))) return res.status(400).json({ message: 'Escolha o ano/série da turma.' });
+    const gl = await query(`SELECT name FROM grade_levels WHERE id = $1`, [grade_level_id]);
+    if (!gl.rows.length) return res.status(400).json({ message: 'Ano/série inválido.' });
     const currentYear = new Date().getFullYear();
 
     // Get or create academic year for this school
@@ -272,18 +287,16 @@ router.post('/', authorize('admin', 'super_admin'), async (req: AuthRequest, res
       ayId = created.rows[0].id;
     }
 
-    const gl = await query(`SELECT name FROM grade_levels WHERE id = $1`, [grade_level_id]);
-    const glName = gl.rows[0]?.name ?? '';
-    const fullName = `${glName} | ${name}`;
+    const fullName = `${gl.rows[0].name} | ${name}`;
 
-    if (await classExists(targetSchoolId, ayId, grade_level_id, name, shift || 'manha')) {
+    if (await classExists(targetSchoolId, ayId, grade_level_id, name, shift)) {
       return res.status(409).json({ message: DUPLICATE_CLASS_MESSAGE });
     }
 
     const result = await query(
       `INSERT INTO classes (school_id, academic_year_id, grade_level_id, name, full_name, shift)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [targetSchoolId, ayId, grade_level_id, name, fullName, shift || 'manha']
+      [targetSchoolId, ayId, grade_level_id, name, fullName, shift]
     );
     res.status(201).json({ id: result.rows[0].id });
   } catch (err) {
@@ -387,7 +400,6 @@ router.get('/', async (req: AuthRequest, res) => {
 });
 
 // ── PUT /api/turmas/:id ──────────────────────────────────────
-const VALID_SHIFTS = ['manha', 'tarde', 'noturno', 'integral'];
 
 router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
@@ -407,6 +419,12 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
 
     if (name !== undefined && !String(name).trim()) {
       return res.status(400).json({ message: 'O nome da turma não pode ficar vazio.' });
+    }
+    if (name !== undefined && String(name).trim().length > 100) {
+      return res.status(400).json({ message: 'O nome da turma pode ter no máximo 100 caracteres.' });
+    }
+    if (grade_level_id !== undefined && grade_level_id && !TURMA_UUID_RE.test(String(grade_level_id))) {
+      return res.status(400).json({ message: 'Ano/série inválido.' });
     }
     if (shift !== undefined && !VALID_SHIFTS.includes(shift)) {
       return res.status(400).json({ message: 'Turno inválido.' });
@@ -911,10 +929,11 @@ async function bimesterPoints(classId: string, subjectId: string, bimester: numb
 
 function validateItemFields(b: { name?: unknown; max_score?: unknown; max_coins?: unknown; item_type?: unknown; activity_id?: unknown }): string | null {
   if (!String(b.name ?? '').trim()) return 'Dê um nome à avaliação.';
+  if (String(b.name).trim().length > 200) return 'O nome da avaliação pode ter no máximo 200 caracteres.';
   const max = Number(b.max_score);
   if (!Number.isFinite(max) || max <= 0 || max > BIMESTER_MAX_POINTS) return `O valor da avaliação deve ser entre 0 e ${BIMESTER_MAX_POINTS} pontos.`;
   const coins = Number(b.max_coins ?? 0);
-  if (!Number.isFinite(coins) || coins < 0) return 'Moedas inválidas.';
+  if (!Number.isInteger(coins) || coins < 0 || coins > 9999) return 'Use um número inteiro de moedas (0 a 9999).';
   const type = b.item_type ?? 'sala';
   if (type !== 'sala' && type !== 'expedicao') return 'Tipo de avaliação inválido.';
   if (type === 'expedicao' && !b.activity_id) return 'Escolha a expedição desta avaliação.';

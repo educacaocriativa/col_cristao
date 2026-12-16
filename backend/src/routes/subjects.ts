@@ -72,6 +72,13 @@ async function findSubjectFor(req: AuthRequest) {
   return sub as { id: string; school_id: string; name: string; code: string | null };
 }
 
+/** Limites das colunas (nome 150, código 20): mensagem clara em vez de erro 500. */
+function subjectLengthProblem(name: unknown, code: unknown): string | null {
+  if (typeof name === 'string' && name.trim().length > 150) return 'O nome da disciplina pode ter no máximo 150 caracteres.';
+  if (typeof code === 'string' && code.trim().length > 20) return 'O código da disciplina pode ter no máximo 20 caracteres.';
+  return null;
+}
+
 // POST / — cria disciplina
 router.post('/', async (req: AuthRequest, res) => {
   try {
@@ -80,6 +87,8 @@ router.post('/', async (req: AuthRequest, res) => {
 
     const targetSchool = role === 'super_admin' ? (school_id || schoolId) : schoolId;
     if (!name?.trim()) return res.status(400).json({ message: 'Nome é obrigatório.' });
+    const tooLong = subjectLengthProblem(name, code);
+    if (tooLong) return res.status(400).json({ message: tooLong });
     if (!targetSchool) return res.status(400).json({ message: 'Unidade não informada.' });
 
     const dup = await duplicateSubjectMessage(targetSchool, name.trim(), code?.trim() || null);
@@ -107,6 +116,8 @@ router.put('/:id', async (req: AuthRequest, res) => {
     if (name !== undefined && !String(name ?? '').trim()) {
       return res.status(400).json({ message: 'O nome da disciplina não pode ficar vazio.' });
     }
+    const tooLong = subjectLengthProblem(name, code);
+    if (tooLong) return res.status(400).json({ message: tooLong });
 
     const newName = name !== undefined ? String(name).trim() : null;
     const newCode = code !== undefined ? (code?.trim() || null) : null;

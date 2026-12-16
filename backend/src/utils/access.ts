@@ -71,6 +71,7 @@ export async function familyClassIds(user: User): Promise<string[]> {
 
 /** O usuário pode ver o que acontece nesta turma (canal, comunicados)? */
 export async function canAccessClass(user: User, classId: string): Promise<boolean> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(classId))) return false;
   const r = await query(`SELECT school_id FROM classes WHERE id = $1`, [classId]);
   const turma = r.rows[0];
   if (!turma) return false;
