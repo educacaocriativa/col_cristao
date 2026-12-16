@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { relatoriosApi, turmasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { getScoreColor } from "../../_lib/dashboardUtils";
 
 interface Desempenho {
@@ -51,7 +52,7 @@ export default function RealRelatorios() {
   const [classId, setClassId] = useState("");
   const [bimester, setBimester] = useState<number | null>(null);
 
-  const { data: turmas } = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>);
+  const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>);
   const { data, loading, error } = useQuery<Desempenho>(
     () => relatoriosApi.desempenho({
       ...(classId ? { class_id: classId } : {}),
@@ -104,6 +105,7 @@ export default function RealRelatorios() {
         {loading && <span className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>Atualizando...</span>}
       </div>
 
+      {turmasError && <LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} />}
       {error && <div className="rounded-xl px-4 py-3 text-sm" style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>{error}</div>}
 
       {data && r && (

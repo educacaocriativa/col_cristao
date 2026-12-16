@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { isDemoUser } from "../../../_lib/auth";
 import { useStoredUser } from "../../../_lib/useStoredUser";
 import { socialApi } from "../../../_lib/api";
+import LoadError from "../LoadError";
 import { notify } from "@/app/_lib/notify";
 
 /* ── Paleta de perfis ─────────────────────────────────────── */
@@ -356,6 +357,9 @@ export default function CanalFeed() {
   const [classFilter, setClassFilter] = useState("");
   const [posts, setPosts] = useState<ApiPost[]>([]);
   const [loading, setLoading] = useState(true);
+  const [postsError, setPostsError] = useState<string | null>(null);
+  const [infoError, setInfoError] = useState<string | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
   const [tab, setTab] = useState<"feed" | "moderacao">("feed");
   const [queue, setQueue] = useState<Queue>({ posts: [], comments: [] });
   const [showNewPost, setShowNewPost] = useState(false);
@@ -364,9 +368,12 @@ export default function CanalFeed() {
   const readOnly = info.readOnly || me?.role === "pais";
   const isStaff = ["professor", "pedagogico", "admin", "super_admin"].includes(me?.role ?? "");
 
-  useEffect(() => {
-    socialApi.turmas().then((d) => setInfo(d as CanalInfo)).catch(() => {});
+  const loadInfo = useCallback(() => {
+    socialApi.turmas()
+      .then((d) => { setInfo(d as CanalInfo); setInfoError(null); })
+      .catch((e) => setInfoError(errMsg(e, "Erro desconhecido.")));
   }, []);
+  useEffect(() => { loadInfo(); }, [loadInfo]);
 
   const filterParams = useMemo(() => (classFilter ? { class_id: classFilter } : undefined), [classFilter]);
 
@@ -375,7 +382,8 @@ export default function CanalFeed() {
     try {
       const d = await socialApi.getPosts(filterParams);
       setPosts(d as ApiPost[]);
-    } catch { setPosts([]); }
+      setPostsError(null);
+    } catch (e) { setPostsError(errMsg(e, "Erro desconhecido.")); }
     finally { setLoading(false); }
   }, [filterParams]);
 
@@ -384,7 +392,8 @@ export default function CanalFeed() {
     try {
       const q = await socialApi.moderacao(filterParams);
       setQueue(q as Queue);
-    } catch { /* fila indisponível: mantém a anterior */ }
+      setQueueError(null);
+    } catch (e) { setQueueError(errMsg(e, "Erro desconhecido.")); }
   }, [filterParams, info.canModerate]);
 
   // Trocou a turma do filtro: mostra "carregando" até a nova lista chegar.
@@ -395,8 +404,8 @@ export default function CanalFeed() {
   useEffect(() => {
     let alive = true;
     socialApi.getPosts(filterParams)
-      .then((d) => { if (alive) setPosts(d as ApiPost[]); })
-      .catch(() => { if (alive) setPosts([]); })
+      .then((d) => { if (alive) { setPosts(d as ApiPost[]); setPostsError(null); } })
+      .catch((e) => { if (alive) setPostsError(errMsg(e, "Erro desconhecido.")); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [filterParams]);
@@ -404,8 +413,8 @@ export default function CanalFeed() {
     if (!info.canModerate) return;
     let alive = true;
     socialApi.moderacao(filterParams)
-      .then((q) => { if (alive) setQueue(q as Queue); })
-      .catch(() => { /* fila indisponível: mantém a anterior */ });
+      .then((q) => { if (alive) { setQueue(q as Queue); setQueueError(null); } })
+      .catch((e) => { if (alive) setQueueError(errMsg(e, "Erro desconhecido.")); });
     return () => { alive = false; };
   }, [filterParams, info.canModerate]);
 
@@ -539,7 +548,9 @@ export default function CanalFeed() {
 
       <div className="flex-1 overflow-y-auto">
         {tab === "moderacao" && info.canModerate ? (
-          <ModerationQueue queue={queue} onDecide={decide} />
+          queueError
+            ? <div className="p-4"><LoadError compact what="a fila de aprovação" error={queueError} onRetry={loadQueue} /></div>
+            : <ModerationQueue queue={queue} onDecide={decide} />
         ) : (
           <>
             {readOnly && (
@@ -559,7 +570,8 @@ export default function CanalFeed() {
                 </button>
               </div>
             )}
-            {!readOnly && !loading && info.classes.length === 0 && !demo && (
+            {infoError && !postsError && <div className="p-4"><LoadError compact what="as suas turmas" error={infoError} onRetry={loadInfo} /></div>}
+            {!readOnly && !loading && !infoError && info.classes.length === 0 && !demo && (
               <p className="px-4 py-3 text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>
                 Você ainda não está em nenhuma turma, então não há canal para acompanhar.
               </p>
@@ -569,6 +581,10 @@ export default function CanalFeed() {
               <div className="flex flex-col items-center justify-center py-16 gap-3">
                 <div className="text-3xl animate-spin">🔄</div>
                 <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Carregando canal...</p>
+              </div>
+            ) : postsError ? (
+              <div className="p-4">
+                <LoadError compact error={postsError} onRetry={() => { loadPosts(); if (infoError) loadInfo(); }} />
               </div>
             ) : posts.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 gap-3 text-center px-8">

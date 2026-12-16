@@ -295,7 +295,7 @@ export default function SubjectMissoesPage({ params }: { params: Promise<{ subje
   const { data: trails, loading, refetch: retryTrails, error: trailsError } = useQuery<Trail[]>(
     () => trilhasApi.list() as Promise<Trail[]>, []
   );
-  const { data: coinsData, refetch: refetchCoins } = useQuery<CoinsData>(
+  const { data: coinsData, error: coinsError, refetch: refetchCoins } = useQuery<CoinsData>(
     () => coinsApi.getBalance() as Promise<CoinsData>, []
   );
   const { data: trailDetail, refetch: refetchDetail, error: trailDetailError } = useQuery<Trail>(
@@ -356,6 +356,12 @@ export default function SubjectMissoesPage({ params }: { params: Promise<{ subje
             ← {activeTrail ? "Trilhas" : "Missões"}
           </button>
           <div className="flex-1" />
+          {!coinsData && coinsError && (
+            <button type="button" onClick={refetchCoins} className="px-3 py-1.5 rounded-xl text-xs font-semibold"
+              style={{ background: "rgba(248,113,113,0.1)", color: "#f87171", border: "1px solid rgba(248,113,113,0.25)" }}>
+              🌟 Saldo não carregou · Tentar de novo
+            </button>
+          )}
           {coinsData && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl"
               style={{ background: "rgba(240,192,64,0.15)", border: "1px solid rgba(240,192,64,0.3)" }}>

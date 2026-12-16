@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { usuariosApi, turmasApi, subjectsApi } from "../../../_lib/api";
 import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import { notify } from "@/app/_lib/notify";
@@ -94,13 +95,13 @@ export default function ProfessoresPage() {
   const [csvImporting, setCsvImporting] = useState(false);
   const [csvResults,   setCsvResults]   = useState<CsvResult[] | null>(null);
 
-  const { data: professores, loading, refetch } = useQuery<Professor[]>(
+  const { data: professores, loading, error: profError, refetch } = useQuery<Professor[]>(
     () => usuariosApi.list({ role: "professor" }) as Promise<Professor[]>, []
   );
-  const { data: subjects } = useQuery<Subject[]>(
+  const { data: subjects, error: subjectsError, refetch: retrySubjects } = useQuery<Subject[]>(
     () => subjectsApi.list() as Promise<Subject[]>, []
   );
-  const { data: turmas } = useQuery<Turma[]>(
+  const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
   );
 
@@ -353,7 +354,7 @@ export default function ProfessoresPage() {
             Professores
           </h1>
           <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-            {loading ? "Carregando…" : `${(professores ?? []).filter(t => t.active).length} ativos · ${(professores ?? []).filter(t => !t.active).length} inativos`}
+            {loading ? "Carregando…" : profError ? "—" : `${(professores ?? []).filter(t => t.active).length} ativos · ${(professores ?? []).filter(t => !t.active).length} inativos`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -399,6 +400,8 @@ export default function ProfessoresPage() {
           <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin"
             style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
         </div>
+      ) : profError ? (
+        <LoadError compact error={profError} onRetry={refetch} />
       ) : filtered.length === 0 ? (
         <div className="text-center py-12 rounded-2xl"
           style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
@@ -570,7 +573,9 @@ export default function ProfessoresPage() {
                 <p className="text-xs" style={{ color: "rgba(255,255,255,0.45)" }}>
                   Selecione as disciplinas que este professor leciona.
                 </p>
-                {(subjects ?? []).length === 0 ? (
+                {subjectsError ? (
+                  <LoadError compact what="as disciplinas" error={subjectsError} onRetry={retrySubjects} />
+                ) : (subjects ?? []).length === 0 ? (
                   <div className="text-center py-6 rounded-2xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                     <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Nenhuma disciplina cadastrada.</p>
                   </div>
@@ -620,7 +625,9 @@ export default function ProfessoresPage() {
                   Selecione as turmas que este professor vai atender.
                   {selSubjects.length > 0 && " Só aparecem liberadas as turmas que têm pelo menos uma das disciplinas escolhidas — a grade da turma não é alterada."}
                 </p>
-                {(turmas ?? []).length === 0 ? (
+                {turmasError ? (
+                  <LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} />
+                ) : (turmas ?? []).length === 0 ? (
                   <div className="text-center py-6 rounded-2xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                     <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Nenhuma turma cadastrada.</p>
                   </div>

@@ -3,7 +3,7 @@ import bcrypt from 'bcrypt';
 import { query } from '../config/database';
 import { authenticate, authorize, AuthRequest, forgetUserStatus } from '../middleware/auth';
 import { sendWelcomeEmail } from '../config/mailer';
-import { generateToken } from '../config/jwt';
+import { generateToken, renewToken } from '../config/jwt';
 import type { PoolClient } from 'pg';
 import { generateTempPassword, mustChangeOnFirstAccess } from '../utils/passwords';
 import { initialPassword, prefixForRole, uniqueViolationMessage, withProfileCode } from '../utils/profileCode';
@@ -257,19 +257,23 @@ router.put('/:id', async (req: AuthRequest, res) => {
     if (password) {
       // Senha definida por outra pessoa é provisória: a equipe troca no próximo acesso
       params.push(await bcrypt.hash(password, 10)); updates.push(`password_hash = $${params.length}`);
+      updates.push('session_version = session_version + 1'); // encerra as sessões abertas
       if (target.id !== req.user!.id) { params.push(mustChangeOnFirstAccess(target.role)); updates.push(`must_change_password = $${params.length}`); }
     }
 
     if (!updates.length) { res.status(400).json({ message: 'Nenhum campo para atualizar.' }); return; }
 
     params.push(target.id);
-    await query(
-      `UPDATE users SET ${updates.join(', ')}, updated_at=NOW() WHERE id = $${params.length}`,
+    const updated = await query(
+      `UPDATE users SET ${updates.join(', ')}, updated_at=NOW() WHERE id = $${params.length} RETURNING session_version`,
       params
     );
     forgetUserStatus(target.id);
 
-    res.json({ message: 'Usuário atualizado.' });
+    // Trocou a própria senha: recebe um token novo para continuar logado
+    const token = password && target.id === req.user!.id
+      ? renewToken(req.user!, updated.rows[0].session_version) : undefined;
+    res.json({ message: 'Usuário atualizado.', token });
   } catch (err) {
     if ((err as { code?: string }).code === '23505') {
       res.status(409).json({ message: uniqueViolationMessage(err) });
@@ -292,7 +296,9 @@ router.post('/:id/reset-password', async (req: AuthRequest, res) => {
     }
     const password = generateTempPassword();
     await query(
-      `UPDATE users SET password_hash = $1, must_change_password = $2, updated_at = NOW() WHERE id = $3`,
+      `UPDATE users SET password_hash = $1, must_change_password = $2, updated_at = NOW(),
+              session_version = session_version + 1
+       WHERE id = $3`,
       [await bcrypt.hash(password, 10), mustChangeOnFirstAccess(target.role), target.id]
     );
     forgetUserStatus(target.id);
@@ -319,7 +325,7 @@ router.post('/:id/reset-password', async (req: AuthRequest, res) => {
 router.post('/:id/impersonate', authorize('super_admin'), async (req: AuthRequest, res) => {
   try {
     const result = await query(
-      `SELECT u.id, u.name, u.email, u.role, u.school_id,
+      `SELECT u.id, u.name, u.email, u.role, u.school_id, u.session_version,
               s.name AS school_name,
               (s.active AND s.deleted_at IS NULL) AS school_usable
        FROM users u
@@ -336,6 +342,7 @@ router.post('/:id/impersonate', authorize('super_admin'), async (req: AuthReques
     const token = generateToken({
       id: u.id, email: u.email, role: u.role,
       schoolId: u.school_id, name: u.name, impersonatedBy: req.user!.id,
+      sv: u.session_version, impersonatorSv: req.user!.sv,
     });
 
     res.json({

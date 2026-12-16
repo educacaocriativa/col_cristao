@@ -1,4 +1,4 @@
-import { clearSession, getToken, isDemoSession, isImpersonating, stopImpersonation, updateStoredUser } from './auth';
+import { clearSession, getToken, isDemoSession, isImpersonating, replaceToken, stopImpersonation, updateStoredUser } from './auth';
 import { getDemoMockFor } from './demoMocks';
 import { notify } from "@/app/_lib/notify";
 import type { PeiDetail, PeiList } from './pei';
@@ -26,6 +26,21 @@ function endInactiveSession(motivo: 'unidade-inativa' | 'conta-inativa' | 'sessa
     clearSession();
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.href = `/login?motivo=${motivo}`;
+  }
+}
+
+// Trocar a própria senha invalida o token atual e devolve um novo. Enquanto a
+// troca acontece, outra chamada com o token antigo não pode encerrar a sessão.
+let renewingToken = 0;
+async function keepSession<T>(call: () => Promise<T>): Promise<T> {
+  renewingToken++;
+  try {
+    const res = await call();
+    const token = (res as { token?: string } | undefined)?.token;
+    if (token) replaceToken(token);
+    return res;
+  } finally {
+    renewingToken--;
   }
 }
 
@@ -63,7 +78,7 @@ async function apiFetch<T = unknown>(
     const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
     if (res.status === 403 && err.code === 'SCHOOL_INACTIVE') endInactiveSession('unidade-inativa');
     if (res.status === 403 && err.code === 'ACCOUNT_INACTIVE') endInactiveSession('conta-inativa');
-    if (res.status === 401 && err.code === 'TOKEN_INVALID') endInactiveSession('sessao-expirada');
+    if (res.status === 401 && err.code === 'TOKEN_INVALID' && !renewingToken && token === getToken()) endInactiveSession('sessao-expirada');
     // Senha inicial/provisória da equipe: só segue depois de trocar
     if (res.status === 403 && err.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined'
         && !window.location.pathname.startsWith('/trocar-senha')) {
@@ -103,7 +118,7 @@ export const api = {
 export const authApi = {
   me: () => api.get('/api/auth/me'),
   changePassword: (current_password: string, new_password: string) =>
-    api.post('/api/auth/change-password', { current_password, new_password }),
+    keepSession(() => api.post('/api/auth/change-password', { current_password, new_password })),
 };
 
 // Turmas
@@ -313,7 +328,7 @@ export const usuariosApi = {
   importBulk: (usuarios: unknown[]) =>
     api.post('/api/usuarios/import', { usuarios }),
   update: (id: string, body: unknown) =>
-    api.put(`/api/usuarios/${id}`, body),
+    keepSession(() => api.put(`/api/usuarios/${id}`, body)),
   delete: (id: string) =>
     api.delete(`/api/usuarios/${id}`),
 };
@@ -529,7 +544,7 @@ async function fileFetch(path: string, options: RequestInit = {}): Promise<Respo
     const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
     if (res.status === 403 && err.code === 'SCHOOL_INACTIVE') endInactiveSession('unidade-inativa');
     if (res.status === 403 && err.code === 'ACCOUNT_INACTIVE') endInactiveSession('conta-inativa');
-    if (res.status === 401 && err.code === 'TOKEN_INVALID') endInactiveSession('sessao-expirada');
+    if (res.status === 401 && err.code === 'TOKEN_INVALID' && !renewingToken && token === getToken()) endInactiveSession('sessao-expirada');
     throw new Error(err.message || `HTTP ${res.status}`);
   }
   return res;

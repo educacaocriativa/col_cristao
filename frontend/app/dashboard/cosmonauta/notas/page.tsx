@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { getScoreColor } from "../../_lib/dashboardUtils";
 
 interface GradeRow {
@@ -55,7 +56,7 @@ export default function NotasPage() {
     []
   );
   // Todas as disciplinas das turmas do aluno, para listar também as que ainda não têm nota
-  const { data: mySubjects } = useQuery<SubjectRow[]>(
+  const { data: mySubjects, error: subjectsError, refetch: retrySubjects } = useQuery<SubjectRow[]>(
     () => alunosApi.getDisciplinas("me") as Promise<SubjectRow[]>,
     []
   );
@@ -147,6 +148,8 @@ export default function NotasPage() {
 
   return (
     <div className="p-6 space-y-6">
+      {subjectsError && <LoadError compact what="todas as suas disciplinas" error={subjectsError} onRetry={retrySubjects} />}
+
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {stats.map((stat) => (
@@ -188,7 +191,7 @@ export default function NotasPage() {
       </div>
 
       {/* Grades table */}
-      {subjects.length === 0 ? (
+      {subjects.length === 0 && subjectsError ? null : subjects.length === 0 ? (
         <div className="flex flex-col items-center gap-3 py-16 text-center">
           <span className="text-4xl">📊</span>
           <p className="text-sm font-semibold text-white">Você ainda não está matriculado em nenhuma disciplina.</p>

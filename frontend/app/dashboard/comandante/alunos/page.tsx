@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { alunosApi, turmasApi, usuariosApi } from "../../../_lib/api";
 import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import React from "react";
@@ -107,10 +108,10 @@ export default function AlunosAdminPage() {
   const [editSaving, setEditSaving] = useState(false);
   const [busyId,     setBusyId]     = useState<string | null>(null);
 
-  const { data: alunos, loading, refetch } = useQuery<Aluno[]>(
+  const { data: alunos, loading, error: alunosError, refetch } = useQuery<Aluno[]>(
     () => alunosApi.list() as Promise<Aluno[]>, []
   );
-  const { data: turmas } = useQuery<Turma[]>(
+  const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
   );
 
@@ -431,9 +432,11 @@ export default function AlunosAdminPage() {
         </select>
       </div>
 
-      <p className="text-xs" style={{ color: "rgba(255,255,255,0.3)" }}>
+      {turmasError && !alunosError && <LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} />}
+
+      {!alunosError && <p className="text-xs" style={{ color: "rgba(255,255,255,0.3)" }}>
         {filtered.length} aluno{filtered.length !== 1 ? "s" : ""} encontrado{filtered.length !== 1 ? "s" : ""}
-      </p>
+      </p>}
 
       {/* List */}
       {loading ? (
@@ -441,6 +444,8 @@ export default function AlunosAdminPage() {
           <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin"
             style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
         </div>
+      ) : alunosError ? (
+        <LoadError compact error={alunosError} onRetry={() => { refetch(); if (turmasError) retryTurmas(); }} />
       ) : (
         <div className="space-y-2">
           {filtered.length === 0 && (
@@ -1068,7 +1073,8 @@ export default function AlunosAdminPage() {
                           {g}
                         </button>
                       ))}
-                      {gradeNames.length === 0 && (
+                      {gradeNames.length === 0 && turmasError && <LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} />}
+                      {gradeNames.length === 0 && !turmasError && (
                         <p className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>Nenhuma turma cadastrada ainda.</p>
                       )}
                     </div>

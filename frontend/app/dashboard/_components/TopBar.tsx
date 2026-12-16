@@ -47,6 +47,7 @@ function timeAgo(iso?: string): string {
 export default function TopBar({ title, subtitle, userId, comunicadosHref, onMenuClick, menuOpen = false }: TopBarProps) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Comunicado[] | null>(null);
+  const [failed, setFailed] = useState(false);
   // Só é montado depois do login (no navegador), então dá para ler o armazenamento já aqui
   const [seenAt, setSeenAt] = useState(() => readSeen(userId));
   const boxRef = useRef<HTMLDivElement>(null);
@@ -58,8 +59,9 @@ export default function TopBar({ title, subtitle, userId, comunicadosHref, onMen
         // Mais recentes primeiro (a API ordena por prioridade)
         list.sort((a, b) => new Date(b.published_at ?? 0).getTime() - new Date(a.published_at ?? 0).getTime());
         setItems(list);
+        setFailed(false);
       })
-      .catch(() => setItems([]));
+      .catch(() => setFailed(true)); // mantém a lista anterior, se houver
   }, []);
 
   // Carrega ao abrir a tela e a cada 2 minutos
@@ -161,7 +163,15 @@ export default function TopBar({ title, subtitle, userId, comunicadosHref, onMen
               <p className="text-sm font-semibold" style={{ color: "#f0c040" }}>Comunicados</p>
             </div>
 
-            {items === null ? (
+            {items === null && failed ? (
+              <div role="alert" className="px-4 py-5 text-xs text-center" style={{ color: "#f87171" }}>
+                <p>Não foi possível carregar os comunicados.</p>
+                <button type="button" onClick={load} className="mt-2 px-3 py-1.5 rounded-lg font-semibold"
+                  style={{ color: "#f0c040", background: "rgba(240,192,64,0.08)" }}>
+                  Tentar de novo
+                </button>
+              </div>
+            ) : items === null ? (
               <p className="px-4 py-5 text-xs text-center" style={{ color: "rgba(255,255,255,0.45)" }}>Carregando…</p>
             ) : items.length === 0 ? (
               <p className="px-4 py-5 text-xs text-center" style={{ color: "rgba(255,255,255,0.45)" }}>Nenhum comunicado no momento.</p>

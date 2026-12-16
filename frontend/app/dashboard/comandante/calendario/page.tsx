@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { calendarApi, turmasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 const TYPE_CONFIG: Record<string, { label: string; color: string; bg: string; icon: string }> = {
@@ -49,7 +50,7 @@ export default function CalendarioPage() {
     () => calendarApi.list({ year: String(year) }) as Promise<Evento[]>,
     [year]
   );
-  const { data: turmas } = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>);
+  const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>);
 
   const [adding, setAdding] = useState(false);
   const [title, setTitle]   = useState("");
@@ -197,6 +198,7 @@ export default function CalendarioPage() {
                   <option key={t.id} value={t.id} style={{ background: "#0a1638" }}>👥 {t.full_name || t.name}</option>
                 ))}
               </select>
+              {turmasError && <div className="mt-2"><LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} /></div>}
             </div>
             <div className="sm:col-span-2">
               <label className="text-xs font-semibold mb-1.5 block" style={labelStyle}>Descrição (opcional)</label>

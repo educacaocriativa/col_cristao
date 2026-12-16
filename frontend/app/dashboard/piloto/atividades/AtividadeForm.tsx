@@ -4,6 +4,7 @@ import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { turmasApi, atividadesApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import type { QuestionType, Alternative, MatchPair } from "../../_components/activityMockData";
 import { notify } from "@/app/_lib/notify";
 
@@ -247,7 +248,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
   const [publishing, setPublishing] = useState(false);
 
   // Real turmas/subjects
-  const { data: turmas } = useQuery<TurmaOption[]>(
+  const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<TurmaOption[]>(
     () => turmasApi.list() as Promise<TurmaOption[]>,
     []
   );
@@ -513,6 +514,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                 Turma *
               </label>
               <div className="space-y-2">
+                {turmasError && <LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} />}
                 {(turmas ?? []).map((t) => (
                   <button key={t.id} disabled={locked}
                     onClick={() => { if (t.id !== draft.classId) { setField("classId", t.id); setField("subjectId", ""); } }}

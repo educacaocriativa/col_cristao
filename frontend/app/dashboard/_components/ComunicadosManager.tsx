@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "../../_lib/useQuery";
+import LoadError from "./LoadError";
 import { comunicadosApi, turmasApi } from "../../_lib/api";
 import { notify } from "@/app/_lib/notify";
 
@@ -54,7 +55,7 @@ export default function ComunicadosManager({ canCreate = true }: Props) {
   const { data, loading, error, refetch } = useQuery<Comunicado[]>(
     () => comunicadosApi.list({ incluir_expirados: "1" }) as Promise<Comunicado[]>
   );
-  const { data: turmas } = useQuery<Turma[]>(
+  const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<Turma[]>(
     canCreate ? () => turmasApi.list() as Promise<Turma[]> : null
   );
 
@@ -152,6 +153,7 @@ export default function ComunicadosManager({ canCreate = true }: Props) {
                 </option>
               ))}
             </select>
+            {turmasError && <div className="mt-2"><LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} /></div>}
             <p className="text-[11px] mt-1" style={{ color: "rgba(255,255,255,0.35)" }}>
               {target ? "Só os alunos dessa turma e os responsáveis deles vão ver." : "Todos os alunos e responsáveis da unidade vão ver."}
             </p>

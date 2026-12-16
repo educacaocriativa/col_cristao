@@ -29,6 +29,10 @@ export interface JWTPayload {
   name: string;
   /** Preenchido quando o Admin geral está "acessando como" este usuário. */
   impersonatedBy?: string;
+  /** users.session_version no momento do login; trocar a senha aumenta o número e derruba os logins antigos. */
+  sv?: number;
+  /** O mesmo, para a conta do Admin geral que está "acessando como". */
+  impersonatorSv?: number;
 }
 
 export type UserRole =
@@ -43,6 +47,12 @@ export const generateToken = (payload: JWTPayload): string => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN as any });
 };
+
+/** Novo token para quem trocou a própria senha: continua logado enquanto as outras sessões caem. */
+export const renewToken = (user: JWTPayload, sessionVersion: number): string => generateToken({
+  id: user.id, email: user.email, role: user.role, schoolId: user.schoolId, name: user.name,
+  impersonatedBy: user.impersonatedBy, impersonatorSv: user.impersonatorSv, sv: sessionVersion,
+});
 
 export const verifyToken = (token: string): JWTPayload => {
   return jwt.verify(token, JWT_SECRET) as JWTPayload;

@@ -557,7 +557,11 @@ router.post('/:id/responsavel/nova-senha', authorize('admin', 'super_admin'), as
       res.status(403).json({ message: 'Este acesso pertence a outra unidade.' }); return;
     }
     const password = newGuardianPassword();
-    await query(`UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`, [await bcrypt.hash(password, 10), parent.id]);
+    await query(
+      `UPDATE users SET password_hash = $1, session_version = session_version + 1, updated_at = NOW() WHERE id = $2`,
+      [await bcrypt.hash(password, 10), parent.id]
+    );
+    forgetUserStatus(parent.id);
     res.json({ name: parent.name, email: g.email, password, message: 'Nova senha gerada.' });
   } catch (err) {
     console.error('POST /alunos/:id/responsavel/nova-senha:', err);

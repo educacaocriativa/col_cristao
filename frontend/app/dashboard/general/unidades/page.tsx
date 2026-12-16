@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   schoolsApi,
@@ -9,6 +9,7 @@ import {
   impersonateApi,
 } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import {
   startImpersonation,
   ROLE_DASHBOARD,
@@ -208,7 +209,6 @@ export default function UnidadesPage() {
   const [alunos, setAlunos] = useState<AlunoForm[]>([{ ...EMPTY_ALUNO }]);
   // Falhas de cadastro por etapa do assistente (chave = número da etapa)
   const [stepErrors, setStepErrors] = useState<Record<number, string[]>>({});
-  const [gradeLevels, setGradeLevels] = useState<GradeLevel[]>([]);
   const [summary, setSummary] = useState({
     admin: 0,
     turmas: 0,
@@ -220,15 +220,19 @@ export default function UnidadesPage() {
   const {
     data: schools,
     loading,
+    error: schoolsError,
     refetch,
   } = useQuery<School[]>(() => schoolsApi.list() as Promise<School[]>, []);
 
-  useEffect(() => {
-    schoolsApi
-      .gradeLevels()
-      .then((d) => setGradeLevels(d as GradeLevel[]))
-      .catch(() => {});
-  }, []);
+  const {
+    data: gradeLevelData,
+    error: gradesError,
+    refetch: retryGrades,
+  } = useQuery<GradeLevel[]>(
+    () => schoolsApi.gradeLevels() as Promise<GradeLevel[]>,
+    [],
+  );
+  const gradeLevels = gradeLevelData ?? [];
 
   const totals = {
     students: (schools ?? []).reduce((s, u) => s + Number(u.student_count), 0),
@@ -853,6 +857,8 @@ export default function UnidadesPage() {
           >
             {loading
               ? "Carregando…"
+              : schoolsError
+              ? "—"
               : `${totals.active} unidade${totals.active !== 1 ? "s" : ""} ativa${totals.active !== 1 ? "s" : ""}`}
           </p>
         </div>
@@ -894,19 +900,19 @@ export default function UnidadesPage() {
           {
             icon: "👨‍🚀",
             label: "Total Alunos",
-            value: totals.students,
+            value: schoolsError ? "—" : totals.students,
             color: "#60a5fa",
           },
           {
             icon: "👨‍🏫",
             label: "Total Professores",
-            value: totals.teachers,
+            value: schoolsError ? "—" : totals.teachers,
             color: "#34d399",
           },
           {
             icon: "🏛",
             label: "Unidades Ativas",
-            value: totals.active,
+            value: schoolsError ? "—" : totals.active,
             color: "#f0c040",
           },
         ].map((s) => (
@@ -947,7 +953,11 @@ export default function UnidadesPage() {
         </div>
       )}
 
-      {!loading && (!schools || schools.length === 0) && (
+      {!loading && schoolsError && (
+        <LoadError compact error={schoolsError} onRetry={refetch} />
+      )}
+
+      {!loading && !schoolsError && (!schools || schools.length === 0) && (
         <div className="flex flex-col items-center gap-4 py-16 text-center">
           <span className="text-6xl">🏛</span>
           <p className="text-lg font-bold text-white">
@@ -964,7 +974,7 @@ export default function UnidadesPage() {
       )}
 
       {/* School list */}
-      {!loading && schools && schools.length > 0 && (
+      {!loading && !schoolsError && schools && schools.length > 0 && (
         <div className="space-y-3">
           {schools.map((u) => {
             const isOpen = selected === u.id;
@@ -1447,6 +1457,14 @@ export default function UnidadesPage() {
                           updateRow(setTurmas, i, { grade_level_id: v })
                         }
                       />
+                      {gradesError && (
+                        <LoadError
+                          compact
+                          what="os anos"
+                          error={gradesError}
+                          onRetry={retryGrades}
+                        />
+                      )}
                       <FormField
                         label="Nome da Turma"
                         value={t.name}

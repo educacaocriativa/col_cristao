@@ -4,6 +4,7 @@ import { use, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { trilhasApi, atividadesApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
+import LoadError from "../../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 type StepType = "video" | "pdf" | "activity" | "text";
@@ -57,7 +58,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
     [trailId]
   );
 
-  const { data: allActivities } = useQuery<Activity[]>(
+  const { data: allActivities, error: activitiesError, refetch: retryActivities } = useQuery<Activity[]>(
     () => atividadesApi.list() as Promise<Activity[]>,
     []
   );
@@ -388,7 +389,9 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
                       + Criar Nova Atividade ↗
                     </button>
                   </div>
-                  {(!activities || activities.length === 0) ? (
+                  {activitiesError ? (
+                    <LoadError compact what="as expedições" error={activitiesError} onRetry={retryActivities} />
+                  ) : (!activities || activities.length === 0) ? (
                     <div className="px-4 py-6 rounded-xl text-center"
                       style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
                       <p className="text-sm text-white">Nenhuma expedição desta turma e disciplina.</p>

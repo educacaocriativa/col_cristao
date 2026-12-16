@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { alunosApi, turmasApi, schoolsApi, subjectsApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
 
@@ -80,6 +81,7 @@ export default function TurmasAdminPage() {
   const [newTurmaName,     setNewTurmaName]     = useState("");
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
   const [linkingSubs,      setLinkingSubs]      = useState(false);
+  const [linkError,        setLinkError]        = useState<string | null>(null);
 
   // CSV import
   const [csvModal,     setCsvModal]     = useState(false);
@@ -87,19 +89,19 @@ export default function TurmasAdminPage() {
   const [csvImporting, setCsvImporting] = useState(false);
   const [csvResults,   setCsvResults]   = useState<{ lines: number[]; name: string; success: boolean; error?: string }[] | null>(null);
 
-  const { data: turmas, loading, refetch } = useQuery<Turma[]>(
+  const { data: turmas, loading, error: turmasError, refetch } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
   );
   // Turmas desativadas (arquivadas): ficam fora da lista principal
   const [showInactive, setShowInactive] = useState(false);
   const [statusId, setStatusId] = useState<string | null>(null);
-  const { data: inactiveTurmas, refetch: refetchInactive } = useQuery<Turma[]>(
+  const { data: inactiveTurmas, error: inactiveError, refetch: refetchInactive } = useQuery<Turma[]>(
     () => turmasApi.list({ inativas: "1" }) as Promise<Turma[]>, []
   );
-  const { data: gradeLevels } = useQuery<GradeLevel[]>(
+  const { data: gradeLevels, error: gradesError, refetch: retryGrades } = useQuery<GradeLevel[]>(
     () => schoolsApi.gradeLevels() as Promise<GradeLevel[]>, []
   );
-  const { data: subjects } = useQuery<Subject[]>(
+  const { data: subjects, error: subjectsError, refetch: retrySubjects } = useQuery<Subject[]>(
     () => subjectsApi.list() as Promise<Subject[]>, []
   );
 
@@ -109,10 +111,12 @@ export default function TurmasAdminPage() {
   );
 
   // Alunos distintos em alguma turma (quem está em duas turmas conta uma vez)
-  const { data: alunosEscola } = useQuery<{ id: string; classes: string | null }[]>(
+  const { data: alunosEscola, error: alunosError, refetch: retryAlunos } = useQuery<{ id: string; classes: string | null }[]>(
     () => alunosApi.list() as Promise<{ id: string; classes: string | null }[]>, []
   );
-  const totalStudents = (alunosEscola ?? []).filter(a => a.classes).length;
+  const totalStudents = alunosError ? "—" : (alunosEscola ?? []).filter(a => a.classes).length;
+  const totalTurmas = turmasError ? "—" : (turmas ?? []).length;
+  const listError = showInactive ? inactiveError : turmasError;
 
   // ── CSV handlers ─────────────────────────────────────────────
 
@@ -289,6 +293,7 @@ export default function TurmasAdminPage() {
     setModalStep(0);
     setNewTurmaId("");
     setSelectedSubjects([]);
+    setLinkError(null);
   }
 
   async function handleSave() {
@@ -322,12 +327,16 @@ export default function TurmasAdminPage() {
   async function handleLinkSubjects() {
     if (selectedSubjects.length === 0) { closeModal(); return; }
     setLinkingSubs(true);
+    setLinkError(null);
     try {
       await turmasApi.addSubjects(newTurmaId, selectedSubjects);
-    } catch { /* silencioso */ } finally {
+      closeModal();
+    } catch (err) {
+      // A turma já existe: a janela fica aberta, com as escolhas, para tentar de novo
+      setLinkError(err instanceof Error && !/^HTTP \d+$|failed to fetch/i.test(err.message) ? err.message : "Verifique a internet e tente de novo.");
+    } finally {
       setLinkingSubs(false);
     }
-    closeModal();
   }
 
   function toggleSubject(id: string) {
@@ -343,7 +352,7 @@ export default function TurmasAdminPage() {
             Turmas
           </h1>
           <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.45)" }}>
-            {loading ? "Carregando…" : `${(turmas ?? []).length} turmas · ${totalStudents} alunos`}
+            {loading ? "Carregando…" : `${totalTurmas} turmas · ${totalStudents} alunos`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -363,7 +372,7 @@ export default function TurmasAdminPage() {
       {/* Stats */}
       <div className="grid grid-cols-2 gap-4">
         {[
-          { icon: "🚀", label: "Turmas",      value: (turmas ?? []).length, color: "#60a5fa" },
+          { icon: "🚀", label: "Turmas",      value: totalTurmas, color: "#60a5fa" },
           { icon: "👨‍🚀", label: "Cosmonautas", value: totalStudents,         color: "#f0c040" },
         ].map((s) => (
           <div key={s.label} className="flex items-center gap-3 px-4 py-4 rounded-2xl"
@@ -376,6 +385,9 @@ export default function TurmasAdminPage() {
           </div>
         ))}
       </div>
+
+      {alunosError && !turmasError && <LoadError compact what="o total de alunos" error={alunosError} onRetry={retryAlunos} />}
+      {inactiveError && !turmasError && !showInactive && <LoadError compact what="as turmas desativadas" error={inactiveError} onRetry={refetchInactive} />}
 
       {/* Search */}
       <div className="relative">
@@ -409,6 +421,8 @@ export default function TurmasAdminPage() {
           <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin"
             style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
         </div>
+      ) : listError ? (
+        <LoadError compact error={listError} onRetry={() => { if (turmasError) refetch(); if (inactiveError) refetchInactive(); if (alunosError) retryAlunos(); }} />
       ) : list.length === 0 ? (
         <div className="text-center py-12 rounded-2xl"
           style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
@@ -716,6 +730,7 @@ export default function TurmasAdminPage() {
                     ))}
                   </select>
                 </div>
+                {gradesError && <LoadError compact what="os anos" error={gradesError} onRetry={retryGrades} />}
 
                 {/* Actions */}
                 <div className="flex gap-3 pt-1">
@@ -741,7 +756,9 @@ export default function TurmasAdminPage() {
                   Selecione as disciplinas que esta turma irá oferecer. Você pode alterar isso depois.
                 </p>
 
-                {(subjects ?? []).length === 0 ? (
+                {subjectsError ? (
+                  <LoadError compact what="as disciplinas" error={subjectsError} onRetry={retrySubjects} />
+                ) : (subjects ?? []).length === 0 ? (
                   <div className="text-center py-6 rounded-2xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                     <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Nenhuma disciplina cadastrada ainda.</p>
                   </div>
@@ -771,6 +788,14 @@ export default function TurmasAdminPage() {
                   </p>
                 )}
 
+                {linkError && (
+                  <div role="alert" className="rounded-xl px-4 py-3 text-xs"
+                    style={{ background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", color: "#f87171" }}>
+                    <p className="font-semibold">A turma foi criada, mas as disciplinas não foram vinculadas.</p>
+                    <p className="mt-1">{linkError}</p>
+                  </div>
+                )}
+
                 <div className="flex gap-3 pt-1">
                   <button onClick={closeModal} disabled={linkingSubs}
                     className="flex-1 py-3.5 rounded-2xl font-semibold text-sm disabled:opacity-50"
@@ -780,7 +805,7 @@ export default function TurmasAdminPage() {
                   <button onClick={handleLinkSubjects} disabled={linkingSubs || selectedSubjects.length === 0}
                     className="flex-1 py-3.5 rounded-2xl font-bold text-sm disabled:opacity-50"
                     style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" }}>
-                    {linkingSubs ? "Salvando…" : `Finalizar →`}
+                    {linkingSubs ? "Salvando…" : linkError ? "Tentar de novo →" : "Finalizar →"}
                   </button>
                 </div>
               </div>

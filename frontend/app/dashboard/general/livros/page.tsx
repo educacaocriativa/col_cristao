@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { booksApi, schoolsApi } from "../../../_lib/api";
+import LoadError from "../../_components/LoadError";
 import { canonicalSubject, dedupeSubjects, subjectStyle } from "../../_lib/subjectStyle";
 
 const MAX_PDF_MB = 400;
@@ -52,6 +53,7 @@ export default function LivrosAdminPage() {
   const [gradeLevels, setGradeLevels] = useState<GradeLevel[]>([]);
   const [subjectSuggestions, setSubjectSuggestions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [showCollectionForm, setShowCollectionForm] = useState(false);
   const [itemCollection, setItemCollection] = useState<BookCollection | null>(
@@ -85,8 +87,9 @@ export default function LivrosAdminPage() {
       .then((d) => setCollections(d as BookCollection[]));
   }
 
-  useEffect(() => {
-    Promise.all([
+  // O estado só muda quando as respostas chegam
+  function loadAll() {
+    return Promise.all([
       refetch(),
       schoolsApi.list().then((d) => setSchools(d as School[])),
       schoolsApi.gradeLevels().then((d) => setGradeLevels(d as GradeLevel[])),
@@ -94,7 +97,15 @@ export default function LivrosAdminPage() {
         .subjectSuggestions()
         .then((d) => setSubjectSuggestions(dedupeSubjects(d ?? [])))
         .catch(() => {}),
-    ]).finally(() => setLoading(false));
+    ])
+      .then(() => setLoadError(null))
+      .catch((err) => setLoadError(err instanceof Error ? err.message : "Erro desconhecido."))
+      .finally(() => setLoading(false));
+  }
+
+  useEffect(() => {
+    loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function resetCollectionForm() {
@@ -226,7 +237,11 @@ export default function LivrosAdminPage() {
         </button>
       </div>
 
-      {!loading && collections.length === 0 && (
+      {!loading && loadError && (
+        <LoadError compact error={loadError} onRetry={() => { setLoading(true); loadAll(); }} />
+      )}
+
+      {!loading && !loadError && collections.length === 0 && (
         <div
           className="rounded-2xl py-12 text-center"
           style={{

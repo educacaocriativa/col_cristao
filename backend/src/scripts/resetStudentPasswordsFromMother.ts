@@ -78,6 +78,7 @@ async function main() {
     await query(
       `UPDATE users
           SET password_hash = $1,
+              session_version = session_version + 1,
               updated_at = NOW()
         WHERE id = $2`,
       [hash, row.user_id]
