@@ -488,6 +488,7 @@ export function getDemoMockFor(path: string): any {
     return { ...turma, grade_level_name: turma.grade_name, academic_year: new Date().getFullYear(),
              students, studentCount: students.length };
   }
+  if (/^\/api\/turmas\/[^/]+\/disciplinas$/.test(pathOnly)) return { subjects: [], teachers: [], available: [] };
   if (/^\/api\/turmas\/[^/]+\/alunos$/.test(pathOnly)) {
     const id = pathOnly.split("/")[3];
     return CLASS_STUDENTS[id] ?? [];

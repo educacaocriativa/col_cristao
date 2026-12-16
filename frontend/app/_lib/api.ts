@@ -166,6 +166,14 @@ export const turmasApi = {
     api.post('/api/turmas/import', { turmas, academic_year }),
   addSubjects: (classId: string, subject_ids: string[]) =>
     api.post(`/api/turmas/${classId}/add-subjects`, { subject_ids }),
+  /** Direção: disciplinas da turma com o professor de cada uma, e o que dá para escolher. */
+  getDisciplinas: (classId: string) =>
+    api.get(`/api/turmas/${classId}/disciplinas`),
+  /** Define, troca ou tira (null) o professor da disciplina nesta turma. */
+  setDisciplinaProfessor: (classId: string, subjectId: string, teacher_id: string | null) =>
+    api.put(`/api/turmas/${classId}/disciplinas/${subjectId}`, { teacher_id }),
+  removeDisciplina: (classId: string, subjectId: string) =>
+    api.delete(`/api/turmas/${classId}/disciplinas/${subjectId}`),
   assignProfessor: (classId: string, userId: string, subject_ids: string[]) =>
     api.post(`/api/turmas/${classId}/add-professor`, { user_id: userId, subject_ids }),
   update: (id: string, body: unknown) =>

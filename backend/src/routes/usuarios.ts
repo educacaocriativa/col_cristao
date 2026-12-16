@@ -382,6 +382,10 @@ router.delete('/:id', async (req: AuthRequest, res) => {
       await db.query(`UPDATE users SET deleted_at=NOW(), active=false WHERE id = $1`, [target.id]);
       // Aluno removido sai das turmas (notas e chamadas ficam guardadas)
       await db.query(`UPDATE class_students SET active = false WHERE student_id = $1`, [target.id]);
+      // Professor removido libera as disciplinas, que ficam "sem professor" até alguém assumir
+      await db.query(`UPDATE class_subjects SET teacher_id = NULL WHERE teacher_id = $1`, [target.id]);
+      await db.query(`UPDATE schedule_slots SET teacher_id = NULL WHERE teacher_id = $1`, [target.id]);
+      await db.query(`DELETE FROM class_teachers WHERE teacher_id = $1`, [target.id]);
     });
     forgetUserStatus(target.id);
     res.json({ message: 'Usuário desativado.' });

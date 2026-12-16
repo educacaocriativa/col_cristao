@@ -6,6 +6,7 @@ import { useQuery } from "../../../_lib/useQuery";
 import LoadError from "../../_components/LoadError";
 import { alunosApi, turmasApi, schoolsApi, subjectsApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
+import DisciplinasModal from "./DisciplinasModal";
 
 const SHIFT_LABEL: Record<string, string> = {
   manha: "Manhã", tarde: "Tarde", noturno: "Noturno", integral: "Integral",
@@ -124,6 +125,7 @@ export default function TurmasAdminPage() {
   // Turmas desativadas (arquivadas): ficam fora da lista principal
   const [showInactive, setShowInactive] = useState(false);
   const [statusId, setStatusId] = useState<string | null>(null);
+  const [subjectsOf, setSubjectsOf] = useState<Turma | null>(null); // janela "Disciplinas e professores"
   const { data: inactiveTurmas, error: inactiveError, refetch: refetchInactive } = useQuery<Turma[]>(
     () => turmasApi.list({ inativas: "1" }) as Promise<Turma[]>, []
   );
@@ -536,12 +538,19 @@ export default function TurmasAdminPage() {
                       </Link>
                     ))}
                   </div>
+                  <button onClick={() => setSubjectsOf(tc)}
+                    className="w-full mt-2 py-2.5 rounded-xl text-xs font-semibold"
+                    style={{ background: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.75)", border: "1px solid rgba(255,255,255,0.1)" }}>
+                    📚 Disciplinas e professores
+                  </button>
                 </div>}
               </div>
             );
           })}
         </div>
       )}
+
+      {subjectsOf && <DisciplinasModal turma={subjectsOf} onClose={() => setSubjectsOf(null)} onChanged={refetch} />}
 
       {/* ── CSV IMPORT MODAL ── */}
       {csvModal && (
@@ -785,7 +794,7 @@ export default function TurmasAdminPage() {
             {modalStep === 2 && (
               <div className="space-y-4">
                 <p className="text-xs" style={{ color: "rgba(255,255,255,0.45)" }}>
-                  Selecione as disciplinas que esta turma irá oferecer. Você pode alterar isso depois.
+                  Selecione as disciplinas que esta turma irá oferecer. Você pode alterar isso depois, em &quot;Disciplinas e professores&quot;.
                 </p>
 
                 {subjectsError ? (

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { describeLinkIssues, linkTeacherToClass } from '../utils/teacherLinks';
+import { describeLinkIssues, linkTeacherToClass, setSubjectTeacher, unlinkIdleTeachers } from '../utils/teacherLinks';
 import { syncBimesterGrades } from '../utils/gradebook';
 import { subjectStyle, titleCaseSubject, uniqueSubjectCode } from '../utils/subjectStyle';
 import { familyClassIds } from '../utils/access';
@@ -1344,6 +1344,121 @@ router.post('/:id/add-subjects', authorize('admin', 'super_admin'), async (req: 
   } catch (err) {
     console.error('POST /turmas/:id/add-subjects:', err);
     res.status(500).json({ message: 'Erro ao vincular disciplinas.' });
+  }
+});
+
+// ── Disciplinas e professores da turma (direção) ─────────────
+/** O que já foi lançado na disciplina desta turma (com lançamentos, ela não pode sair). */
+async function subjectUsage(classId: string): Promise<Map<string, string[]>> {
+  const r = await query(
+    `SELECT subject_id, tipo, COUNT(*)::int AS n FROM (
+       SELECT subject_id, 'nota(s)' AS tipo FROM grades WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'avaliação(ões)' FROM grade_items WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'chamada(s)' FROM attendance WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'registro(s) no diário' FROM pedagogical_diary WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'expedição(ões)' FROM activities WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'material(is)' FROM materials WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'trilha(s)' FROM learning_trails WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'prova(s)' FROM school_exams WHERE class_id = $1
+     ) u GROUP BY subject_id, tipo ORDER BY tipo`,
+    [classId]
+  );
+  const map = new Map<string, string[]>();
+  for (const row of r.rows) map.set(row.subject_id, [...(map.get(row.subject_id) ?? []), `${row.n} ${row.tipo}`]);
+  return map;
+}
+
+// GET /api/turmas/:id/disciplinas — disciplinas (com professor), e o que dá para escolher
+router.get('/:id/disciplinas', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const classId = String(req.params.id);
+    const access = await classAccess(req, classId);
+    if (!access) return res.status(404).json({ message: 'Turma não encontrada.' });
+    const [subjects, teachers, available, usage] = await Promise.all([
+      query(
+        `SELECT DISTINCT ON (sub.name, sub.id) sub.id AS subject_id, sub.name, sub.icon, sub.color, sub.active,
+                u.id AS teacher_id, u.name AS teacher_name,
+                (SELECT COUNT(*)::int FROM schedule_slots ss WHERE ss.class_id = cs.class_id AND ss.subject_id = sub.id) AS slots
+         FROM class_subjects cs
+         JOIN subjects sub ON sub.id = cs.subject_id
+         LEFT JOIN users u ON u.id = cs.teacher_id AND u.deleted_at IS NULL
+         WHERE cs.class_id = $1
+         ORDER BY sub.name, sub.id, u.name NULLS LAST`,
+        [classId]
+      ),
+      query(
+        `SELECT id, name FROM users
+         WHERE school_id = $1 AND role = 'professor' AND active = true AND deleted_at IS NULL ORDER BY name`,
+        [access.schoolId]
+      ),
+      query(
+        `SELECT id, name, icon FROM subjects s
+         WHERE school_id = $1 AND active = true
+           AND NOT EXISTS (SELECT 1 FROM class_subjects cs WHERE cs.class_id = $2 AND cs.subject_id = s.id)
+         ORDER BY name`,
+        [access.schoolId, classId]
+      ),
+      subjectUsage(classId),
+    ]);
+    res.json({
+      subjects: subjects.rows.map((s) => ({ ...s, usage: usage.get(s.subject_id) ?? [] })),
+      teachers: teachers.rows,
+      available: available.rows,
+    });
+  } catch (err) {
+    console.error('GET /turmas/:id/disciplinas:', err);
+    res.status(500).json({ message: 'Erro ao buscar as disciplinas da turma.' });
+  }
+});
+
+// PUT /api/turmas/:id/disciplinas/:subjectId — define, troca ou tira (teacher_id: null) o professor
+router.put('/:id/disciplinas/:subjectId', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const classId = String(req.params.id), subjectId = String(req.params.subjectId);
+    const access = await classAccess(req, classId);
+    if (!access) return res.status(404).json({ message: 'Turma não encontrada.' });
+    const teacherId = req.body?.teacher_id;
+    if (teacherId !== null && !TURMA_UUID_RE.test(String(teacherId ?? ''))) {
+      return res.status(400).json({ message: 'Escolha o professor.' });
+    }
+    if (teacherId) {
+      const prof = await query(
+        `SELECT 1 FROM users WHERE id = $1 AND role = 'professor' AND school_id = $2 AND active = true AND deleted_at IS NULL`,
+        [teacherId, access.schoolId]
+      );
+      if (!prof.rows.length) return res.status(404).json({ message: 'Professor não encontrado nesta unidade.' });
+    }
+    const found = TURMA_UUID_RE.test(subjectId)
+      && await withTransaction((db) => setSubjectTeacher(db, classId, subjectId, teacherId));
+    if (!found) return res.status(404).json({ message: 'A turma não tem esta disciplina.' });
+    res.json({ message: teacherId ? 'Professor definido.' : 'Disciplina sem professor.' });
+  } catch (err) {
+    console.error('PUT /turmas/:id/disciplinas/:subjectId:', err);
+    res.status(500).json({ message: 'Erro ao definir o professor.' });
+  }
+});
+
+// DELETE /api/turmas/:id/disciplinas/:subjectId — tira a disciplina (só sem nada lançado)
+router.delete('/:id/disciplinas/:subjectId', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const classId = String(req.params.id), subjectId = String(req.params.subjectId);
+    if (!(await classAccess(req, classId))) return res.status(404).json({ message: 'Turma não encontrada.' });
+    const used = (await subjectUsage(classId)).get(subjectId);
+    if (used) return res.status(409).json({ message: `Não dá para tirar esta disciplina da turma: ela já tem ${used.join(', ')}.` });
+    const removed = TURMA_UUID_RE.test(subjectId) && await withTransaction(async (db) => {
+      const gone = await db.query(
+        `DELETE FROM class_subjects WHERE class_id = $1 AND subject_id = $2 RETURNING teacher_id`, [classId, subjectId]
+      );
+      if (!gone.rows.length) return false;
+      await db.query(`DELETE FROM schedule_slots WHERE class_id = $1 AND subject_id = $2`, [classId, subjectId]);
+      await unlinkIdleTeachers(db, classId, gone.rows.map((r) => r.teacher_id));
+      return true;
+    });
+    if (!removed) return res.status(404).json({ message: 'A turma não tem esta disciplina.' });
+    res.json({ message: 'Disciplina retirada da turma.' });
+  } catch (err) {
+    console.error('DELETE /turmas/:id/disciplinas/:subjectId:', err);
+    res.status(500).json({ message: 'Erro ao tirar a disciplina.' });
   }
 });
 

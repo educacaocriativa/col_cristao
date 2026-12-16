@@ -6,7 +6,7 @@ import { useQuery } from "../../../_lib/useQuery";
 import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
-interface Skill {
+interface Skill { total?: number;
   id: string; code: string; description: string;
   subject_area: string | null; grade_level: string | null; component: string | null;
   created_at: string;
@@ -65,7 +65,7 @@ export default function BNCCPage() {
   const [form, setForm]                   = useState({ ...EMPTY_FORM });
   const [editId, setEditId]               = useState<string | null>(null);
   const [saving, setSaving]               = useState(false);
-  const [importResult, setImportResult]   = useState<{ inserted: number; skipped: number } | null>(null);
+  const [importResult, setImportResult]   = useState<{ inserted: number; skipped: number; repeated?: number } | null>(null);
   const [importing, setImporting]         = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -116,7 +116,7 @@ export default function BNCCPage() {
       if (!skills.length) { notify("Nenhuma habilidade válida encontrada no CSV."); return; }
       setImporting(true);
       try {
-        const res = await bnccApi.bulk(skills) as { inserted: number; skipped: number };
+        const res = await bnccApi.bulk(skills) as { inserted: number; skipped: number; repeated?: number };
         setImportResult(res);
         refetch();
       } catch (err) {
@@ -136,9 +136,12 @@ export default function BNCCPage() {
     acc[k] = (acc[k] ?? 0) + 1;
     return acc;
   }, {});
-  // Com uma área escolhida, a lista só traz essa área: as outras vêm do cadastro (sem a contagem).
-  const areas = filterArea
-    ? [...new Set([...(meta?.subject_areas ?? []), filterArea])].sort((a, b) => a.localeCompare(b, "pt-BR"))
+  // O servidor manda no máximo 500 por vez; `total` é quantas existem com os filtros atuais
+  const total = skills?.[0]?.total ?? skills?.length ?? 0;
+  const truncated = (skills?.length ?? 0) < total;
+  // Com uma área escolhida (ou lista cortada), as áreas vêm do cadastro, sem a contagem.
+  const areas = filterArea || truncated
+    ? [...new Set([...(meta?.subject_areas ?? []), ...(filterArea ? [filterArea] : [])])].sort((a, b) => a.localeCompare(b, "pt-BR"))
     : Object.keys(totalByArea);
 
   if (skillsError ?? metaError) return <LoadError error={skillsError ?? metaError} onRetry={() => { if (skillsError) refetch(); if (metaError) retryMeta(); }} />;
@@ -152,7 +155,7 @@ export default function BNCCPage() {
             BNCC / Currículo
           </h1>
           <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-            {loading ? "Carregando…" : `${skills?.length ?? 0} habilidades carregadas`}
+            {loading ? "Carregando…" : `${total} ${total === 1 ? "habilidade" : "habilidades"}${search || filterArea || filterLevel ? " com estes filtros" : ""}`}
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
@@ -178,7 +181,7 @@ export default function BNCCPage() {
         <div className="flex items-center justify-between px-4 py-3 rounded-xl"
           style={{ background: "rgba(52,211,153,0.1)", border: "1px solid rgba(52,211,153,0.2)" }}>
           <p className="text-sm" style={{ color: "#34d399" }}>
-            ✅ Importação concluída: <strong>{importResult.inserted}</strong> inseridas, <strong>{importResult.skipped}</strong> ignoradas
+            ✅ Importação concluída: <strong>{importResult.inserted}</strong> inseridas, <strong>{importResult.repeated ?? 0}</strong> já existiam, <strong>{importResult.skipped}</strong> com erro
           </p>
           <button onClick={() => setImportResult(null)} style={{ color: "rgba(255,255,255,0.4)" }}>✕</button>
         </div>
@@ -208,7 +211,7 @@ export default function BNCCPage() {
                 color: filterArea === area ? "#f0c040" : "rgba(255,255,255,0.5)",
                 border: `1px solid ${filterArea === area ? "rgba(240,192,64,0.3)" : "rgba(255,255,255,0.08)"}`,
               }}>
-              {area}{totalByArea[area] !== undefined ? ` (${totalByArea[area]})` : ""}
+              {area}{!truncated && totalByArea[area] !== undefined ? ` (${totalByArea[area]})` : ""}
             </button>
           ))}
         </div>
@@ -246,6 +249,13 @@ export default function BNCCPage() {
             Importe um CSV ou cadastre manualmente.
           </p>
         </div>
+      )}
+
+      {!loading && truncated && (
+        <p role="status" className="text-sm px-4 py-3 rounded-xl"
+          style={{ background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.2)", color: "#fbbf24" }}>
+          Mostrando as primeiras {skills?.length} de {total} habilidades. Use a busca ou os filtros para achar as outras.
+        </p>
       )}
 
       {!loading && skills && skills.length > 0 && (
