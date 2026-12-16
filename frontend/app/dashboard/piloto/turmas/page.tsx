@@ -43,7 +43,8 @@ function getWeekDates(): Date[] {
 }
 
 function fmtDate(d: Date) {
-  return d.toISOString().split("T")[0];
+  // Data do calendário local: toISOString() usa UTC e, à noite, viraria o dia seguinte
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 export default function TurmasPage() {

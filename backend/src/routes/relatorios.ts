@@ -74,6 +74,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
       WITH g AS (
         SELECT g.student_id, g.class_id, g.subject_id, g.bimester, ${SCORE} AS nota
         FROM grades g
+        JOIN users su ON su.id = g.student_id AND su.deleted_at IS NULL
         JOIN classes c ON c.id = g.class_id
         WHERE ${classWhere} ${bimesterWhere} AND ${SCORE} IS NOT NULL
       )`;
@@ -81,6 +82,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
       WITH f AS (
         SELECT a.class_id, ar.student_id, ar.status
         FROM attendance_records ar
+        JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
         JOIN attendance a ON a.id = ar.attendance_id
         JOIN classes c ON c.id = a.class_id
         WHERE ${classWhere}
@@ -98,6 +100,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
                 (SELECT ROUND(COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric
                           / NULLIF(COUNT(*), 0) * 100, 1)::float
                    FROM attendance_records ar JOIN attendance a ON a.id = ar.attendance_id
+                   JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
                    JOIN classes c ON c.id = a.class_id WHERE ${classWhere}) AS frequencia
          FROM g`,
         params
@@ -118,6 +121,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
          LEFT JOIN LATERAL (
            SELECT ROUND(AVG(m)::numeric, 1)::float AS media, COUNT(*) FILTER (WHERE m < ${PASSING})::int AS abaixo
            FROM (SELECT g.student_id, AVG(${SCORE}) AS m FROM grades g
+                 JOIN users su ON su.id = g.student_id AND su.deleted_at IS NULL
                  WHERE g.class_id = c.id ${bimesterWhere} AND ${SCORE} IS NOT NULL
                  GROUP BY g.student_id) x
          ) gs ON true
@@ -125,6 +129,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
            SELECT ROUND(COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric
                         / NULLIF(COUNT(*), 0) * 100, 1)::float AS frequencia
            FROM attendance_records ar JOIN attendance a ON a.id = ar.attendance_id
+           JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
            WHERE a.class_id = c.id
          ) fs ON true
          WHERE ${classWhere}
@@ -248,6 +253,7 @@ router.get('/frequencia', async (req: AuthRequest, res) => {
               ROUND(COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric
                     / NULLIF(COUNT(*), 0) * 100, 1)::float AS percentual
        FROM attendance_records ar
+       JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
        JOIN attendance a ON a.id = ar.attendance_id
        JOIN classes c ON c.id = a.class_id
        WHERE ${classWhere}

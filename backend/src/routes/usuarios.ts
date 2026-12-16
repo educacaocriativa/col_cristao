@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
-import { query } from '../config/database';
+import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest, forgetUserStatus } from '../middleware/auth';
 import { sendWelcomeEmail } from '../config/mailer';
 import { generateToken, renewToken } from '../config/jwt';
@@ -378,10 +378,11 @@ router.delete('/:id', async (req: AuthRequest, res) => {
     if (target.id === req.user!.id) {
       return res.status(400).json({ message: 'Você não pode remover a própria conta.' });
     }
-    await query(
-      `UPDATE users SET deleted_at=NOW(), active=false WHERE id = $1`,
-      [target.id]
-    );
+    await withTransaction(async (db) => {
+      await db.query(`UPDATE users SET deleted_at=NOW(), active=false WHERE id = $1`, [target.id]);
+      // Aluno removido sai das turmas (notas e chamadas ficam guardadas)
+      await db.query(`UPDATE class_students SET active = false WHERE student_id = $1`, [target.id]);
+    });
     forgetUserStatus(target.id);
     res.json({ message: 'Usuário desativado.' });
   } catch (err) {

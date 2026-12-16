@@ -162,8 +162,8 @@ export const turmasApi = {
     api.get(`/api/turmas${toQuery(params)}`),
   create: (body: unknown) =>
     api.post('/api/turmas', body),
-  importBulk: (turmas: unknown[]) =>
-    api.post('/api/turmas/import', { turmas }),
+  importBulk: (turmas: unknown[], academic_year: number) =>
+    api.post('/api/turmas/import', { turmas, academic_year }),
   addSubjects: (classId: string, subject_ids: string[]) =>
     api.post(`/api/turmas/${classId}/add-subjects`, { subject_ids }),
   assignProfessor: (classId: string, userId: string, subject_ids: string[]) =>

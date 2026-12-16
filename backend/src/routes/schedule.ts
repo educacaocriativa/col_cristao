@@ -67,8 +67,11 @@ router.get('/week', async (req: AuthRequest, res) => {
               c.id AS class_id, c.full_name AS class_name
        FROM schedule_slots ss
        JOIN subjects sub ON sub.id = ss.subject_id
-       JOIN classes c ON c.id = ss.class_id
+       JOIN classes c ON c.id = ss.class_id AND c.active = true
+       LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
        WHERE ss.teacher_id = $1
+         -- turmas do ano que vem só entram na agenda quando o ano começar
+         AND (ay.year IS NULL OR ay.year <= EXTRACT(YEAR FROM NOW() AT TIME ZONE 'America/Sao_Paulo'))
        ORDER BY ss.day_of_week, ss.period`,
       [userId]
     );

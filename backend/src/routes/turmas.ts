@@ -144,7 +144,49 @@ async function classExists(schoolId: string, ayId: string, gradeLevelId: string,
   return r.rows.length > 0;
 }
 
-const DUPLICATE_CLASS_MESSAGE = 'Turma já existe (mesmo nome, ano/série e turno nesta unidade).';
+// ── Ano letivo ───────────────────────────────────────────────
+const ACADEMIC_YEAR_MESSAGE = 'Ano letivo inválido: escolha o ano atual ou o próximo.';
+const currentYearBR = () => Number(todayBR().slice(0, 4));
+
+/** Ano letivo pedido no cadastro: o atual (padrão) ou o próximo. Outro valor → null. */
+function parseAcademicYear(raw: unknown): number | null {
+  const current = currentYearBR();
+  if (raw === undefined || raw === null || raw === '') return current;
+  const y = Number(raw);
+  return y === current || y === current + 1 ? y : null;
+}
+
+/** Id do ano letivo da unidade; cria se ainda não existir. */
+async function academicYearId(schoolId: string, year: number): Promise<string> {
+  const existing = await query(
+    `SELECT id FROM academic_years WHERE school_id = $1 AND year = $2 LIMIT 1`,
+    [schoolId, year]
+  );
+  if (existing.rows.length) return existing.rows[0].id;
+  const created = await query(
+    `INSERT INTO academic_years (school_id, year, start_date, end_date, active)
+     VALUES ($1,$2,$3,$4,true) RETURNING id`,
+    [schoolId, year, `${year}-02-01`, `${year}-12-15`]
+  );
+  return created.rows[0].id;
+}
+
+/**
+ * Nome completo da turma nova: "1º Ano | Alfa". Leva o ano — "1º Ano | Alfa (2027)" —
+ * quando é do próximo ano ou quando já há uma turma ativa com o mesmo nome em outro
+ * ano letivo. As importações acham a turma pelo nome, e as listas mostram só ele.
+ */
+async function newClassFullName(schoolId: string, ayId: string, year: number, base: string): Promise<string> {
+  if (year > currentYearBR()) return `${base} (${year})`;
+  const same = await query(
+    `SELECT 1 FROM classes WHERE school_id = $1 AND academic_year_id <> $2 AND active = true
+       AND LOWER(TRIM(full_name)) = LOWER($3) LIMIT 1`,
+    [schoolId, ayId, base]
+  );
+  return same.rows.length ? `${base} (${year})` : base;
+}
+
+const DUPLICATE_CLASS_MESSAGE = 'Turma já existe (mesmo nome, ano/série, turno e ano letivo nesta unidade).';
 
 // ── POST /api/turmas/import — importar turmas em lote ────────
 router.post('/import', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
@@ -156,24 +198,10 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
       return res.status(400).json({ message: 'Nenhuma turma para importar.' });
     }
 
-    const currentYear = new Date().getFullYear();
-
-    // Get or create academic year once
-    let ayId: string;
-    const existingAy = await query(
-      `SELECT id FROM academic_years WHERE school_id = $1 AND year = $2 LIMIT 1`,
-      [userSchoolId, currentYear]
-    );
-    if (existingAy.rows.length) {
-      ayId = existingAy.rows[0].id;
-    } else {
-      const created = await query(
-        `INSERT INTO academic_years (school_id, year, start_date, end_date, active)
-         VALUES ($1,$2,$3,$4,true) RETURNING id`,
-        [userSchoolId, currentYear, `${currentYear}-02-01`, `${currentYear}-12-15`]
-      );
-      ayId = created.rows[0].id;
-    }
+    if (!userSchoolId) return res.status(400).json({ message: 'Escolha a unidade das turmas.' });
+    const year = parseAcademicYear(req.body.academic_year);
+    if (!year) return res.status(400).json({ message: ACADEMIC_YEAR_MESSAGE });
+    const ayId = await academicYearId(userSchoolId, year);
 
     type ImportResult = { row: number; name: string; success: boolean; error?: string };
     const results: ImportResult[] = [];
@@ -182,8 +210,16 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
       const r = rows[i];
       const rowNum = i + 1;
 
-      if (!r.name?.trim()) {
+      if (typeof r?.name !== 'string' || !r.name.trim()) {
         results.push({ row: rowNum, name: `Linha ${rowNum}`, success: false, error: 'nome_turma é obrigatório.' });
+        continue;
+      }
+      if (r.name.trim().length > 100) {
+        results.push({ row: rowNum, name: r.name.trim(), success: false, error: 'O nome da turma pode ter no máximo 100 caracteres.' });
+        continue;
+      }
+      if (typeof r.grade_level_name === 'string' && r.grade_level_name.trim().length > 100) {
+        results.push({ row: rowNum, name: r.name.trim(), success: false, error: 'O ano/série pode ter no máximo 100 caracteres.' });
         continue;
       }
 
@@ -196,9 +232,9 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
         }
 
         const shift = normalizeShift(r.shift);
-        const fullName = `${gl.name} | ${r.name.trim()}`;
+        const fullName = await newClassFullName(userSchoolId, ayId, year, `${gl.name} | ${r.name.trim()}`);
 
-        if (await classExists(userSchoolId!, ayId, gl.id, r.name, shift)) {
+        if (await classExists(userSchoolId, ayId, gl.id, r.name, shift)) {
           results.push({ row: rowNum, name: fullName, success: false, error: DUPLICATE_CLASS_MESSAGE });
           continue;
         }
@@ -218,7 +254,7 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
           : [];
         if (Array.isArray(r.subject_names)) {
           for (const sn of r.subject_names as string[]) {
-            const sid = await resolveSubjectByName(userSchoolId!, sn);
+            const sid = await resolveSubjectByName(userSchoolId, sn);
             if (sid && !subjectIds.includes(sid)) subjectIds.push(sid);
           }
         }
@@ -272,26 +308,11 @@ router.post('/', authorize('admin', 'super_admin'), async (req: AuthRequest, res
     if (!grade_level_id || !TURMA_UUID_RE.test(String(grade_level_id))) return res.status(400).json({ message: 'Escolha o ano/série da turma.' });
     const gl = await query(`SELECT name FROM grade_levels WHERE id = $1`, [grade_level_id]);
     if (!gl.rows.length) return res.status(400).json({ message: 'Ano/série inválido.' });
-    const currentYear = new Date().getFullYear();
+    const year = parseAcademicYear(req.body.academic_year);
+    if (!year) return res.status(400).json({ message: ACADEMIC_YEAR_MESSAGE });
+    const ayId = await academicYearId(targetSchoolId, year);
 
-    // Get or create academic year for this school
-    let ayId: string;
-    const existing = await query(
-      `SELECT id FROM academic_years WHERE school_id = $1 AND year = $2 LIMIT 1`,
-      [targetSchoolId, currentYear]
-    );
-    if (existing.rows.length) {
-      ayId = existing.rows[0].id;
-    } else {
-      const created = await query(
-        `INSERT INTO academic_years (school_id, year, start_date, end_date, active)
-         VALUES ($1, $2, $3, $4, true) RETURNING id`,
-        [targetSchoolId, currentYear, `${currentYear}-02-01`, `${currentYear}-12-15`]
-      );
-      ayId = created.rows[0].id;
-    }
-
-    const fullName = `${gl.rows[0].name} | ${name}`;
+    const fullName = await newClassFullName(targetSchoolId, ayId, year, `${gl.rows[0].name} | ${name}`);
 
     if (await classExists(targetSchoolId, ayId, grade_level_id, name, shift)) {
       return res.status(409).json({ message: DUPLICATE_CLASS_MESSAGE });
@@ -302,7 +323,7 @@ router.post('/', authorize('admin', 'super_admin'), async (req: AuthRequest, res
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
       [targetSchoolId, ayId, grade_level_id, name, fullName, shift]
     );
-    res.status(201).json({ id: result.rows[0].id });
+    res.status(201).json({ id: result.rows[0].id, full_name: fullName });
   } catch (err) {
     console.error('POST /turmas:', err);
     res.status(500).json({ message: 'Erro ao criar turma.' });
@@ -322,7 +343,7 @@ router.get('/', async (req: AuthRequest, res) => {
 
     if (role === 'professor') {
       sql = `
-        SELECT c.id, c.name, c.full_name, c.shift,
+        SELECT c.id, c.name, c.full_name, c.shift, ay.year AS academic_year,
                gl.name AS grade_level_name, gl.segment,
                COUNT(DISTINCT cs2.student_id)::int AS student_count,
                s.name AS school_name,
@@ -342,17 +363,18 @@ router.get('/', async (req: AuthRequest, res) => {
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         LEFT JOIN class_students cs2 ON cs2.class_id = c.id AND cs2.active = true
         JOIN schools s ON s.id = c.school_id
+        LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
         WHERE c.id IN (
           SELECT DISTINCT class_id FROM class_subjects WHERE teacher_id = $1
           UNION
           SELECT DISTINCT class_id FROM class_teachers WHERE teacher_id = $1
         ) AND c.active = true
-        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name
+        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name, ay.year
         ORDER BY gl.order_index, c.name`;
       params = [userId];
     } else if (role === 'super_admin') {
       sql = `
-        SELECT c.id, c.name, c.full_name, c.shift,
+        SELECT c.id, c.name, c.full_name, c.shift, ay.year AS academic_year,
                gl.name AS grade_level_name, gl.segment, gl.order_index,
                COUNT(DISTINCT cs2.student_id)::int AS student_count,
                COALESCE((
@@ -366,13 +388,14 @@ router.get('/', async (req: AuthRequest, res) => {
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         LEFT JOIN class_students cs2 ON cs2.class_id = c.id AND cs2.active = true
         JOIN schools s ON s.id = c.school_id
+        LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
         WHERE c.active = ${inactive ? 'false' : 'true'}
-        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name
+        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name, ay.year
         ORDER BY s.name, gl.order_index, c.name`;
       params = [];
     } else {
       sql = `
-        SELECT c.id, c.name, c.full_name, c.shift,
+        SELECT c.id, c.name, c.full_name, c.shift, ay.year AS academic_year,
                gl.name AS grade_level_name, gl.segment, gl.order_index,
                COUNT(DISTINCT cs2.student_id)::int AS student_count,
                COALESCE((
@@ -386,9 +409,10 @@ router.get('/', async (req: AuthRequest, res) => {
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         LEFT JOIN class_students cs2 ON cs2.class_id = c.id AND cs2.active = true
         JOIN schools s ON s.id = c.school_id
+        LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
         WHERE c.school_id = $1 AND c.active = ${inactive ? 'false' : 'true'}
           AND ($2::uuid[] IS NULL OR c.id = ANY($2::uuid[]))
-        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name
+        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name, ay.year
         ORDER BY gl.order_index, c.name`;
       // Aluno e responsável: só as turmas do aluno / dos filhos. Admin e coordenação: a unidade toda.
       const onlyClasses = role === 'aluno' || role === 'pais' ? await familyClassIds(req.user!) : null;
@@ -411,8 +435,9 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
     const { name, shift, grade_level_id } = req.body;
 
     const current = await query(
-      `SELECT id, school_id, academic_year_id, grade_level_id, name, shift
-       FROM classes WHERE id = $1 AND active = true`,
+      `SELECT c.id, c.school_id, c.academic_year_id, c.grade_level_id, c.name, c.shift, c.full_name, ay.year
+       FROM classes c LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
+       WHERE c.id = $1 AND c.active = true`,
       [req.params.id]
     );
     const turma = current.rows[0];
@@ -441,7 +466,9 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
 
     const gl = await query(`SELECT name FROM grade_levels WHERE id = $1`, [newGradeId]);
     if (!gl.rows.length) return res.status(400).json({ message: 'Ano/série inválido.' });
-    const fullName = `${gl.rows[0].name} | ${newName}`;
+    // Turma que leva o ano no nome — "Alfa (2027)" — continua com ele
+    const yearTag = turma.year && String(turma.full_name ?? '').endsWith(` (${turma.year})`) ? ` (${turma.year})` : '';
+    const fullName = `${gl.rows[0].name} | ${newName}${yearTag}`;
 
     const dup = await query(
       `SELECT 1 FROM classes
@@ -865,7 +892,7 @@ router.get('/:id/notas', authorize('professor', 'admin', 'pedagogico', 'super_ad
              g.subject_id, sub.name AS subject_name,
              g.bimester, g.score, g.recovery_score, g.final_score
       FROM grades g
-      JOIN users u ON u.id = g.student_id
+      JOIN users u ON u.id = g.student_id AND u.deleted_at IS NULL
       JOIN subjects sub ON sub.id = g.subject_id
       WHERE g.class_id = $1`;
     const params: unknown[] = [id];
@@ -987,7 +1014,7 @@ router.get('/:id/grade-items', authorize('professor', 'admin', 'pedagogico', 'su
     const scores = await query(
       `SELECT gis.item_id, gis.student_id, u.name AS student_name, gis.score
        FROM grade_item_scores gis
-       JOIN users u ON u.id = gis.student_id
+       JOIN users u ON u.id = gis.student_id AND u.deleted_at IS NULL
        WHERE gis.item_id = ANY($1::uuid[])`,
       [itemIds]
     );
@@ -999,7 +1026,7 @@ router.get('/:id/grade-items', authorize('professor', 'admin', 'pedagogico', 'su
         `SELECT $1::uuid AS item_id, ar.student_id, u.name AS student_name,
                 ar.final_score AS score, ar.status AS activity_status, ar.finished_at
          FROM activity_results ar
-         JOIN users u ON u.id = ar.student_id
+         JOIN users u ON u.id = ar.student_id AND u.deleted_at IS NULL
          WHERE ar.activity_id = $2
          ORDER BY u.name`,
         [it.id, it.activity_id]

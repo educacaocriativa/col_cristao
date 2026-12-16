@@ -11,6 +11,14 @@ function todayBR(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 }
 
+/**
+ * Turma de um ano letivo que ainda não começou (ex.: turmas do ano que vem já
+ * cadastradas em dezembro): não tem chamada a fazer hoje.
+ */
+const notFutureClass = (cls: string, today: string) =>
+  `NOT EXISTS (SELECT 1 FROM classes fc JOIN academic_years fy ON fy.id = fc.academic_year_id
+               WHERE fc.id = ${cls} AND fy.year > EXTRACT(YEAR FROM ${today}::date))`;
+
 // ── GET /api/painel/professor — resumo da tela inicial do professor ──
 router.get('/professor', authorize('professor'), async (req: AuthRequest, res) => {
   try {
@@ -29,7 +37,7 @@ router.get('/professor', authorize('professor'), async (req: AuthRequest, res) =
        FROM class_subjects cs
        JOIN classes c ON c.id = cs.class_id
        JOIN subjects s ON s.id = cs.subject_id
-       WHERE cs.teacher_id = $1 AND COALESCE(c.active, true) = true
+       WHERE cs.teacher_id = $1 AND COALESCE(c.active, true) = true AND ${notFutureClass('c.id', '$2')}
        GROUP BY c.id, c.full_name
        ORDER BY c.full_name`,
       [userId, today]
@@ -109,6 +117,7 @@ router.get('/admin', authorize('admin', 'pedagogico', 'super_admin'), async (req
            SELECT DISTINCT cs.class_id, cs.subject_id
            FROM class_subjects cs
            WHERE cs.class_id IN (${ACTIVE_CLASSES})
+             AND ${notFutureClass('cs.class_id', '$2')}
              -- turma sem aluno não tem chamada a fazer
              AND EXISTS (SELECT 1 FROM class_students x WHERE x.class_id = cs.class_id AND x.active = true)
              AND (
@@ -187,6 +196,7 @@ router.get('/admin', authorize('admin', 'pedagogico', 'super_admin'), async (req
         `WITH per AS (
            SELECT g.student_id, AVG(COALESCE(g.final_score, g.score)) AS m
            FROM grades g JOIN classes c ON c.id = g.class_id
+           JOIN users su ON su.id = g.student_id AND su.deleted_at IS NULL
            WHERE c.school_id = $1 AND c.active = true AND COALESCE(g.final_score, g.score) IS NOT NULL
            GROUP BY g.student_id
          ),
@@ -194,6 +204,7 @@ router.get('/admin', authorize('admin', 'pedagogico', 'super_admin'), async (req
            SELECT ar.student_id,
                   COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric / NULLIF(COUNT(*), 0) * 100 AS p
            FROM attendance_records ar JOIN attendance a ON a.id = ar.attendance_id
+           JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
            JOIN classes c ON c.id = a.class_id
            WHERE c.school_id = $1 AND c.active = true
            GROUP BY ar.student_id
@@ -249,6 +260,7 @@ router.get('/rede', authorize('super_admin'), async (_req: AuthRequest, res) => 
            SELECT ROUND(AVG(m)::numeric, 1)::float AS media, COUNT(*) FILTER (WHERE m < 70)::int AS abaixo_media
            FROM (SELECT g.student_id, AVG(COALESCE(g.final_score, g.score)) AS m
                  FROM grades g JOIN classes c ON c.id = g.class_id
+           JOIN users su ON su.id = g.student_id AND su.deleted_at IS NULL
                  WHERE c.school_id = s.id AND c.active = true AND COALESCE(g.final_score, g.score) IS NOT NULL
                  GROUP BY g.student_id) x
          ) d ON true
@@ -258,6 +270,7 @@ router.get('/rede', authorize('super_admin'), async (_req: AuthRequest, res) => 
            FROM (SELECT ar.student_id,
                         COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada')) AS pres, COUNT(*) AS tot
                  FROM attendance_records ar JOIN attendance a ON a.id = ar.attendance_id
+           JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
                  JOIN classes c ON c.id = a.class_id
                  WHERE c.school_id = s.id AND c.active = true
                  GROUP BY ar.student_id) y
@@ -279,6 +292,7 @@ router.get('/rede', authorize('super_admin'), async (_req: AuthRequest, res) => 
            FROM (SELECT DISTINCT cs.class_id, cs.subject_id FROM class_subjects cs
                  JOIN classes c ON c.id = cs.class_id AND c.school_id = s.id AND c.active = true
                  WHERE EXISTS (SELECT 1 FROM class_students x WHERE x.class_id = cs.class_id AND x.active = true)
+                   AND ${notFutureClass('cs.class_id', '$1')}
                    AND (EXISTS (SELECT 1 FROM schedule_slots ss WHERE ss.class_id = cs.class_id AND ss.subject_id = cs.subject_id
                                  AND ss.day_of_week = EXTRACT(ISODOW FROM $1::date)::int)
                     OR (NOT EXISTS (SELECT 1 FROM schedule_slots ss WHERE ss.class_id = cs.class_id)

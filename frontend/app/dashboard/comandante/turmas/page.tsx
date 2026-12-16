@@ -22,7 +22,7 @@ const SEGMENT_COLOR: Record<string, string> = {
 
 interface Turma {
   id: string; name: string; full_name: string; shift: string;
-  grade_level_name: string; segment: string; student_count: number; school_name: string;
+  grade_level_name: string; segment: string; student_count: number; school_name: string; academic_year?: number | null;
 }
 interface GradeLevel { id: string; name: string; segment: string; order_index: number; }
 interface Subject { id: string; name: string; color: string; icon: string; }
@@ -67,11 +67,40 @@ function formatLines(lines: number[]): string {
   return `${lines.length > 1 ? 'Linhas' : 'Linha'} ${lines.join(', ')}`;
 }
 
+/** Ano letivo da turma nova: o atual ou o próximo. */
+function YearPicker({ value, onChange }: { value: number; onChange: (year: number) => void }) {
+  const current = new Date().getFullYear();
+  return (
+    <div>
+      <span className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Ano letivo *</span>
+      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Ano letivo">
+        {[current, current + 1].map((y) => (
+          <button key={y} type="button" onClick={() => onChange(y)} aria-pressed={value === y}
+            className="py-2.5 rounded-xl text-xs font-semibold"
+            style={{
+              background: value === y ? "rgba(240,192,64,0.15)" : "rgba(255,255,255,0.05)",
+              color: value === y ? "#f0c040" : "rgba(255,255,255,0.45)",
+              border: `1px solid ${value === y ? "rgba(240,192,64,0.4)" : "rgba(255,255,255,0.08)"}`,
+            }}>
+            {y}
+          </button>
+        ))}
+      </div>
+      {value > current && (
+        <p className="text-xs mt-1.5" style={{ color: "rgba(255,255,255,0.4)" }}>
+          A turma aparece com o ano no nome, como &quot;Alfa ({value})&quot;, e entra na agenda e na chamada do dia quando {value} começar.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function TurmasAdminPage() {
   const [search, setSearch]       = useState("");
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing]     = useState<Turma | null>(null);
   const [form, setForm]           = useState({ ...EMPTY_FORM });
+  const [year, setYear]           = useState(() => new Date().getFullYear()); // ano letivo das turmas novas
   const [saving, setSaving]       = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -217,7 +246,7 @@ export default function TurmasAdminPage() {
       const ignoredResults = ignored.map(x => ({ lines: [x.line], name: '—', success: false, error: x.reason }));
       if (payload.length === 0) { setCsvResults(ignoredResults); return; }
 
-      const res = await turmasApi.importBulk(payload) as {
+      const res = await turmasApi.importBulk(payload, year) as {
         results: { row: number; name: string; success: boolean; error?: string }[]; successCount: number;
       };
       // "row" do backend é a posição da turma no envio → traduz para as linhas da planilha
@@ -273,6 +302,7 @@ export default function TurmasAdminPage() {
   function openCreate() {
     setEditing(null);
     setForm({ ...EMPTY_FORM });
+    setYear(new Date().getFullYear());
     setSelectedSubjects([]);
     setNewTurmaId("");
     setNewTurmaName("");
@@ -310,10 +340,10 @@ export default function TurmasAdminPage() {
         refetch();
       } else {
         if (!form.grade_level_id) return;
-        const res = await turmasApi.create({ name: form.name, shift: form.shift, grade_level_id: form.grade_level_id }) as { id: string };
+        const res = await turmasApi.create({ name: form.name, shift: form.shift, grade_level_id: form.grade_level_id, academic_year: year }) as { id: string; full_name?: string };
         setNewTurmaId(res.id);
         const glName = (gradeLevels ?? []).find(g => g.id === form.grade_level_id)?.name ?? '';
-        setNewTurmaName(`${glName} | ${form.name}`);
+        setNewTurmaName(res.full_name ?? `${glName} | ${form.name}`);
         setModalStep(2); // avança para seleção de disciplinas
         refetch();
       }
@@ -356,7 +386,7 @@ export default function TurmasAdminPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => { setCsvModal(true); setCsvRows([]); setCsvResults(null); }}
+          <button onClick={() => { setYear(new Date().getFullYear()); setCsvModal(true); setCsvRows([]); setCsvResults(null); }}
             className="px-4 py-3 rounded-xl font-bold text-sm"
             style={{ background: "rgba(240,192,64,0.1)", color: "#f0c040", border: "1px solid rgba(240,192,64,0.3)", fontFamily: "'Space Grotesk',sans-serif" }}>
             📥 Importar CSV
@@ -450,7 +480,7 @@ export default function TurmasAdminPage() {
                   <div className="flex-1 min-w-0 basis-40">
                     <h3 className="font-bold text-white">{tc.full_name}</h3>
                     <p className="text-xs" style={{ color: segColor }}>
-                      {SHIFT_LABEL[tc.shift] ?? tc.shift} · {tc.student_count ?? 0} alunos
+                      {SHIFT_LABEL[tc.shift] ?? tc.shift} · {tc.student_count ?? 0} alunos{tc.academic_year ? ` · Ano letivo ${tc.academic_year}` : ""}
                     </p>
                   </div>
                   <span className="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
@@ -547,6 +577,8 @@ export default function TurmasAdminPage() {
                 ⬇️ Baixar Modelo .CSV
               </button>
             </div>
+
+            {!csvResults && <YearPicker value={year} onChange={setYear} />}
 
             {/* Upload */}
             {!csvResults && (
@@ -729,6 +761,8 @@ export default function TurmasAdminPage() {
                   </select>
                 </div>
                 {gradesError && <LoadError compact what="os anos" error={gradesError} onRetry={retryGrades} />}
+
+                {!editing && <YearPicker value={year} onChange={setYear} />}
 
                 {/* Actions */}
                 <div className="flex gap-3 pt-1">
