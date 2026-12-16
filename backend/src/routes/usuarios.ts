@@ -93,7 +93,9 @@ router.post('/', async (req: AuthRequest, res) => {
     if (role === 'super_admin' && authRole !== 'super_admin') {
       return res.status(403).json({ message: 'Você não pode criar um Admin geral.' });
     }
-    if (cpf && String(cpf).replace(/D/g, '').length !== 11) {
+    // CPF guardado só com os números (aceita digitado com pontos e traço).
+    const cpfDigits = cpf ? String(cpf).replace(/\D/g, '') : '';
+    if (cpf && cpfDigits.length !== 11) {
       return res.status(400).json({ message: 'CPF inválido (use 11 dígitos).' });
     }
     let targetSchool: string | null = authRole === 'super_admin' ? (school_id || schoolId || null) : schoolId;
@@ -115,7 +117,7 @@ router.post('/', async (req: AuthRequest, res) => {
       const result = await (db ? db.query.bind(db) : query)(
         `INSERT INTO users (school_id, name, email, password_hash, role, whatsapp, cpf, profile_code, must_change_password)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-        [targetSchool, name.trim(), email.toLowerCase().trim(), hash, role, whatsapp || null, cpf || null, profileCode, mustChangeOnFirstAccess(role)]
+        [targetSchool, name.trim(), email.toLowerCase().trim(), hash, role, whatsapp || null, cpfDigits || null, profileCode, mustChangeOnFirstAccess(role)]
       );
       return { userId: result.rows[0].id as string, profileCode, finalPassword };
     };
@@ -178,6 +180,11 @@ router.post('/import', async (req: AuthRequest, res) => {
         continue;
       }
       const targetSchool = authRole === 'super_admin' ? (u.school_id || schoolId) : schoolId;
+      const cpfDigits = u.cpf ? String(u.cpf).replace(/\D/g, '') : '';
+      if (cpfDigits && cpfDigits.length !== 11) {
+        results.push({ row: rowNum, name: u.name, success: false, error: 'CPF inválido (use 11 dígitos).' });
+        continue;
+      }
 
       try {
         const { userId, profileCode, finalPassword } = await withProfileCode(prefixForRole(role), async (profileCode, db) => {
@@ -186,7 +193,7 @@ router.post('/import', async (req: AuthRequest, res) => {
           const r = await db.query(
             `INSERT INTO users (school_id, name, email, password_hash, role, cpf, whatsapp, profile_code, must_change_password)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true) RETURNING id`,
-            [targetSchool, u.name.trim(), u.email.toLowerCase().trim(), hash, role, u.cpf?.trim() || null, u.whatsapp?.trim() || null, profileCode]
+            [targetSchool, u.name.trim(), u.email.toLowerCase().trim(), hash, role, cpfDigits || null, u.whatsapp?.trim() || null, profileCode]
           );
           return { userId: r.rows[0].id as string, profileCode, finalPassword };
         });
