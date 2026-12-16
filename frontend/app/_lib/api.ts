@@ -215,10 +215,15 @@ export const alunosApi = {
   /** Admin: gera nova senha para o responsável (mãe/pai) que já tem acesso. */
   novaSenhaResponsavel: (id: string, which: 'mae' | 'pai') =>
     api.post(`/api/alunos/${id}/responsavel/nova-senha`, { which }),
-  getNotas: (id: string) =>
-    api.get(`/api/alunos/${id}/notas`),
-  getFrequencia: (id: string) =>
-    api.get(`/api/alunos/${id}/frequencia`),
+  /** Anos letivos com notas ou chamadas, do mais recente para o mais antigo. */
+  getAnos: (id: string) =>
+    api.get(`/api/alunos/${id}/anos`) as Promise<number[]>,
+  /** Notas de um ano letivo (sem `year`: o mais recente com dados). */
+  getNotas: (id: string, year?: number | null) =>
+    api.get(`/api/alunos/${id}/notas${toQuery(year ? { year: String(year) } : undefined)}`),
+  /** Frequência de um ano letivo (sem `year`: o mais recente com dados). */
+  getFrequencia: (id: string, year?: number | null) =>
+    api.get(`/api/alunos/${id}/frequencia${toQuery(year ? { year: String(year) } : undefined)}`),
   /** Disciplinas das turmas ativas do aluno (inclusive sem nota). */
   getDisciplinas: (id: string) =>
     api.get(`/api/alunos/${id}/disciplinas`),

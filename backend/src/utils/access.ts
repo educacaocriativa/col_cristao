@@ -54,11 +54,20 @@ export async function canViewStudent(user: User, studentId: string): Promise<boo
   }
 }
 
+/**
+ * Subconsulta SQL: turmas em que o aluno está agora. Turma desativada não conta —
+ * ela sai das telas do aluno e do responsável. `student` é o parâmetro ($1, $2…).
+ */
+export const currentClassesSql = (student: string) =>
+  `SELECT xs.class_id FROM class_students xs JOIN classes xc ON xc.id = xs.class_id AND xc.active = true
+   WHERE xs.student_id = ${student} AND xs.active = true`;
+
 /** Turmas ativas de um conjunto de alunos. */
 async function classesOfStudents(studentIds: string[]): Promise<string[]> {
   if (!studentIds.length) return [];
   const r = await query(
-    `SELECT DISTINCT class_id FROM class_students WHERE student_id = ANY($1::uuid[]) AND active = true`,
+    `SELECT DISTINCT cs.class_id FROM class_students cs JOIN classes c ON c.id = cs.class_id AND c.active = true
+     WHERE cs.student_id = ANY($1::uuid[]) AND cs.active = true`,
     [studentIds]
   );
   return r.rows.map((row) => row.class_id as string);

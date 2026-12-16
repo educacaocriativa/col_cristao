@@ -5,7 +5,8 @@ import { authenticate, authorize, AuthRequest, forgetUserStatus } from '../middl
 import { initialPassword, PROFILE_PREFIX, uniqueViolationMessage, withProfileCode } from '../utils/profileCode';
 import { randomInt } from 'crypto';
 import { contactProblem } from '../utils/contact';
-import { canViewStudent, parentChildIds } from '../utils/access';
+import { canViewStudent, currentClassesSql, parentChildIds } from '../utils/access';
+import { pickStudentYear, studentGradesSql, studentYears } from '../utils/studentYear';
 
 const router = Router();
 router.use(authenticate);
@@ -423,7 +424,21 @@ async function studentTarget(req: AuthRequest, res: import('express').Response):
   return targetId;
 }
 
-// ── GET /api/alunos/:id/notas ────────────────────────────────
+// ── GET /api/alunos/:id/anos ─────────────────────────────────
+// Anos letivos com notas ou chamadas (mais recente primeiro), para escolher no boletim.
+router.get('/:id/anos', async (req: AuthRequest, res) => {
+  try {
+    const targetId = await studentTarget(req, res);
+    if (!targetId) return;
+    res.json(await studentYears(targetId));
+  } catch (err) {
+    console.error('GET /alunos/:id/anos:', err);
+    res.status(500).json({ message: 'Erro ao buscar os anos letivos.' });
+  }
+});
+
+// ── GET /api/alunos/:id/notas?year= ──────────────────────────
+// De um ano letivo só: o pedido ou o mais recente com dados.
 router.get('/:id/notas', async (req: AuthRequest, res) => {
   try {
     const targetId = await studentTarget(req, res);
@@ -433,12 +448,11 @@ router.get('/:id/notas', async (req: AuthRequest, res) => {
       `SELECT g.bimester, g.score, g.recovery_score, g.final_score,
               sub.id AS subject_id, sub.name AS subject_name, sub.color AS subject_color,
               c.full_name AS class_name
-       FROM grades g
+       FROM (${studentGradesSql('$1', '$2')}) g
        JOIN subjects sub ON sub.id = g.subject_id
        JOIN classes c ON c.id = g.class_id
-       WHERE g.student_id = $1
        ORDER BY sub.name, g.bimester`,
-      [targetId]
+      [targetId, await pickStudentYear(targetId, req.query.year)]
     );
     res.json(result.rows);
   } catch (err) {
@@ -458,7 +472,7 @@ router.get('/:id/disciplinas', async (req: AuthRequest, res) => {
       `SELECT DISTINCT sub.id AS subject_id, sub.name AS subject_name, sub.color AS subject_color
        FROM class_subjects cs
        JOIN subjects sub ON sub.id = cs.subject_id AND sub.active = true
-       WHERE cs.class_id IN (SELECT class_id FROM class_students WHERE student_id = $1 AND active = true)
+       WHERE cs.class_id IN (${currentClassesSql('$1')})
        ORDER BY sub.name`,
       [targetId]
     );
@@ -469,7 +483,8 @@ router.get('/:id/disciplinas', async (req: AuthRequest, res) => {
   }
 });
 
-// ── GET /api/alunos/:id/frequencia ───────────────────────────
+// ── GET /api/alunos/:id/frequencia?year= ─────────────────────
+// De um ano letivo só: o pedido ou o mais recente com dados.
 router.get('/:id/frequencia', async (req: AuthRequest, res) => {
   try {
     const targetId = await studentTarget(req, res);
@@ -486,10 +501,12 @@ router.get('/:id/frequencia', async (req: AuthRequest, res) => {
        FROM attendance_records ar
        JOIN attendance a ON a.id = ar.attendance_id
        JOIN subjects sub ON sub.id = a.subject_id
-       WHERE ar.student_id = $1
+       JOIN classes c ON c.id = a.class_id
+       JOIN academic_years ay ON ay.id = c.academic_year_id
+       WHERE ar.student_id = $1 AND ay.year = $2::int
        GROUP BY sub.id, sub.name, sub.color
        ORDER BY sub.name`,
-      [targetId]
+      [targetId, await pickStudentYear(targetId, req.query.year)]
     );
     res.json(result.rows);
   } catch (err) {
@@ -511,9 +528,7 @@ router.get('/:id/atividades', async (req: AuthRequest, res) => {
        FROM activities a
        JOIN subjects sub ON sub.id = a.subject_id
        LEFT JOIN activity_results ar ON ar.activity_id = a.id AND ar.student_id = $1
-       WHERE a.class_id IN (
-         SELECT class_id FROM class_students WHERE student_id = $1 AND active = true
-       ) AND a.published = true
+       WHERE a.class_id IN (${currentClassesSql('$1')}) AND a.published = true
          AND (a.available_from IS NULL OR a.available_from <= NOW())
        ORDER BY a.available_from DESC NULLS LAST, a.created_at DESC`,
       [targetId]

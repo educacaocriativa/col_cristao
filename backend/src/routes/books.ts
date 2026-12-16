@@ -349,7 +349,7 @@ function buildVisibleBookConditions(req: AuthRequest) {
     params.push(u.id);
     conditions.push(`EXISTS (
       SELECT 1 FROM book_grade_levels bg
-        JOIN classes c ON c.grade_level_id = bg.grade_level_id
+        JOIN classes c ON c.grade_level_id = bg.grade_level_id AND c.active = true
         JOIN class_students cs ON cs.class_id = c.id
        WHERE bg.book_id = b.id AND cs.student_id = $${params.length} AND cs.active = true
     )`);
@@ -443,7 +443,7 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
       // filtra pelos anos das turmas do aluno
       conditions.push(`EXISTS (
         SELECT 1 FROM book_grade_levels bg
-          JOIN classes c ON c.grade_level_id = bg.grade_level_id
+          JOIN classes c ON c.grade_level_id = bg.grade_level_id AND c.active = true
           JOIN class_students cs ON cs.class_id = c.id
          WHERE bg.book_id = b.id AND cs.student_id = $${params.length} AND cs.active = true
       )`);

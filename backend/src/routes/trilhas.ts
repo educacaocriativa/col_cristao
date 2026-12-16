@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { PoolClient } from 'pg';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { canAccessClass } from '../utils/access';
+import { canAccessClass, currentClassesSql } from '../utils/access';
 import { parseVimeo } from '../utils/vimeo';
 
 const router = Router();
@@ -188,15 +188,13 @@ router.get('/', async (req: AuthRequest, res) => {
         LEFT JOIN classes c ON c.id = t.class_id
         LEFT JOIN trail_steps ts ON ts.trail_id = t.id
         LEFT JOIN trail_step_completions tsc ON tsc.trail_id = t.id AND tsc.student_id = $1
-        WHERE t.class_id IN (
-          SELECT class_id FROM class_students WHERE student_id = $1 AND active = true
-        ) AND t.published = true AND t.target_role = 'aluno'
+        WHERE t.class_id IN (${currentClassesSql('$1')}) AND t.published = true AND t.target_role = 'aluno'
         GROUP BY t.id, sub.id, sub.name, sub.color, sub.icon, c.full_name
         ORDER BY t.created_at DESC`;
       params = [userId];
     } else if (role === 'professor' || role === 'admin' || role === 'pedagogico' || role === 'super_admin') {
-      // Professor: as que criou. Admin/coordenação: as da unidade. Super: todas.
-      const where = role === 'professor' ? 't.creator_id = $1'
+      // Professor: as que criou (menos as de turmas desativadas). Admin/coordenação: as da unidade. Super: todas.
+      const where = role === 'professor' ? 't.creator_id = $1 AND (t.class_id IS NULL OR c.active = true)'
         : role === 'super_admin' && !schoolId ? 'TRUE' : 't.school_id = $1';
       sql = `
         SELECT t.id, t.title, t.description, t.bimester, t.published, t.creator_id,

@@ -5,7 +5,7 @@ import fs from 'fs';
 import { randomUUID } from 'crypto';
 import { query } from '../config/database';
 import { authenticate, authenticateFile, authorize, AuthRequest } from '../middleware/auth';
-import { canAccessClass } from '../utils/access';
+import { canAccessClass, currentClassesSql } from '../utils/access';
 import { parseVimeo, vimeoCanonicalUrl, vimeoHashFromUrl } from '../utils/vimeo';
 
 const router = Router();
@@ -81,10 +81,8 @@ function visibility(user: User, params: unknown[]): string {
       return `m.published = true AND (
                 (m.class_id IS NULL AND m.subject_id IN (
                    SELECT cs.subject_id FROM class_subjects cs
-                   JOIN class_students st ON st.class_id = cs.class_id
-                   WHERE st.student_id = $${params.length} AND st.active = true))
-                OR m.class_id IN (
-                   SELECT class_id FROM class_students WHERE student_id = $${params.length} AND active = true))`;
+                   WHERE cs.class_id IN (${currentClassesSql(`$${params.length}`)})))
+                OR m.class_id IN (${currentClassesSql(`$${params.length}`)}))`;
     default:
       return 'FALSE';
   }

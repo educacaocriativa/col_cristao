@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 import LoadError from "../../_components/LoadError";
+import AnoLetivoPicker, { useAnoLetivo } from "../../_components/AnoLetivoPicker";
 import { FilhoGate, useFilho } from "../_lib/FilhoContext";
 
 interface FreqRow {
@@ -19,10 +20,11 @@ interface FreqRow {
 
 export default function FrequenciaPage() {
   const { filho } = useFilho();
+  const ano = useAnoLetivo(filho?.id);
 
   const { data: freq, loading, refetch: retryFreq, error: freqError } = useQuery<FreqRow[]>(
-    filho ? () => alunosApi.getFrequencia(filho.id) as Promise<FreqRow[]> : null,
-    [filho?.id]
+    filho ? () => alunosApi.getFrequencia(filho.id, ano.year) as Promise<FreqRow[]> : null,
+    [filho?.id, ano.year]
   );
 
   const totals = useMemo(() => {
@@ -48,6 +50,8 @@ export default function FrequenciaPage() {
           {filho.name}{filho.classes ? ` — ${filho.classes}` : ""}
         </p>
       </div>
+
+      <AnoLetivoPicker ano={ano} />
 
       {/* Stats */}
       <div className="grid grid-cols-4 gap-3">

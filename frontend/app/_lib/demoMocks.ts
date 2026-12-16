@@ -500,6 +500,7 @@ export function getDemoMockFor(path: string): any {
   // Alunos
   if (pathOnly === "/api/alunos")          return DEMO_ALUNOS;
   if (pathOnly === "/api/alunos/filhos")   return [DEMO_ALUNOS[0]];
+  if (/^\/api\/alunos\/[^/]+\/anos$/.test(pathOnly)) return [new Date().getFullYear()];
   if (/^\/api\/alunos\/[^/]+\/notas$/.test(pathOnly))      return DEMO_STUDENT_GRADES;
   if (/^\/api\/alunos\/[^/]+\/frequencia$/.test(pathOnly)) return [];
   if (/^\/api\/alunos\/[^/]+\/disciplinas$/.test(pathOnly)) return [];

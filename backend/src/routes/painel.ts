@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { query } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
+import { currentClassesSql } from '../utils/access';
+import { studentGradesSql, studentYears } from '../utils/studentYear';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -324,7 +326,9 @@ router.get('/aluno', authorize('aluno'), async (req: AuthRequest, res) => {
   try {
     const userId = req.user!.id;
     const schoolId = req.user!.schoolId;
-    const MY_CLASSES = `SELECT class_id FROM class_students WHERE student_id = $1 AND active = true`;
+    const MY_CLASSES = currentClassesSql('$1');
+    // Média e frequência são de um ano letivo só: o mais recente com notas ou chamadas
+    const year = (await studentYears(userId))[0] ?? null;
 
     const [coins, subjects, pendentes, trilhas, media, frequencia, comunicados] = await Promise.all([
       query(`SELECT balance, total_earned FROM student_coins WHERE user_id = $1`, [userId]),
@@ -383,19 +387,23 @@ router.get('/aluno', authorize('aluno'), async (req: AuthRequest, res) => {
       query(
         `SELECT ROUND(AVG(m)::numeric, 1)::float AS media, COUNT(*)::int AS disciplinas
          FROM (SELECT AVG(COALESCE(final_score, score)) AS m
-               FROM grades WHERE student_id = $1 AND COALESCE(final_score, score) IS NOT NULL
+               FROM (${studentGradesSql('$1', '$2')}) g WHERE COALESCE(final_score, score) IS NOT NULL
                GROUP BY subject_id) x`,
-        [userId]
+        [userId, year]
       ),
 
       // Frequência geral (falta justificada conta como presença)
       query(
         `SELECT COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE status = 'falta')::int AS faltas,
-                ROUND(COUNT(*) FILTER (WHERE status IN ('presente','justificada'))::numeric
+                COUNT(*) FILTER (WHERE ar.status = 'falta')::int AS faltas,
+                ROUND(COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric
                       / NULLIF(COUNT(*), 0) * 100, 1)::float AS percentual
-         FROM attendance_records WHERE student_id = $1`,
-        [userId]
+         FROM attendance_records ar
+         JOIN attendance a ON a.id = ar.attendance_id
+         JOIN classes c ON c.id = a.class_id
+         JOIN academic_years ay ON ay.id = c.academic_year_id
+         WHERE ar.student_id = $1 AND ay.year = $2::int`,
+        [userId, year]
       ),
 
       // Últimos comunicados vigentes (escola toda + turmas do aluno)

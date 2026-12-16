@@ -3,7 +3,7 @@ import { PoolClient } from 'pg';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { syncGradesForActivity } from '../utils/gradebook';
-import { familyClassIds } from '../utils/access';
+import { currentClassesSql, familyClassIds } from '../utils/access';
 import { generateQuestions, GenerationError } from '../utils/questionGenerator';
 
 const router = Router();
@@ -52,7 +52,7 @@ async function awardCoins(db: PoolClient, userId: string, amount: number, reason
 async function studentInActivityClass(studentId: string, classId: string | null): Promise<boolean> {
   if (!classId) return false;
   const r = await query(
-    `SELECT 1 FROM class_students WHERE class_id = $1 AND student_id = $2 AND active = true`,
+    `SELECT 1 FROM (${currentClassesSql('$2')}) x WHERE x.class_id = $1`,
     [classId, studentId]
   );
   return r.rows.length > 0;
@@ -87,12 +87,13 @@ router.get('/', async (req: AuthRequest, res) => {
     }
 
     if (role === 'professor') {
-      sql = sql.replace('WHERE a.school_id = $1', `WHERE a.creator_id = $1`);
+      // Expedições de turma desativada saem da lista do professor
+      sql = sql.replace('WHERE a.school_id = $1', `WHERE a.creator_id = $1 AND (a.class_id IS NULL OR c.active = true)`);
       params[0] = userId;
     }
     if (role === 'aluno') {
       sql = sql.replace('WHERE a.school_id = $1', `
-        WHERE a.class_id IN (SELECT class_id FROM class_students WHERE student_id = $1 AND active = true)
+        WHERE a.class_id IN (${currentClassesSql('$1')})
         AND a.published = true AND (a.available_from IS NULL OR a.available_from <= NOW())`);
       params[0] = userId;
     }
@@ -407,6 +408,38 @@ async function insertQuestions(
   }
 }
 
+/**
+ * As questões recebidas são as mesmas já gravadas (ordem, tipo, textos, gabarito e pontos)?
+ * Se sim, só atualiza a classificação (dificuldade, Bloom e BNCC), que não muda nada para
+ * o aluno, e devolve true. Se não, não altera nada e devolve false.
+ */
+async function keepSameQuestions(db: PoolClient, activityId: string, incoming: CleanQuestion[]): Promise<boolean> {
+  const r = await db.query(
+    `SELECT q.id, q.question_type AS type, q.command, q.context, aq.score::float8 AS score,
+            COALESCE((SELECT json_agg(json_build_array(qa.text, qa.is_correct, COALESCE(qa.partial_score, 0)::float8) ORDER BY qa.order_index)
+                      FROM question_alternatives qa WHERE qa.question_id = q.id), '[]') AS alts
+     FROM activity_questions aq JOIN questions q ON q.id = aq.question_id
+     WHERE aq.activity_id = $1 ORDER BY aq.order_index`,
+    [activityId]
+  );
+  const same = r.rows.length === incoming.length && incoming.every((q, i) => {
+    const old = r.rows[i];
+    return JSON.stringify([old.type, old.command, old.context ?? null, Number(old.score), old.alts])
+      === JSON.stringify([q.type, q.command, q.context, q.score, q.alternatives.map((x) => [x.text, x.is_correct, x.partial_score])]);
+  });
+  if (!same) return false;
+  for (let i = 0; i < incoming.length; i++) {
+    const q = incoming[i];
+    await db.query(
+      `UPDATE questions SET difficulty = $2, bloom_level = $3,
+              bncc_skill_id = (SELECT id FROM bncc_skills WHERE UPPER(code) = $4 ORDER BY created_at LIMIT 1)
+       WHERE id = $1`,
+      [r.rows[i].id, q.difficulty, q.bloom, q.bncc]
+    );
+  }
+  return true;
+}
+
 /** Quem pode alterar/excluir: professor autor, admin da unidade ou super_admin. */
 async function loadEditableActivity(id: string, user: { role: string; schoolId?: string | null; id: string }, verb: string) {
   if (!UUID_RE.test(id)) throw new HttpError(404, 'Atividade não encontrada.');
@@ -564,6 +597,8 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
       : act.maxScore ?? cleanQuestions!.reduce((s, q) => s + q.score, 0);
 
     await withTransaction(async (db) => {
+      // Segura os envios dos alunos até a edição terminar
+      await db.query(`SELECT 1 FROM activities WHERE id = $1 FOR UPDATE`, [current.id]);
       // Confere de novo dentro da transação: um aluno pode ter respondido agora há pouco
       if (!locked) {
         const r = await db.query(
@@ -584,7 +619,10 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
          act.availableFrom, act.availableUntil, act.useTri, act.published]
       );
 
-      if (cleanQuestions) {
+      // Questões iguais ficam como estão: quem está respondendo agora não é afetado
+      if (cleanQuestions && !(await keepSameQuestions(db, current.id, cleanQuestions))) {
+        // Quem já tinha iniciado (tempo limite) começa de novo, com as questões novas e o tempo todo
+        await db.query(`DELETE FROM activity_results WHERE activity_id = $1 AND status = 'in_progress'`, [current.id]);
         // Troca as questões: remove as antigas (que só esta expedição usava) e grava as novas
         const old = await db.query(
           `DELETE FROM activity_questions WHERE activity_id = $1 RETURNING question_id`, [current.id]
@@ -678,13 +716,15 @@ router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) =
       return;
     }
 
-    // Respostas indexadas por questão (ignora questões que não são desta atividade)
+    // Respostas indexadas por questão
     const answerByQuestion = new Map<string, string | null>();
     for (const r of (Array.isArray(responses) ? responses : []) as { question_id?: string; alternative_id?: string }[]) {
       if (r?.question_id) answerByQuestion.set(String(r.question_id), r.alternative_id ? String(r.alternative_id) : null);
     }
 
     const outcome = await withTransaction(async (db) => {
+      // Espera uma edição do professor em andamento e impede outra até o envio terminar
+      await db.query(`SELECT 1 FROM activities WHERE id = $1 FOR SHARE`, [activityId]);
       // Trava o resultado do aluno: um envio só, mesmo com cliques simultâneos
       await db.query(
         `INSERT INTO activity_results (activity_id, student_id, started_at, status)
@@ -709,6 +749,13 @@ router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) =
         `SELECT question_id, score FROM activity_questions WHERE activity_id = $1 ORDER BY order_index`,
         [activityId]
       );
+
+      // Respostas de questões que não existem mais: a expedição foi editada enquanto o aluno
+      // respondia. Não vale nota 0 — ele recarrega e responde de novo.
+      const currentIds = new Set(qs.rows.map((q) => q.question_id as string));
+      if ([...answerByQuestion.keys()].some((qid) => !currentIds.has(qid))) {
+        throw new HttpError(409, 'Esta expedição foi alterada. Recarregue a página e responda de novo.');
+      }
 
       let totalScore = 0;
       let maxPossible = 0;

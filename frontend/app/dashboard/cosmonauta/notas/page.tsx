@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 import LoadError from "../../_components/LoadError";
+import AnoLetivoPicker, { useAnoLetivo } from "../../_components/AnoLetivoPicker";
 import { getScoreColor } from "../../_lib/dashboardUtils";
 
 interface GradeRow {
@@ -51,9 +52,10 @@ function ProgressBar({ value }: { value: number | null }) {
 export default function NotasPage() {
   const [activeBimester, setActiveBimester] = useState<number | "all">("all");
 
+  const ano = useAnoLetivo("me");
   const { data: grades, loading, error } = useQuery<GradeRow[]>(
-    () => alunosApi.getNotas("me") as Promise<GradeRow[]>,
-    []
+    () => alunosApi.getNotas("me", ano.year) as Promise<GradeRow[]>,
+    [ano.year]
   );
   // Todas as disciplinas das turmas do aluno, para listar também as que ainda não têm nota
   const { data: mySubjects, error: subjectsError, refetch: retrySubjects } = useQuery<SubjectRow[]>(
@@ -64,7 +66,8 @@ export default function NotasPage() {
   const subjects = useMemo<SubjectSummary[]>(() => {
     if (!grades) return [];
     const map = new Map<string, SubjectSummary>();
-    (mySubjects ?? []).forEach((sub) => {
+    // Ano anterior: só as disciplinas que tiveram nota nele
+    (ano.isPast ? [] : mySubjects ?? []).forEach((sub) => {
       map.set(sub.subject_id, {
         subject_id: sub.subject_id,
         subject_name: sub.subject_name,
@@ -94,7 +97,7 @@ export default function NotasPage() {
       s.average = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
     });
     return [...map.values()].sort((a, b) => a.subject_name.localeCompare(b.subject_name, "pt-BR"));
-  }, [grades, mySubjects]);
+  }, [grades, mySubjects, ano.isPast]);
 
   const stats = useMemo(() => {
     if (!subjects.length) return [];
@@ -149,6 +152,8 @@ export default function NotasPage() {
   return (
     <div className="p-6 space-y-6">
       {subjectsError && <LoadError compact what="todas as suas disciplinas" error={subjectsError} onRetry={retrySubjects} />}
+
+      <AnoLetivoPicker ano={ano} />
 
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">

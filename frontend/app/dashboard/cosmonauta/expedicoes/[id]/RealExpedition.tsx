@@ -389,9 +389,15 @@ export default function RealExpedition({ id }: { id: string }) {
           )}
 
           {submitError && (
-            <p className="text-sm px-4 py-3 rounded-xl" style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>
+            <div role="alert" className="text-sm px-4 py-3 rounded-xl" style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>
               {submitError}
-            </p>
+              {/expedição foi alterada/.test(submitError) && (
+                <button type="button" onClick={() => window.location.reload()}
+                  className="block mt-3 px-4 py-2 rounded-xl text-xs font-bold" style={GOLD_BUTTON}>
+                  🔄 Recarregar expedição
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
