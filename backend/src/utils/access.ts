@@ -80,6 +80,24 @@ export async function familyClassIds(user: User): Promise<string[]> {
   return [];
 }
 
+/**
+ * Expedições, trilhas e diário acompanham a disciplina: quem mexe é quem a leciona hoje,
+ * mesmo que outra pessoa tenha criado. Sem turma, vale quem criou.
+ * `t` é o alias da tabela (com class_id e subject_id) e `user`, o parâmetro do professor.
+ */
+export const teachesRowSql = (t: string, user: string) =>
+  `EXISTS (SELECT 1 FROM class_subjects xt WHERE xt.class_id = ${t}.class_id
+           AND xt.subject_id = ${t}.subject_id AND xt.teacher_id = ${user})`;
+
+/** O professor leciona hoje esta disciplina nesta turma? */
+export async function teachesNow(userId: string, classId: string, subjectId: string): Promise<boolean> {
+  const r = await query(
+    `SELECT 1 FROM class_subjects WHERE class_id = $1 AND subject_id = $2 AND teacher_id = $3 LIMIT 1`,
+    [classId, subjectId, userId]
+  );
+  return r.rows.length > 0;
+}
+
 /** O usuário pode ver o que acontece nesta turma (canal, comunicados)? */
 export async function canAccessClass(user: User, classId: string): Promise<boolean> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(classId))) return false;

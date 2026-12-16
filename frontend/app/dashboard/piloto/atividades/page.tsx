@@ -31,6 +31,8 @@ interface Activity {
   question_count: number;
   created_at: string;
   creator_name?: string;
+  /** Falso quando o professor deixou a disciplina: só consulta. */
+  can_edit?: boolean;
 }
 
 export default function AtividadesPage() {
@@ -73,7 +75,7 @@ export default function AtividadesPage() {
             Expedições
           </h1>
           <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-            {readOnly ? "Atividades, provas e simulados de todas as turmas" : "Atividades, provas e simulados criados"}
+            {readOnly ? "Atividades, provas e simulados de todas as turmas" : "Atividades, provas e simulados das suas disciplinas"}
           </p>
         </div>
         {readOnly ? (
@@ -149,7 +151,7 @@ export default function AtividadesPage() {
                     {" • "}{act.max_score} pts
                     {act.time_limit_minutes ? ` • ${act.time_limit_minutes}min` : ""}
                     {act.bimester ? ` • ${act.bimester}º bim` : ""}
-                    {readOnly && act.creator_name ? ` • por ${act.creator_name}` : ""}
+                    {act.creator_name ? ` • por ${act.creator_name}` : ""}
                   </p>
                 </div>
                 <span className="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
@@ -161,7 +163,10 @@ export default function AtividadesPage() {
                     até {new Date(act.available_until).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}
                   </span>
                 )}
-                {!readOnly && <>
+                {!readOnly && act.can_edit === false && (
+                  <span className="text-xs px-3 py-2 shrink-0" style={{ color: "rgba(255,255,255,0.4)" }} title="Você não leciona mais esta disciplina nesta turma">Só consulta</span>
+                )}
+                {!readOnly && act.can_edit !== false && <>
                 <Link href={`/dashboard/piloto/atividades/${act.id}/editar`} title="Editar expedição"
                   className="text-xs px-3 py-2 rounded-lg font-semibold shrink-0 transition-all duration-150"
                   style={{ background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.5)" }}

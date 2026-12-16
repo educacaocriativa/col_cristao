@@ -22,6 +22,8 @@ interface DiaryEntry {
   subject_name: string;
   subject_color: string;
   teacher_name: string;
+  /** Falso nos registros de quem dava a aula antes: só leitura. */
+  can_edit?: boolean;
 }
 
 interface EditState {
@@ -326,7 +328,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
                       {entry.subject_name}{entry.teacher_name ? ` · por ${entry.teacher_name}` : ""}
                     </p>
                   </div>
-                  <div className="flex gap-1.5 shrink-0">
+                  {entry.can_edit !== false && <div className="flex gap-1.5 shrink-0">
                     <button onClick={() => openEdit(entry)}
                       className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
                       style={{ background: "rgba(240,192,64,0.1)", color: "#f0c040" }}>
@@ -337,7 +339,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
                       style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>
                       🗑
                     </button>
-                  </div>
+                  </div>}
                 </div>
                 <p className="text-sm leading-relaxed mb-3" style={{ color: "rgba(255,255,255,0.8)" }}>
                   {entry.content}

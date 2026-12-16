@@ -84,10 +84,15 @@ function validateSchoolPayload(s: Record<string, unknown>): string[] {
   return missing;
 }
 
-/** E-mail, nome e WhatsApp do diretor e, na importação, do administrador. */
+const cpfDigits = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+/** CPF do diretor sempre no mesmo formato (000.000.000-00): assim um repetido é reconhecido. */
+const formatCpf = (v: unknown) => cpfDigits(v).replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+
+/** E-mail, nome, WhatsApp e CPF do diretor e, na importação, do administrador. */
 function schoolContactProblem(s: Record<string, unknown>): string | null {
   return contactProblem({ name: s.manager_name, email: s.manager_email, whatsapp: s.manager_whatsapp }, ' do diretor')
     ?? contactProblem({ name: s.admin_name, email: s.admin_email }, ' do administrador')
+    ?? (String(s.manager_cpf ?? '').trim() && cpfDigits(s.manager_cpf).length !== 11 ? 'CPF do diretor inválido (use 11 dígitos).' : null)
     ?? (String(s.name ?? '').trim().length > 255 ? 'O nome da unidade pode ter no máximo 255 caracteres.' : null);
 }
 
@@ -134,7 +139,7 @@ router.post('/', authenticate, authorize('super_admin'), async (req: AuthRequest
         manager_name.trim(),
         manager_email.toLowerCase().trim(),
         manager_whatsapp.trim(),
-        manager_cpf.trim(),
+        formatCpf(manager_cpf),
       ]
     );
 
@@ -202,7 +207,7 @@ router.post('/import', authenticate, authorize('super_admin'), async (req: AuthR
               s.manager_name.trim(),
               s.manager_email.toLowerCase().trim(),
               s.manager_whatsapp.trim(),
-              s.manager_cpf.trim(),
+              formatCpf(s.manager_cpf),
             ]
           );
           const schoolId = schoolRes.rows[0].id;
@@ -294,7 +299,7 @@ router.put('/:id', authenticate, authorize('super_admin'), async (req: AuthReque
     if (manager_name !== undefined)     set('manager_name', String(manager_name).trim());
     if (manager_email !== undefined)    set('manager_email', String(manager_email).toLowerCase().trim());
     if (manager_whatsapp !== undefined) set('manager_whatsapp', String(manager_whatsapp).trim());
-    if (manager_cpf !== undefined)      set('manager_cpf', String(manager_cpf).trim());
+    if (manager_cpf !== undefined)      set('manager_cpf', formatCpf(manager_cpf));
 
     if (fields.length === 0) {
       return res.status(400).json({ message: 'Nenhum campo para atualizar.' });

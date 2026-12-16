@@ -337,7 +337,7 @@ router.post('/:id/reset-password', async (req: AuthRequest, res) => {
 router.post('/:id/impersonate', authorize('super_admin'), async (req: AuthRequest, res) => {
   try {
     const result = await query(
-      `SELECT u.id, u.name, u.email, u.role, u.school_id, u.session_version,
+      `SELECT u.id, u.name, u.email, u.role, u.school_id, u.session_version, u.active,
               s.name AS school_name,
               (s.active AND s.deleted_at IS NULL) AS school_usable
        FROM users u
@@ -348,6 +348,9 @@ router.post('/:id/impersonate', authorize('super_admin'), async (req: AuthReques
     if (!result.rows.length) return res.status(404).json({ message: 'Usuário não encontrado.' });
 
     const u = result.rows[0];
+    if (!u.active) {
+      return res.status(409).json({ message: `A conta de ${u.name} está desativada. Reative-a para acessar como este usuário.` });
+    }
     if (u.school_id && !u.school_usable) {
       return res.status(409).json({ message: `A unidade "${u.school_name}" está desativada. Reative-a para acessar como este usuário.` });
     }

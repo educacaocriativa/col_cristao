@@ -3,7 +3,7 @@ import { PoolClient } from 'pg';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { syncGradesForActivity } from '../utils/gradebook';
-import { currentClassesSql, familyClassIds } from '../utils/access';
+import { currentClassesSql, familyClassIds, teachesNow, teachesRowSql } from '../utils/access';
 import { generateQuestions, GenerationError } from '../utils/questionGenerator';
 
 const router = Router();
@@ -64,10 +64,13 @@ router.get('/', async (req: AuthRequest, res) => {
     const { role, id: userId, schoolId } = req.user!;
     const { class_id, subject_id, bimester, published } = req.query;
 
+    // Professor mexe nas disciplinas que leciona hoje; nas que deixou, só consulta o que criou
+    const canEdit = role === 'professor' ? `(a.class_id IS NULL OR ${teachesRowSql('a', '$1')})`
+      : String(role === 'admin' || role === 'super_admin');
     let sql = `
       SELECT a.id, a.title, a.activity_type, a.bimester, a.published, a.class_id, a.subject_id,
              a.time_limit_minutes, a.available_from, a.available_until,
-             a.max_score, a.created_at,
+             a.max_score, a.created_at, ${canEdit} AS can_edit,
              sub.name AS subject_name, sub.color AS subject_color,
              c.full_name AS class_name,
              u.name AS creator_name,
@@ -88,7 +91,7 @@ router.get('/', async (req: AuthRequest, res) => {
 
     if (role === 'professor') {
       // Expedições de turma desativada saem da lista do professor
-      sql = sql.replace('WHERE a.school_id = $1', `WHERE a.creator_id = $1 AND (a.class_id IS NULL OR c.active = true)`);
+      sql = sql.replace('WHERE a.school_id = $1', `WHERE (a.creator_id = $1 OR ${teachesRowSql('a', '$1')}) AND (a.class_id IS NULL OR c.active = true)`);
       params[0] = userId;
     }
     if (role === 'aluno') {
@@ -440,7 +443,7 @@ async function keepSameQuestions(db: PoolClient, activityId: string, incoming: C
   return true;
 }
 
-/** Quem pode alterar/excluir: professor autor, admin da unidade ou super_admin. */
+/** Quem pode alterar/excluir: professor que leciona a disciplina hoje, admin da unidade ou super_admin. */
 async function loadEditableActivity(id: string, user: { role: string; schoolId?: string | null; id: string }, verb: string) {
   if (!UUID_RE.test(id)) throw new HttpError(404, 'Atividade não encontrada.');
   const found = await query(
@@ -451,8 +454,9 @@ async function loadEditableActivity(id: string, user: { role: string; schoolId?:
   );
   const act = found.rows[0];
   if (!act) throw new HttpError(404, 'Atividade não encontrada.');
-  if (user.role === 'professor' && act.creator_id !== user.id) {
-    throw new HttpError(403, `Você só pode ${verb} expedições criadas por você.`);
+  if (user.role === 'professor'
+    && !(act.class_id ? await teachesNow(user.id, act.class_id, act.subject_id) : act.creator_id === user.id)) {
+    throw new HttpError(403, `Você só pode ${verb} expedições das disciplinas que leciona.`);
   }
   if (user.role === 'admin' && act.school_id !== user.schoolId) {
     throw new HttpError(403, 'Esta expedição é de outra unidade.');

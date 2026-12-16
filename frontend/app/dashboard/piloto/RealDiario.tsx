@@ -4,15 +4,18 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { diarioApi } from "../../_lib/api";
 import { useQuery } from "../../_lib/useQuery";
+import { useStoredUser } from "../../_lib/useStoredUser";
 
 interface Entry {
   id: string; date: string; content: string;
   objectives: string | null; methodology: string | null; resources: string | null;
   class_id: string; class_name: string; subject_name: string; subject_color: string | null;
+  teacher_id?: string; teacher_name?: string; can_edit?: boolean;
 }
 
 /** Diário de Bordo geral: todas as entradas do professor, de todas as turmas. */
 export default function RealDiario() {
+  const { user } = useStoredUser();
   const [classFilter, setClassFilter] = useState("all");
   const { data, loading, error } = useQuery<Entry[]>(() => diarioApi.list() as Promise<Entry[]>, []);
   const entries = useMemo(() => data ?? [], [data]);
@@ -40,7 +43,7 @@ export default function RealDiario() {
       <div>
         <h1 className="text-2xl font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>Diário de Bordo</h1>
         <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-          Todas as suas entradas pedagógicas. Para criar uma nova, abra o Diário da turma.
+          As entradas das suas disciplinas, de todas as turmas. Para criar uma nova, abra o Diário da turma.
         </p>
       </div>
 
@@ -86,11 +89,11 @@ export default function RealDiario() {
                       <p className="text-xs font-bold" style={{ color }}>
                         {new Date(e.date + "T12:00:00").toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}
                       </p>
-                      <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>{e.subject_name} · {e.class_name}</p>
+                      <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>{e.subject_name} · {e.class_name}{e.teacher_name ? ` · por ${e.teacher_name}` : ""}</p>
                     </div>
-                    <Link href={`/dashboard/piloto/turmas/${e.class_id}/diario`} className="text-xs font-semibold shrink-0" style={{ color: "#f0c040" }}>
+                    {!(e.can_edit === false && e.teacher_id === user?.id) && <Link href={`/dashboard/piloto/turmas/${e.class_id}/diario`} className="text-xs font-semibold shrink-0" style={{ color: "#f0c040" }}>
                       Abrir diário da turma →
-                    </Link>
+                    </Link>}
                   </div>
                   <p className="text-sm text-white mt-2 whitespace-pre-line">{e.content}</p>
                   {(e.objectives || e.methodology || e.resources) && (

@@ -4,9 +4,13 @@ import { useState } from "react";
 import { relatoriosApi, turmasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 import LoadError from "../../_components/LoadError";
+import YearButtons from "../../_components/YearButtons";
 import { getScoreColor } from "../../_lib/dashboardUtils";
 
 interface Desempenho {
+  /** Anos com turmas ativas e o ano mostrado (nulo quando há uma turma escolhida). */
+  years?: number[];
+  year?: number | null;
   passing: number;
   minAttendance: number;
   resumo: { media: number | null; alunos_avaliados: number; alunos_abaixo: number; alunos_total: number; frequencia: number | null };
@@ -17,7 +21,7 @@ interface Desempenho {
   lowAttendance: { student_id: string; student_name: string; class_name: string; faltas: number; aulas: number; frequencia: number }[];
 }
 
-interface Turma { id: string; full_name: string | null; name: string }
+interface Turma { id: string; full_name: string | null; name: string; academic_year?: number | null }
 
 const card = { background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" };
 const NONE = "rgba(255,255,255,0.3)";
@@ -51,15 +55,19 @@ function Section({ title, subtitle, children }: { title: string; subtitle?: stri
 export default function RealRelatorios() {
   const [classId, setClassId] = useState("");
   const [bimester, setBimester] = useState<number | null>(null);
+  const [year, setYear] = useState<number | null>(null);
 
   const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>);
   const { data, loading, error } = useQuery<Desempenho>(
     () => relatoriosApi.desempenho({
       ...(classId ? { class_id: classId } : {}),
       ...(bimester ? { bimester: String(bimester) } : {}),
+      ...(year ? { year: String(year) } : {}),
     }) as Promise<Desempenho>,
-    [classId, bimester]
+    [classId, bimester, year]
   );
+  // Com uma turma escolhida, o ano é o dela
+  const classYear = classId ? turmas?.find((t) => t.id === classId)?.academic_year ?? null : null;
 
   const r = data?.resumo;
   const passing = data?.passing ?? 70;
@@ -78,6 +86,8 @@ export default function RealRelatorios() {
           🖨 Imprimir
         </button>
       </div>
+
+      <YearButtons years={data?.years ?? []} shown={classYear ?? data?.year ?? null} onPick={(y) => { setYear(y); setClassId(""); }} />
 
       {/* Filtros */}
       <div className="flex flex-wrap items-center gap-3 print:hidden">

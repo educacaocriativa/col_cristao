@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { query } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { canAccessClass } from '../utils/access';
+import { canAccessClass, teachesNow, teachesRowSql } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -69,14 +69,16 @@ async function assertCanWrite(user: User, classId: unknown, subjectId: unknown) 
 /** Carrega uma entrada e confere se o usuário pode alterá-la. */
 async function loadEditable(user: User, id: string) {
   const r = await query(
-    `SELECT pd.id, pd.teacher_id, pd.class_id, c.school_id
+    `SELECT pd.id, pd.teacher_id, pd.class_id, pd.subject_id, c.school_id
      FROM pedagogical_diary pd JOIN classes c ON c.id = pd.class_id
      WHERE pd.id = $1`,
     [id]
   );
   const e = r.rows[0];
   if (!e) throw new HttpError(404, 'Registro não encontrado.');
-  const isAuthor = e.teacher_id === user.id;
+  // Quem deixou a disciplina continua vendo o que registrou, mas não altera mais
+  const isAuthor = e.teacher_id === user.id
+    && (user.role !== 'professor' || await teachesNow(user.id, e.class_id, e.subject_id));
   const isManager = user.role === 'super_admin'
     || ((user.role === 'admin' || user.role === 'pedagogico') && e.school_id === user.schoolId);
   if (!isAuthor && !isManager) throw new HttpError(404, 'Registro não encontrado.');
@@ -90,9 +92,12 @@ router.get('/', async (req: AuthRequest, res) => {
     const { class_id, subject_id, date_from, date_to } = req.query;
     const params: unknown[] = [];
     let filter = '';
+    let canEdit = 'true';
 
     if (user.role === 'professor') {
-      params.push(user.id); filter += ` AND pd.teacher_id = $${params.length}`;
+      params.push(user.id); // Os próprios registros e os das disciplinas que leciona hoje (inclusive de quem dava a aula antes)
+      filter += ` AND (pd.teacher_id = $${params.length} OR ${teachesRowSql('pd', `$${params.length}`)})`;
+      canEdit = `(pd.teacher_id = $${params.length} AND ${teachesRowSql('pd', `$${params.length}`)})`;
     } else if (user.role !== 'super_admin') {
       params.push(user.schoolId); filter += ` AND c.school_id = $${params.length}`;
     }
@@ -106,7 +111,7 @@ router.get('/', async (req: AuthRequest, res) => {
 
     const result = await query(
       `SELECT pd.id, to_char(pd.date, 'YYYY-MM-DD') AS date, pd.content, pd.objectives, pd.methodology, pd.resources,
-              pd.teacher_id, pd.subject_id, pd.class_id,
+              pd.teacher_id, pd.subject_id, pd.class_id, ${canEdit} AS can_edit,
               u.name AS teacher_name, sub.name AS subject_name, sub.color AS subject_color,
               c.full_name AS class_name
        FROM pedagogical_diary pd

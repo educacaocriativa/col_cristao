@@ -21,6 +21,8 @@ interface Trail {
   class_id: string | null; subject_id: string;
   subject_name: string; subject_color: string; subject_icon: string;
   class_name: string; steps: TrailStep[];
+  /** Falso quando o professor deixou a disciplina: só consulta. */
+  can_manage?: boolean;
 }
 
 interface Activity {
@@ -162,6 +164,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
   }
 
   const color = trail?.subject_color || "#f0c040";
+  const canManage = trail?.can_manage !== false;
 
   if (loading) {
     return (
@@ -203,7 +206,10 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
               {trail.bimester ? ` · ${trail.bimester}º Bim.` : ""}
             </p>
           </div>
-          <div className="flex gap-2">
+          {!canManage && (
+            <p className="text-xs" style={{ color: "rgba(255,255,255,0.45)" }}>Só consulta: você não leciona mais esta disciplina nesta turma.</p>
+          )}
+          {canManage && <div className="flex gap-2">
             <button onClick={togglePublish}
               className="px-4 py-2 rounded-xl text-xs font-bold"
               style={{
@@ -218,7 +224,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
               style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638" }}>
               + Etapa
             </button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -230,11 +236,11 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
           <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>
             Adicione vídeos, PDFs, atividades e textos para criar o percurso.
           </p>
-          <button onClick={() => setShowAddStep(true)}
+          {canManage && <button onClick={() => setShowAddStep(true)}
             className="px-5 py-2.5 rounded-xl text-sm font-bold"
             style={{ background: "rgba(240,192,64,0.15)", color: "#f0c040" }}>
             + Adicionar Primeira Etapa
-          </button>
+          </button>}
         </div>
       ) : (
         <div className="space-y-3">
@@ -271,14 +277,14 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
                     {step.description ? ` · ${step.description}` : ""}
                   </p>
                 </div>
-                <div className="flex gap-2 shrink-0">
+                {canManage && <div className="flex gap-2 shrink-0">
                   <button onClick={() => openEdit(step)}
                     className="w-8 h-8 rounded-xl flex items-center justify-center text-xs"
                     style={{ background: "rgba(240,192,64,0.1)", color: "#f0c040" }}>✏️</button>
                   <button onClick={() => handleDeleteStep(step.id)}
                     className="w-8 h-8 rounded-xl flex items-center justify-center text-xs"
                     style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>🗑</button>
-                </div>
+                </div>}
               </div>
             );
           })}

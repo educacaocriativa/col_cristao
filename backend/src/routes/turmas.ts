@@ -631,7 +631,8 @@ router.get('/:id', async (req: AuthRequest, res) => {
 
     const subjects = await query(
       `SELECT cs.id, sub.id AS subject_id, sub.name, sub.color, sub.icon,
-              u.id AS teacher_id, u.name AS teacher_name
+              u.id AS teacher_id,
+              u.name || CASE WHEN u.active THEN '' ELSE ' (desativado)' END AS teacher_name
        FROM class_subjects cs
        JOIN subjects sub ON sub.id = cs.subject_id
        LEFT JOIN users u ON u.id = cs.teacher_id

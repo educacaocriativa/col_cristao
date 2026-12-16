@@ -49,7 +49,7 @@ export function schoolIssues(s: SchoolStats): string[] {
   if (s.admins === 0) out.push("sem admin");
   if (s.turmas === 0) out.push("sem turmas");
   if (s.alunos_sem_turma > 0) out.push(`${s.alunos_sem_turma} aluno${s.alunos_sem_turma > 1 ? "s" : ""} sem turma`);
-  if (s.disciplinas_sem_professor > 0) out.push(`${s.disciplinas_sem_professor} disciplina${s.disciplinas_sem_professor > 1 ? "s" : ""} sem professor`);
+  if (s.disciplinas_sem_professor > 0) out.push(`${s.disciplinas_sem_professor} disciplina${s.disciplinas_sem_professor > 1 ? "s" : ""} sem professor ativo`);
   if (s.turmas_sem_cronograma > 0) out.push(`${s.turmas_sem_cronograma} turma${s.turmas_sem_cronograma > 1 ? "s" : ""} sem cronograma`);
   return out;
 }

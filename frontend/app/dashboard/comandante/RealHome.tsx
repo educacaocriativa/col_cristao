@@ -62,7 +62,7 @@ export default function RealHome({ fullName }: { fullName: string }) {
   const p = data?.pendencias;
   const pendencias = p ? [
     { n: p.alunos_sem_turma, text: (n: number) => `${n} aluno${n > 1 ? "s" : ""} sem turma`, href: `${BASE}/vincular-alunos` },
-    { n: p.disciplinas_sem_professor, text: (n: number) => `${n} disciplina${n > 1 ? "s" : ""} de turma sem professor`, href: `${BASE}/turmas` },
+    { n: p.disciplinas_sem_professor, text: (n: number) => `${n} disciplina${n > 1 ? "s" : ""} de turma sem professor ativo`, href: `${BASE}/turmas` },
     { n: p.turmas_sem_disciplina, text: (n: number) => `${n} turma${n > 1 ? "s" : ""} sem disciplinas`, href: `${BASE}/turmas` },
     { n: p.professores_sem_turma, text: (n: number) => `${n} professor${n > 1 ? "es" : ""} sem turma`, href: `${BASE}/professores` },
     { n: p.turmas_sem_cronograma, text: (n: number) => `${n} turma${n > 1 ? "s" : ""} sem cronograma`, href: `${BASE}/cronograma` },

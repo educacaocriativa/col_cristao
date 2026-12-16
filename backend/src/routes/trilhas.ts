@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { PoolClient } from 'pg';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { canAccessClass, currentClassesSql } from '../utils/access';
+import { canAccessClass, currentClassesSql, teachesNow, teachesRowSql } from '../utils/access';
 import { parseVimeo } from '../utils/vimeo';
 
 const router = Router();
@@ -57,16 +57,18 @@ async function loadTrail(id: string): Promise<TrailRow> {
   return r.rows[0];
 }
 
-/** Pode editar, publicar e excluir: o autor, o admin da unidade ou o super admin. */
-function canManage(user: User, t: TrailRow): boolean {
+/** Pode editar, publicar e excluir: quem leciona a disciplina na turma, o admin da unidade ou o super admin. */
+async function canManage(user: User, t: TrailRow): Promise<boolean> {
   if (user.role === 'super_admin') return true;
   if (user.role === 'admin') return t.school_id === user.schoolId;
+  if (user.role === 'professor' && t.class_id) return teachesNow(user.id, t.class_id, t.subject_id);
   return t.creator_id === user.id;
 }
 
 /** Pode ver a trilha (e, se for o público-alvo, concluir etapas). */
 async function canView(user: User, t: TrailRow): Promise<boolean> {
-  if (canManage(user, t)) return true;
+  if (await canManage(user, t)) return true;
+  if (user.role === 'professor' && t.creator_id === user.id) return true; // deixou a disciplina: só consulta
   if (user.role === 'pedagogico') return t.school_id === user.schoolId;
   if (!t.published) return false;
   if (user.role === 'aluno') {
@@ -80,10 +82,10 @@ async function canView(user: User, t: TrailRow): Promise<boolean> {
 
 async function loadManaged(user: User, id: string): Promise<TrailRow> {
   const t = await loadTrail(id);
-  if (!canManage(user, t)) {
+  if (!(await canManage(user, t))) {
     // Não revela trilhas de outros: quem nem pode ver recebe 404.
     if (!(await canView(user, t))) throw new HttpError(404, 'Trilha não encontrada.');
-    throw new HttpError(403, 'Só quem criou a trilha pode alterá-la.');
+    throw new HttpError(403, 'Só quem leciona a disciplina pode alterar a trilha.');
   }
   return t;
 }
@@ -193,11 +195,13 @@ router.get('/', async (req: AuthRequest, res) => {
         ORDER BY t.created_at DESC`;
       params = [userId];
     } else if (role === 'professor' || role === 'admin' || role === 'pedagogico' || role === 'super_admin') {
-      // Professor: as que criou (menos as de turmas desativadas). Admin/coordenação: as da unidade. Super: todas.
-      const where = role === 'professor' ? 't.creator_id = $1 AND (t.class_id IS NULL OR c.active = true)'
+      // Professor: as que criou e as das disciplinas que leciona (menos as de turmas desativadas). Admin/coordenação: as da unidade. Super: todas.
+      const where = role === 'professor' ? `(t.creator_id = $1 OR ${teachesRowSql('t', '$1')}) AND (t.class_id IS NULL OR c.active = true)`
         : role === 'super_admin' && !schoolId ? 'TRUE' : 't.school_id = $1';
+      const canEdit = role === 'professor' ? `(t.class_id IS NULL OR ${teachesRowSql('t', '$1')})` : String(role !== 'pedagogico');
       sql = `
         SELECT t.id, t.title, t.description, t.bimester, t.published, t.creator_id,
+               ${canEdit} AS can_edit,
                sub.id AS subject_id, sub.name AS subject_name, sub.color AS subject_color, sub.icon AS subject_icon,
                c.full_name AS class_name, u.name AS creator_name,
                COUNT(ts.id) AS step_count,
@@ -260,7 +264,7 @@ router.get('/:id', async (req: AuthRequest, res) => {
       [t.id, user.id]
     );
 
-    res.json({ ...trail.rows[0], can_manage: canManage(user, t), steps: steps.rows });
+    res.json({ ...trail.rows[0], can_manage: await canManage(user, t), steps: steps.rows });
   } catch (err) {
     sendError(res, err, 'Erro ao buscar trilha.', 'GET /trilhas/:id:');
   }

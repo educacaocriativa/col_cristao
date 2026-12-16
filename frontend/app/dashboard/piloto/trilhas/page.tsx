@@ -19,6 +19,9 @@ interface Trail {
   subject_icon: string;
   class_name: string | null;
   step_count: number;
+  creator_name?: string;
+  /** Falso quando o professor deixou a disciplina: só consulta. */
+  can_edit?: boolean;
 }
 
 interface Opcao {
@@ -176,14 +179,16 @@ export default function TrilhasPage() {
                 <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>
                   {trail.subject_name} · {trail.class_name ?? "—"} · {trail.step_count ?? 0} etapas
                   {trail.bimester ? ` · ${trail.bimester}º Bim.` : ""}
+                  {trail.creator_name ? ` · por ${trail.creator_name}` : ""}
                 </p>
               </div>
               <div className="flex gap-2 shrink-0">
                 <Link href={`/dashboard/piloto/trilhas/${trail.id}`}
                   className="px-3 py-2 rounded-xl text-xs font-semibold"
                   style={{ background: `${trail.subject_color}15`, color: trail.subject_color }}>
-                  ✏️ Editar
+                  {trail.can_edit === false ? "👁 Ver" : "✏️ Editar"}
                 </Link>
+                {trail.can_edit !== false && <>
                 <button onClick={() => togglePublish(trail)}
                   className="px-3 py-2 rounded-xl text-xs font-semibold"
                   style={{
@@ -197,6 +202,7 @@ export default function TrilhasPage() {
                   style={{ background: "rgba(248,113,113,0.08)", color: "#f87171" }}>
                   🗑
                 </button>
+                </>}
               </div>
             </div>
           ))}
