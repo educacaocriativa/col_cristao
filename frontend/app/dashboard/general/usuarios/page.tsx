@@ -118,14 +118,22 @@ export default function UsuariosPage() {
   }
 
   async function toggleActive(u: User) {
-    await usuariosApi.update(u.id, { active: !u.active });
-    refetch();
+    try {
+      await usuariosApi.update(u.id, { active: !u.active });
+      refetch();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao alterar a situação do usuário.");
+    }
   }
 
   async function handleDelete(u: User) {
     if (!confirm(`Remover o usuário "${u.name}"? Ele perde o acesso e sai da lista.`)) return;
-    await usuariosApi.delete(u.id);
-    refetch();
+    try {
+      await usuariosApi.delete(u.id);
+      refetch();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao remover usuário.");
+    }
   }
 
   async function handleImpersonate(u: User) {
@@ -259,8 +267,7 @@ export default function UsuariosPage() {
 
       {/* Modal */}
       {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setShowCreate(false); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-4"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>
@@ -276,14 +283,14 @@ export default function UsuariosPage() {
             <div className="space-y-3">
               <div>
                 <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Nome completo *</label>
-                <input type="text" value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+                <input type="text" maxLength={255} value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
                   placeholder="Ex: Lucas Ferreira"
                   className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
                   style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }} />
               </div>
               <div>
                 <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>E-mail{emailRequired ? " *" : " (opcional)"}</label>
-                <input type="email" value={form.email} onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
+                <input type="email" maxLength={255} value={form.email} onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
                   placeholder="email@escola.edu.br"
                   className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
                   style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }} />
@@ -292,10 +299,13 @@ export default function UsuariosPage() {
                 <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>
                   {editingUser ? "Nova Senha (deixe vazio para manter)" : "Senha (deixe vazio para gerar automaticamente)"}
                 </label>
-                <input type="password" value={form.password} onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
+                <input type="password" maxLength={72} autoComplete="new-password" value={form.password} onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
                   placeholder="••••••••"
                   className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
                   style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }} />
+                <p className="text-[11px] mt-1.5" style={{ color: "rgba(255,255,255,0.35)" }}>
+                  Pelo menos 8 caracteres, com letras e números.
+                </p>
               </div>
 
               {!editingUser && (
@@ -368,8 +378,7 @@ export default function UsuariosPage() {
 
       {/* Acesso do usuário recém-criado */}
       {created && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
           <div className="w-full max-w-md rounded-3xl p-6 space-y-4"
             style={{ background: "#0d1a3a", border: "1px solid rgba(52,211,153,0.3)" }}>
             <h2 className="text-lg font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>✅ Usuário criado</h2>

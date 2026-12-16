@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { booksApi, schoolsApi } from "../../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 import LoadError from "../../_components/LoadError";
 import { canonicalSubject, dedupeSubjects, subjectStyle } from "../../_lib/subjectStyle";
 
@@ -203,14 +204,22 @@ export default function LivrosAdminPage() {
       )
     )
       return;
-    await booksApi.deleteCollection(collection.id);
-    await refetch();
+    try {
+      await booksApi.deleteCollection(collection.id);
+      await refetch();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao remover livro.");
+    }
   }
 
   async function removeItem(item: BookItem) {
     if (!confirm("Remover este PDF?")) return;
-    await booksApi.delete(item.id);
-    await refetch();
+    try {
+      await booksApi.delete(item.id);
+      await refetch();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao remover PDF.");
+    }
   }
 
   return (
@@ -381,11 +390,7 @@ export default function LivrosAdminPage() {
 
       {showCollectionForm && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{
-            background: "rgba(0,0,0,0.85)",
-            backdropFilter: "blur(10px)",
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
         >
           <div
             className="w-full max-w-xl rounded-3xl p-6 space-y-4"
@@ -453,11 +458,7 @@ export default function LivrosAdminPage() {
 
       {itemCollection && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{
-            background: "rgba(0,0,0,0.85)",
-            backdropFilter: "blur(10px)",
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
         >
           <div
             className="w-full max-w-2xl rounded-3xl p-6 space-y-4 overflow-y-auto"

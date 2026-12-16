@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { contactProblem } from '../utils/contact';
 import bcrypt from 'bcrypt';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest, forgetSchoolStatus } from '../middleware/auth';
@@ -83,6 +84,13 @@ function validateSchoolPayload(s: Record<string, unknown>): string[] {
   return missing;
 }
 
+/** E-mail, nome e WhatsApp do diretor e, na importação, do administrador. */
+function schoolContactProblem(s: Record<string, unknown>): string | null {
+  return contactProblem({ name: s.manager_name, email: s.manager_email, whatsapp: s.manager_whatsapp }, ' do diretor')
+    ?? contactProblem({ name: s.admin_name, email: s.admin_email }, ' do administrador')
+    ?? (String(s.name ?? '').trim().length > 255 ? 'O nome da unidade pode ter no máximo 255 caracteres.' : null);
+}
+
 function translateUniqueError(detail: string | undefined): string {
   const d = detail ?? '';
   if (d.includes('manager_email')) return 'E-mail do diretor já está em uso.';
@@ -110,6 +118,8 @@ router.post('/', authenticate, authorize('super_admin'), async (req: AuthRequest
     if (missing.length > 0) {
       return res.status(400).json({ message: `Campos obrigatórios ausentes: ${missing.join(', ')}.` });
     }
+    const problem = schoolContactProblem(req.body);
+    if (problem) return res.status(400).json({ message: problem });
 
     const result = await query(
       `INSERT INTO schools (name, address, city, state, zip_code, manager_name, manager_email, manager_whatsapp, manager_cpf)
@@ -163,6 +173,18 @@ router.post('/import', authenticate, authorize('super_admin'), async (req: AuthR
         });
         continue;
       }
+      const problem = schoolContactProblem(s);
+      if (problem) {
+        results.push({ row: rowNum, name: String(s.name).trim().slice(0, 80), success: false, error: problem });
+        continue;
+      }
+
+      // CPF guardado só com os números, como nos outros cadastros de usuário
+      const adminCpf = String(s.admin_cpf ?? '').replace(/\D/g, '');
+      if (String(s.admin_cpf ?? '').trim() && adminCpf.length !== 11) {
+        results.push({ row: rowNum, name: String(s.name).trim().slice(0, 80), success: false, error: 'CPF do administrador inválido (use 11 dígitos).' });
+        continue;
+      }
 
       try {
         // Escola e admin numa transação só: se o admin falhar, a escola
@@ -188,12 +210,12 @@ router.post('/import', authenticate, authorize('super_admin'), async (req: AuthR
           if (!(s.admin_name?.trim() && s.admin_email?.trim())) return null;
 
           return withProfileCode(PROFILE_PREFIX.admin, async (profileCode) => {
-            const finalPassword = initialPassword(profileCode, s.admin_cpf);
+            const finalPassword = initialPassword(profileCode, adminCpf);
             const hash = await bcrypt.hash(finalPassword, 10);
             await client.query(
               `INSERT INTO users (school_id, name, email, password_hash, role, cpf, profile_code, must_change_password)
                VALUES ($1,$2,$3,$4,'admin',$5,$6,true)`,
-              [schoolId, s.admin_name.trim(), s.admin_email.toLowerCase().trim(), hash, s.admin_cpf?.trim() || null, profileCode]
+              [schoolId, s.admin_name.trim(), s.admin_email.toLowerCase().trim(), hash, adminCpf || null, profileCode]
             );
             return { profileCode, finalPassword };
           }, client);
@@ -252,6 +274,8 @@ router.put('/:id', authenticate, authorize('super_admin'), async (req: AuthReque
     if (state !== undefined && String(state).trim().length !== 2) {
       return res.status(400).json({ message: 'Estado deve ter 2 letras (UF).' });
     }
+    const problem = schoolContactProblem(req.body);
+    if (problem) return res.status(400).json({ message: problem });
 
     const fields: string[] = [];
     const values: any[] = [];

@@ -98,8 +98,12 @@ export default function BNCCPage() {
 
   async function handleDelete(id: string, code: string) {
     if (!confirm(`Remover habilidade ${code}?`)) return;
-    await bnccApi.delete(id);
-    refetch();
+    try {
+      await bnccApi.delete(id);
+      refetch();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao remover habilidade.");
+    }
   }
 
   const handleFile = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -287,8 +291,7 @@ export default function BNCCPage() {
 
       {/* Modal */}
       {modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setModal(null); }}>
           <div className="w-full max-w-lg rounded-3xl p-6 space-y-4"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>

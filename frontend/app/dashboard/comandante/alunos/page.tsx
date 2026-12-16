@@ -511,8 +511,7 @@ export default function AlunosAdminPage() {
 
       {/* ── CSV IMPORT MODAL ── */}
       {csvModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           {...backdropProps(() => closeCsvModal())}>
           <div className="w-full max-w-2xl rounded-3xl p-6 space-y-5 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>
@@ -682,8 +681,7 @@ export default function AlunosAdminPage() {
 
       {/* ── MODAL ACESSO DO RESPONSÁVEL ── */}
       {parentFor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           {...backdropProps(() => setParentFor(null))}>
           <div className="w-full max-w-lg rounded-3xl p-6 space-y-4"
             style={{ background: "#0d1a3a", border: "1px solid rgba(167,139,250,0.3)" }}>
@@ -767,8 +765,7 @@ export default function AlunosAdminPage() {
 
       {/* ── MODAL EDITAR ALUNO ── */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           {...backdropProps(() => setEditing(null))}>
           <div className="w-full max-w-2xl rounded-3xl p-6 space-y-4 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "90vh" }}>
@@ -818,8 +815,7 @@ export default function AlunosAdminPage() {
 
       {/* ── MODAL MATRÍCULA ─────────────────────────────────────── */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           {...backdropProps(() => setShowModal(false))}>
           <div className="w-full max-w-2xl rounded-3xl flex flex-col"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "90vh" }}>

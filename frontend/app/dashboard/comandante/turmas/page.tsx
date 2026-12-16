@@ -515,8 +515,7 @@ export default function TurmasAdminPage() {
 
       {/* ── CSV IMPORT MODAL ── */}
       {csvModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={e => { if (e.target === e.currentTarget) closeCsvModal(); }}>
           <div className="w-full max-w-xl rounded-3xl p-6 space-y-5 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>
@@ -653,8 +652,7 @@ export default function TurmasAdminPage() {
 
       {/* Modal criar / editar */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-4 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>

@@ -670,8 +670,12 @@ export default function UnidadesPage() {
       )
     )
       return;
-    await schoolsApi.delete(s.id);
-    refetch();
+    try {
+      await schoolsApi.delete(s.id);
+      refetch();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao mover a unidade para a lixeira.");
+    }
   }
 
   // ── Helpers ──────────────────────────────────────────────────
@@ -1207,11 +1211,7 @@ export default function UnidadesPage() {
       {/* ── WIZARD MODAL ────────────────────────────────────── */}
       {step > 0 && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{
-            background: "rgba(0,0,0,0.8)",
-            backdropFilter: "blur(10px)",
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
         >
           <div
             className="w-full max-w-lg rounded-3xl p-6 overflow-y-auto space-y-5"
@@ -2005,11 +2005,7 @@ export default function UnidadesPage() {
       {/* ── EDIT MODAL (simple) ──────────────────────────────── */}
       {editModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{
-            background: "rgba(0,0,0,0.75)",
-            backdropFilter: "blur(8px)",
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setEditModal(null);
           }}
@@ -2158,11 +2154,7 @@ export default function UnidadesPage() {
       {/* ── CSV IMPORT MODAL ────────────────────────────────── */}
       {csvModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{
-            background: "rgba(0,0,0,0.8)",
-            backdropFilter: "blur(10px)",
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) closeCsvModal();
           }}

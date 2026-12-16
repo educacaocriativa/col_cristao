@@ -51,8 +51,7 @@ export default function ResetPasswordButton({
       )}
 
       {result && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
           <div className="w-full max-w-md rounded-3xl p-6 space-y-4 text-left"
             style={{ background: "#0d1a3a", border: "1px solid rgba(52,211,153,0.3)" }}>
             <h2 className="text-lg font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>🔑 Nova senha gerada</h2>

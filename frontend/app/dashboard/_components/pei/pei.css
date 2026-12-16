@@ -91,7 +91,7 @@
 @keyframes pei-pulse { 50% { opacity: 0.5; } }
 
 /* Modal */
-.pei-ovl { position: fixed; inset: 0; z-index: 60; background: rgba(2,6,23,0.7); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.pei-ovl { position: fixed; inset: 0; z-index: 60; background: rgba(10,22,56,0.45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .pei-mdl { width: 100%; max-width: 560px; max-height: calc(100vh - 32px); overflow-y: auto; border-radius: 20px; background: #0d1a3a; border: 1px solid rgba(240,192,64,0.2); color: #fff; }
 .pei-mh { display: flex; gap: 12px; align-items: flex-start; padding: 18px 20px; border-bottom: 1px solid rgba(255,255,255,0.08); }
 .pei-mh .kk { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #f0c040; }

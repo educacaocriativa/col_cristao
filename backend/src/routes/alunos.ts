@@ -4,6 +4,7 @@ import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest, forgetUserStatus } from '../middleware/auth';
 import { initialPassword, PROFILE_PREFIX, uniqueViolationMessage, withProfileCode } from '../utils/profileCode';
 import { randomInt } from 'crypto';
+import { contactProblem } from '../utils/contact';
 import { canViewStudent, parentChildIds } from '../utils/access';
 
 const router = Router();
@@ -141,6 +142,9 @@ router.post('/matricular', authorize('admin', 'super_admin'), async (req: AuthRe
       return;
     }
 
+    const problem = contactProblem({ name, email, whatsapp });
+    if (problem) return res.status(400).json({ message: problem });
+
     const targetSchool = authRole === 'super_admin' ? (school_id || schoolId) : schoolId;
     const cpfDigits = String(cpf).replace(/\D/g, '');
     const birth = parseBirthDate(birth_date);
@@ -224,6 +228,11 @@ router.post('/import-bulk', authorize('admin', 'super_admin'), async (req: AuthR
 
       if (!s.name?.trim()) {
         results.push({ row: rowNum, name: s.name || `Linha ${rowNum}`, success: false, error: 'nome é obrigatório.' });
+        continue;
+      }
+      const problem = contactProblem(s);
+      if (problem) {
+        results.push({ row: rowNum, name: s.name.trim().slice(0, 80), success: false, error: problem });
         continue;
       }
       const birth = parseBirthDate(s.birth_date);
@@ -325,6 +334,8 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
     if (b.name !== undefined && !String(b.name ?? '').trim()) {
       return res.status(400).json({ message: 'O nome não pode ficar vazio.' });
     }
+    const problem = contactProblem(b);
+    if (problem) return res.status(400).json({ message: problem });
     const birth = b.birth_date !== undefined ? parseBirthDate(b.birth_date) : null;
     if (birth && 'error' in birth) return res.status(400).json({ message: birth.error });
     if (b.internal_enrollment !== undefined) {
@@ -598,6 +609,9 @@ router.post('/:id/responsavel', authorize('admin', 'super_admin'), async (req: A
     const name = String((which === 'mae' ? s.mother_name : s.father_name) ?? '').trim()
       || `${which === 'mae' ? 'Mãe' : 'Pai'} de ${s.name}`;
     const whatsapp = (which === 'mae' ? s.mother_whatsapp : s.father_whatsapp) || null;
+
+    const problem = contactProblem({ name, email, whatsapp }, ` ${label}`);
+    if (problem) { res.status(400).json({ message: `${problem} Corrija no aluno (botão Editar).` }); return; }
 
     const existing = await query(`SELECT role FROM users WHERE LOWER(email) = $1 AND deleted_at IS NULL`, [email]);
     if (existing.rows.length) {

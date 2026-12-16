@@ -560,8 +560,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
 
       {/* Add/Edit Item Modal */}
       {showAddItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-5 overflow-y-auto max-h-[92vh]"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>

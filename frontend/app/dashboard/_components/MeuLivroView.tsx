@@ -226,8 +226,7 @@ export default function MeuLivroView() {
       {/* Lista de partes (livro com vários PDFs) */}
       {selectedCollection && !openItem && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+          className="fixed inset-0 z-40 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setSelectedCollectionId(null); }}
         >
           <div className="w-full max-w-lg rounded-3xl p-5 space-y-4" style={{ background: "#0d1a3a", border: `1px solid ${subjectStyle(selectedCollection.subject).color}44` }}>

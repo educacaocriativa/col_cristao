@@ -27,6 +27,7 @@ import peiRoutes from './routes/pei';
 import materiaisAdaptadosRoutes from './routes/materiaisAdaptados';
 import construtorProvasRoutes from './routes/construtorProvas';
 import bancoQuestoesRoutes from './routes/bancoQuestoes';
+import { errorHandler, jsonBody } from './middleware/body';
 import { rejectInvalidIds } from './middleware/validIds';
 
 dotenv.config();
@@ -54,7 +55,7 @@ app.use(cors({
   credentials: true,
 }));
 
-app.use(express.json());
+app.use(jsonBody);
 app.use(express.urlencoded({ extended: true }));
 
 // Routes
@@ -95,6 +96,8 @@ for (const router of [
 app.get('/api/health', (_, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
+
+app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`🚀 Servidor Colégio Cristão iniciado na porta ${PORT}`);

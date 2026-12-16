@@ -79,8 +79,7 @@ function NewPostModal({ me, classes, defaultClassId, onClose, onPost }: {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(6px)" }}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
       <div className="w-full max-w-lg rounded-3xl overflow-hidden"
         style={{ background: "#0d1f4a", border: "1px solid rgba(255,255,255,0.1)" }}>
         <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid rgba(255,255,255,0.07)" }}>

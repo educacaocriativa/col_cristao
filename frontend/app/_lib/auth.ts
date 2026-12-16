@@ -71,8 +71,21 @@ export function isDemoSession(): boolean {
   return isDemoUser(getStoredUser());
 }
 
+// Por que a sessão caiu. Vai também na URL do login, mas se outra tela abrir no mesmo
+// instante a pessoa chega ao login sem ela. Fica só nesta aba, até o próximo login.
+const END_REASON_KEY = "cc_session_end_reason";
+
+export function rememberEndReason(reason: string): void {
+  try { sessionStorage.setItem(END_REASON_KEY, reason); } catch { /* sem armazenamento */ }
+}
+
+export function getEndReason(): string {
+  try { return sessionStorage.getItem(END_REASON_KEY) ?? ""; } catch { return ""; }
+}
+
 export function saveSession(token: string, user: AuthUser): void {
   if (typeof window === "undefined") return;
+  try { sessionStorage.removeItem(END_REASON_KEY); } catch { /* sem armazenamento */ }
   localStorage.setItem(TOKEN_KEY, token);
   localStorage.setItem(USER_KEY, JSON.stringify(user));
 }

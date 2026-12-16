@@ -91,8 +91,7 @@ function StepModal({ step, trailId, color, onComplete, onClose }: {
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(12px)" }}
+    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4 modal-backdrop"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl overflow-hidden"
         style={{ background: "#0d1f4a", border: `1px solid ${color}40` }}>
@@ -194,8 +193,7 @@ function GroupModal({ node, trailId, color, onComplete, onClose }: {
   const allDone = node.steps.every((s) => localDone.has(s.id));
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(12px)" }}
+    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4 modal-backdrop"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl overflow-hidden"
         style={{ background: "#0d1f4a", border: `1px solid ${color}40` }}>

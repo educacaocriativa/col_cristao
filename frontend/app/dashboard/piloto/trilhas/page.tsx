@@ -205,8 +205,7 @@ export default function TrilhasPage() {
 
       {/* New Trail Modal */}
       {showNew && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.7)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setShowNew(false); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-5"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>

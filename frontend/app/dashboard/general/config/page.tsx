@@ -100,8 +100,12 @@ export default function ConfigPage() {
 
   async function handleDeleteSubject(s: Subject) {
     if (!confirm(`Desativar "${s.name}"?`)) return;
-    await subjectsApi.delete(s.id);
-    refetchSub();
+    try {
+      await subjectsApi.delete(s.id);
+      refetchSub();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao desativar disciplina.");
+    }
   }
 
 
@@ -208,8 +212,7 @@ export default function ConfigPage() {
 
       {/* ── Subject Modal ── */}
       {subjectModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setSubjectModal(null); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-4"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>

@@ -1,4 +1,4 @@
-import { clearSession, getToken, isDemoSession, isImpersonating, replaceToken, stopImpersonation, updateStoredUser } from './auth';
+import { clearSession, rememberEndReason, getToken, isDemoSession, isImpersonating, replaceToken, stopImpersonation, updateStoredUser } from './auth';
 import { getDemoMockFor } from './demoMocks';
 import { notify } from "@/app/_lib/notify";
 import type { PeiDetail, PeiList } from './pei';
@@ -24,6 +24,7 @@ function endInactiveSession(motivo: 'unidade-inativa' | 'conta-inativa' | 'sessa
     window.location.href = '/dashboard/general/unidades';
   } else {
     clearSession();
+    rememberEndReason(motivo);
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.href = `/login?motivo=${motivo}`;
   }
@@ -43,6 +44,10 @@ async function keepSession<T>(call: () => Promise<T>): Promise<T> {
     renewingToken--;
   }
 }
+
+/** Resposta de erro sem mensagem nossa (ex.: recusada pelo nginx antes de chegar ao servidor). */
+const httpMessage = (status: number) =>
+  status === 413 ? 'Dados grandes demais para enviar de uma vez.' : `HTTP ${status}`;
 
 // ── Core fetch wrapper ────────────────────────────────────────
 async function apiFetch<T = unknown>(
@@ -75,7 +80,7 @@ async function apiFetch<T = unknown>(
   const res = await fetch(`${BASE}${path}`, { ...options, headers });
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+    const err = await res.json().catch(() => ({ message: httpMessage(res.status) }));
     if (res.status === 403 && err.code === 'SCHOOL_INACTIVE') endInactiveSession('unidade-inativa');
     if (res.status === 403 && err.code === 'ACCOUNT_INACTIVE') endInactiveSession('conta-inativa');
     if (res.status === 401 && err.code === 'TOKEN_INVALID' && !renewingToken && token === getToken()) endInactiveSession('sessao-expirada');
@@ -111,6 +116,36 @@ export const api = {
   delete: <T = unknown>(path: string) =>
     apiFetch<T>(path, { method: 'DELETE' }),
 };
+
+interface ImportRow { row: number; name: string; success: boolean; error?: string }
+const IMPORT_BATCH = 100;
+
+/**
+ * Importação de pessoas em lotes: cada cadastro leva um tempo (a senha é protegida um a um)
+ * e uma planilha grande passaria do tempo máximo do servidor. Se um lote falhar no meio, o
+ * que já entrou continua no resultado (com as senhas) e o resto aparece como não importado.
+ */
+async function importInBatches(path: string, key: string, rows: unknown[]) {
+  const results: ImportRow[] = [];
+  for (let start = 0; start < rows.length; start += IMPORT_BATCH) {
+    const batch = rows.slice(start, start + IMPORT_BATCH);
+    try {
+      const res = await api.post<{ results: ImportRow[] }>(path, { [key]: batch });
+      results.push(...res.results.map((r) => ({ ...r, row: r.row + start })));
+    } catch (err) {
+      if (start === 0) throw err;
+      rows.slice(start).forEach((r, i) => results.push({
+        row: start + i + 1, name: (r as { name?: string }).name || `Linha ${start + i + 1}`, success: false,
+        // O servidor pode ter gravado parte deste lote antes da falha
+        error: i < batch.length
+          ? 'Falha no envio. Confira na lista se entrou antes de importar de novo.'
+          : 'Não enviado por causa da falha anterior. Importe de novo a partir daqui.',
+      }));
+      break;
+    }
+  }
+  return { results, successCount: results.filter((r) => r.success).length, totalCount: rows.length };
+}
 
 // ── Typed helpers ─────────────────────────────────────────────
 
@@ -168,7 +203,7 @@ export const alunosApi = {
   matricular: (body: unknown) =>
     api.post('/api/alunos/matricular', body),
   importBulk: (alunos: unknown[]) =>
-    api.post('/api/alunos/import-bulk', { alunos }),
+    importInBatches('/api/alunos/import-bulk', 'alunos', alunos),
   update: (id: string, body: unknown) =>
     api.put(`/api/alunos/${id}`, body),
   /** Responsável: todos os filhos vinculados à conta (pelo e-mail da mãe/pai). */
@@ -233,7 +268,7 @@ export const materiaisApi = {
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const res = await fetch(`${BASE}/api/materiais/upload`, { method: 'POST', body: form, headers });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+      const err = await res.json().catch(() => ({ message: httpMessage(res.status) }));
       throw new Error(err.message || `HTTP ${res.status}`);
     }
     return res.json();
@@ -326,7 +361,7 @@ export const usuariosApi = {
   create: (body: unknown) =>
     api.post('/api/usuarios', body),
   importBulk: (usuarios: unknown[]) =>
-    api.post('/api/usuarios/import', { usuarios }),
+    importInBatches('/api/usuarios/import', 'usuarios', usuarios),
   update: (id: string, body: unknown) =>
     keepSession(() => api.put(`/api/usuarios/${id}`, body)),
   delete: (id: string) =>
@@ -480,7 +515,7 @@ export const booksApi = {
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const res = await fetch(`${BASE}/api/books`, { method: 'POST', body: form, headers });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+      const err = await res.json().catch(() => ({ message: httpMessage(res.status) }));
       throw new Error(err.message || `HTTP ${res.status}`);
     }
     return res.json();
@@ -491,7 +526,7 @@ export const booksApi = {
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const res = await fetch(`${BASE}/api/books/collections/${collectionId}/items`, { method: 'POST', body: form, headers });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+      const err = await res.json().catch(() => ({ message: httpMessage(res.status) }));
       throw new Error(err.message || `HTTP ${res.status}`);
     }
     return res.json();
@@ -513,7 +548,7 @@ export const provasApi = {
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const res = await fetch(`${BASE}/api/provas`, { method: 'POST', body: form, headers });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+      const err = await res.json().catch(() => ({ message: httpMessage(res.status) }));
       throw new Error(err.message || `HTTP ${res.status}`);
     }
     return res.json();
@@ -541,7 +576,7 @@ async function fileFetch(path: string, options: RequestInit = {}): Promise<Respo
   const res = await fetch(`${BASE}${path}`, { ...options, headers: token ? { Authorization: `Bearer ${token}` } : {} })
     .catch(() => { throw new Error('Falha de conexão. Verifique a internet e tente de novo.'); });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+    const err = await res.json().catch(() => ({ message: httpMessage(res.status) }));
     if (res.status === 403 && err.code === 'SCHOOL_INACTIVE') endInactiveSession('unidade-inativa');
     if (res.status === 403 && err.code === 'ACCOUNT_INACTIVE') endInactiveSession('conta-inativa');
     if (res.status === 401 && err.code === 'TOKEN_INVALID' && !renewingToken && token === getToken()) endInactiveSession('sessao-expirada');

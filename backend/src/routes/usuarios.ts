@@ -5,7 +5,8 @@ import { authenticate, authorize, AuthRequest, forgetUserStatus } from '../middl
 import { sendWelcomeEmail } from '../config/mailer';
 import { generateToken, renewToken } from '../config/jwt';
 import type { PoolClient } from 'pg';
-import { generateTempPassword, mustChangeOnFirstAccess } from '../utils/passwords';
+import { contactProblem } from '../utils/contact';
+import { generateTempPassword, mustChangeOnFirstAccess, passwordProblem } from '../utils/passwords';
 import { initialPassword, prefixForRole, uniqueViolationMessage, withProfileCode } from '../utils/profileCode';
 import { describeLinkIssues, linkTeacherToClass } from '../utils/teacherLinks';
 
@@ -85,6 +86,8 @@ router.post('/', async (req: AuthRequest, res) => {
     if (!name?.trim() || !email?.trim()) {
       return res.status(400).json({ message: 'Nome e e-mail são obrigatórios.' });
     }
+    const problem = contactProblem({ name, email, whatsapp }) ?? (password ? passwordProblem(password) : null);
+    if (problem) return res.status(400).json({ message: problem });
     const VALID_ROLES = ['super_admin', 'admin', 'pedagogico', 'professor', 'aluno', 'pais'];
     if (!VALID_ROLES.includes(role)) {
       return res.status(400).json({ message: 'Perfil inválido.' });
@@ -173,6 +176,12 @@ router.post('/import', async (req: AuthRequest, res) => {
         continue;
       }
 
+      const problem = contactProblem(u);
+      if (problem) {
+        results.push({ row: rowNum, name: String(u.name).trim().slice(0, 80), success: false, error: problem });
+        continue;
+      }
+
       const role = u.role || 'professor';
       // Importação em lote: só equipe da unidade (nunca Admin geral)
       if (!['professor', 'pedagogico', 'admin'].includes(role)) {
@@ -246,6 +255,9 @@ router.put('/:id', async (req: AuthRequest, res) => {
     if (email !== undefined && !String(email ?? '').trim()) {
       return res.status(400).json({ message: 'O e-mail não pode ficar vazio.' });
     }
+
+    const problem = contactProblem({ name, email, whatsapp }) ?? (password ? passwordProblem(password) : null);
+    if (problem) return res.status(400).json({ message: problem });
 
     const updates: string[] = [];
     const params: unknown[] = [];

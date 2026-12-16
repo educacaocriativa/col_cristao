@@ -287,8 +287,7 @@ export default function TrailEditorPage({ params }: { params: Promise<{ trailId:
 
       {/* Add / Edit Step Modal */}
       {(showAddStep || editingStep) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onMouseDown={(e) => { pressedOnBackdrop.current = e.target === e.currentTarget; }}
           onClick={(e) => { if (pressedOnBackdrop.current && e.target === e.currentTarget) closeModal(); }}>
           <div className="w-full max-w-lg rounded-3xl p-6 space-y-5 overflow-y-auto max-h-[92vh]"
