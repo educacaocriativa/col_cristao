@@ -94,7 +94,10 @@ export default function ImportModal({
       setResult(r);
       setPicked(new Set(r.questions.map((q) => q.id)));
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Não foi possível ler a prova.";
+      let msg = e instanceof Error ? e.message : "Não foi possível ler a prova.";
+      // Respostas do proxy (sem JSON) chegam como "HTTP 504" etc.
+      if (/^HTTP 50[24]$/.test(msg)) msg = "A leitura demorou demais e foi interrompida. Envie menos páginas por vez e tente de novo.";
+      else if (msg === "HTTP 413") msg = "Os arquivos são grandes demais para o servidor. Envie menos páginas por vez.";
       if (alive.current && msg !== "DEMO_READONLY") setErr(msg);
     } finally {
       if (alive.current) setLoading(false);
@@ -108,14 +111,14 @@ export default function ImportModal({
     const toExam = dest !== "bank", toBank = dest !== "exam";
     if (toExam && qs.length > room) { setErr(`A prova aceita mais ${room} questão(ões). Desmarque algumas ou salve só no banco.`); return; }
     setErr(null);
-    let saved = 0;
-    const failed: number[] = [];
     if (toBank) {
+      const savedIds = new Set<string>();
+      const failed: number[] = [];
       for (const [i, q] of qs.entries()) {
         setSaving(`Salvando no banco… ${i + 1} de ${qs.length}`);
         try {
           await bancoQuestoesApi.save({ subject_id: subjectId, grade_level_id: gradeId, question: q, source_exam_id: examId });
-          saved++;
+          savedIds.add(q.id);
         } catch (e) {
           if (e instanceof Error && e.message === "DEMO_READONLY") { setSaving(null); return; }
           failed.push(result.questions.indexOf(q) + 1);
@@ -123,10 +126,17 @@ export default function ImportModal({
       }
       if (!alive.current) return;
       setSaving(null);
+      const saved = savedIds.size;
       if (saved) notify(`${saved} quest${saved === 1 ? "ão salva" : "ões salvas"} no banco da escola.`, "success");
       if (failed.length) {
         notify(`Não foi possível salvar no banco: questão(ões) ${failed.join(", ")} da lista.`, "error");
-        if (!toExam) return; // deixa o modal aberto para tentar de novo
+        if (!toExam) {
+          // Deixa o modal aberto só com as que faltaram: tentar de novo não repete as já salvas.
+          setResult({ ...result, questions: result.questions.filter((q) => !savedIds.has(q.id)) });
+          setPicked((p) => new Set([...p].filter((id) => !savedIds.has(id))));
+          setErr(`${failed.length} questão(ões) não foram salvas e continuam na lista. Tente de novo.`);
+          return;
+        }
       }
     }
     if (toExam) onInsert(qs);

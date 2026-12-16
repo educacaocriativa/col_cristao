@@ -1,5 +1,6 @@
 import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
+import zlib from 'zlib';
 import { z } from 'zod';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
@@ -351,7 +352,34 @@ function sniff(b: Buffer): ImportFile['mime'] | null {
   if (b.length > 5 && b.toString('latin1', 0, 5) === '%PDF-') return 'application/pdf';
   return null;
 }
-const pdfPages = (b: Buffer) => (b.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
+const countPageObjs = (s: string) => (s.match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
+/**
+ * Páginas do PDF: conta os objetos /Type /Page, inclusive os que ficam
+ * compactados em "object streams" (comum em PDF do Word e do Google Docs).
+ * Devolve 0 se não deu para contar (ex.: PDF com senha).
+ */
+function pdfPages(b: Buffer): number {
+  let n = countPageObjs(b.toString('latin1'));
+  for (let pos = 0; ;) {
+    const s = b.indexOf('stream', pos, 'latin1');
+    if (s < 0) break;
+    pos = s + 6;
+    if (s >= 3 && b.toString('latin1', s - 3, s) === 'end') continue;
+    const head = b.toString('latin1', Math.max(0, s - 400), s);
+    const dict = head.slice(head.lastIndexOf(' obj'));
+    let start = pos;
+    if (b[start] === 0x0d) start++;
+    if (b[start] === 0x0a) start++;
+    const end = b.indexOf('endstream', start, 'latin1');
+    if (end < 0) break;
+    pos = end + 9;
+    if (!/\/Type\s*\/ObjStm/.test(dict) || !/\/FlateDecode/.test(dict)) continue;
+    try {
+      n += countPageObjs(zlib.inflateSync(b.subarray(start, end), { finishFlush: zlib.constants.Z_SYNC_FLUSH }).toString('latin1'));
+    } catch { /* stream ilegível: ignora */ }
+  }
+  return n;
+}
 
 // POST /:id/importar — lê a prova (fotos ou um PDF) e devolve as questões para conferir.
 router.post('/:id/importar', uploadImport, route(async (req, res) => {
@@ -369,7 +397,12 @@ router.post('/:id/importar', uploadImport, route(async (req, res) => {
   }
   const pdfs = files.filter((f) => f.mime === 'application/pdf');
   if (pdfs.length && files.length > 1) throw new HttpError(400, 'Envie um PDF sozinho, ou só fotos.');
-  if (pdfs.length && pdfPages(pdfs[0].data) > 20) throw new HttpError(400, 'O PDF tem mais de 20 páginas. Envie só as páginas da prova.');
+  if (pdfs.length) {
+    const pages = pdfPages(pdfs[0].data);
+    if (pages > 20) throw new HttpError(400, 'O PDF tem mais de 20 páginas. Envie só as páginas da prova.');
+    // Sem conseguir contar (PDF com senha ou fora do padrão): só aceita PDF pequeno.
+    if (pages === 0 && pdfs[0].data.length > 5 * 1024 * 1024) throw new HttpError(400, 'Não consegui ler este PDF. Confira se ele não tem senha, ou envie fotos das páginas.');
+  }
 
   const now = Date.now();
   const recent = (aiUsage.get(user.id) ?? []).filter((t) => now - t < 3600_000);
