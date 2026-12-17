@@ -3,7 +3,7 @@ import bcrypt from 'bcrypt';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest, forgetUserStatus } from '../middleware/auth';
 import { duplicateUserMessage, initialPassword, PROFILE_PREFIX, withProfileCode } from '../utils/profileCode';
-import { randomInt } from 'crypto';
+import { generateTempPassword } from '../utils/passwords';
 import { contactProblem } from '../utils/contact';
 import { canViewStudent, currentClassesSql, parentChildIds } from '../utils/access';
 import { pickStudentYear, studentGradesSql, studentYears } from '../utils/studentYear';
@@ -679,8 +679,6 @@ async function loadGuardian(req: AuthRequest): Promise<
   return { which, label, email, name, whatsapp, schoolId: s.school_id };
 }
 
-const newGuardianPassword = () => `Resp${randomInt(1000, 10000)}@CC`;
-
 // ── POST /api/alunos/:id/responsavel/nova-senha ──────────────
 router.post('/:id/responsavel/nova-senha', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
@@ -695,7 +693,7 @@ router.post('/:id/responsavel/nova-senha', authorize('admin', 'super_admin'), as
     if (req.user!.role !== 'super_admin' && parent.school_id !== req.user!.schoolId) {
       res.status(403).json({ message: 'Este acesso pertence a outra unidade.' }); return;
     }
-    const password = newGuardianPassword();
+    const password = generateTempPassword();
     await query(
       `UPDATE users SET password_hash = $1, session_version = session_version + 1, updated_at = NOW() WHERE id = $2`,
       [await bcrypt.hash(password, 10), parent.id]
@@ -749,7 +747,7 @@ router.post('/:id/responsavel', authorize('admin', 'super_admin'), async (req: A
       res.status(409).json({ message: msg }); return;
     }
 
-    const password = `Resp${randomInt(1000, 10000)}@CC`;
+    const password = generateTempPassword();
     const hash = await bcrypt.hash(password, 10);
     await query(
       `INSERT INTO users (school_id, name, email, password_hash, role, whatsapp)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { calendarApi, turmasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 import LoadError from "../../_components/LoadError";
@@ -30,6 +30,9 @@ interface Evento {
   can_delete: boolean;
 }
 
+const MIN_DATE = "2000-01-01";
+const MAX_DATE = "2100-12-31";
+
 interface Turma { id: string; full_name: string | null; name: string }
 
 const localToday = () => new Date().toLocaleDateString("sv-SE");
@@ -53,6 +56,7 @@ export default function CalendarioPage() {
   const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>);
 
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Evento | null>(null);
   const [title, setTitle]   = useState("");
   const [date, setDate]     = useState("");
   const [endDate, setEndDate] = useState("");
@@ -60,6 +64,7 @@ export default function CalendarioPage() {
   const [target, setTarget] = useState("");
   const [desc, setDesc]     = useState("");
   const [saving, setSaving] = useState(false);
+  const formRef = useRef<HTMLDivElement>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const today = localToday();
@@ -74,30 +79,40 @@ export default function CalendarioPage() {
     return acc;
   }, {}), [events]);
 
-  const valid = title.trim() !== "" && date !== "" && (!endDate || endDate >= date);
+  const badYear = [date, endDate].some((d) => d !== "" && (d < MIN_DATE || d > MAX_DATE));
+  const valid = title.trim() !== "" && date !== "" && !badYear && (!endDate || endDate >= date);
 
   function resetForm() {
     setTitle(""); setDate(""); setEndDate(""); setType("evento"); setTarget(""); setDesc("");
+    setEditing(null); setAdding(false);
   }
 
-  async function addEvent() {
+  function openEdit(e: Evento) {
+    setTitle(e.title); setDate(e.date); setEndDate(e.end_date && e.end_date !== e.date ? e.end_date : "");
+    setType(e.event_type); setTarget(e.class_id ?? ""); setDesc(e.description ?? "");
+    setEditing(e); setAdding(true);
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function saveEvent() {
     if (!valid || saving) return;
     setSaving(true);
     try {
-      await calendarApi.create({
+      const body = {
         title: title.trim(),
         date,
         end_date: endDate && endDate !== date ? endDate : null,
         event_type: type,
         class_id: target || null,
         description: desc.trim() || null,
-      });
+      };
+      if (editing) await calendarApi.update(editing.id, body);
+      else await calendarApi.create(body);
       const y = Number(date.slice(0, 4));
       resetForm();
-      setAdding(false);
       if (y !== year) setYear(y); else refetch();
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Erro ao criar evento.");
+      notify(err instanceof Error ? err.message : "Erro ao salvar evento.");
     } finally {
       setSaving(false);
     }
@@ -109,6 +124,7 @@ export default function CalendarioPage() {
     setBusyId(e.id);
     try {
       await calendarApi.delete(e.id);
+      if (editing?.id === e.id) resetForm();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao remover evento.");
     } finally {
@@ -168,10 +184,11 @@ export default function CalendarioPage() {
       </div>
 
       {/* Formulário */}
+      <div ref={formRef} className="scroll-mt-24" />
       {adding && (
         <div className="rounded-2xl p-5 space-y-4"
           style={{ background: "rgba(240,192,64,0.05)", border: "1px solid rgba(240,192,64,0.2)" }}>
-          <h2 className="text-sm font-bold text-white">Novo Evento</h2>
+          <h2 className="text-sm font-bold text-white">{editing ? "Editar Evento" : "Novo Evento"}</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label className="text-xs font-semibold mb-1.5 block" style={labelStyle}>Título *</label>
@@ -181,12 +198,12 @@ export default function CalendarioPage() {
             </div>
             <div>
               <label className="text-xs font-semibold mb-1.5 block" style={labelStyle}>Data *</label>
-              <input type="date" value={date} onChange={(e) => setDate(e.target.value)}
+              <input type="date" aria-label="Data" value={date} min={MIN_DATE} max={MAX_DATE} onChange={(e) => setDate(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none" style={fieldStyle} />
             </div>
             <div>
               <label className="text-xs font-semibold mb-1.5 block" style={labelStyle}>Até (opcional, para vários dias)</label>
-              <input type="date" value={endDate} min={date || undefined} onChange={(e) => setEndDate(e.target.value)}
+              <input type="date" aria-label="Até" value={endDate} min={date || MIN_DATE} max={MAX_DATE} onChange={(e) => setEndDate(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none" style={fieldStyle} />
             </div>
             <div className="sm:col-span-2">
@@ -194,6 +211,9 @@ export default function CalendarioPage() {
               <select value={target} onChange={(e) => setTarget(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none" style={fieldStyle}>
                 <option value="" style={{ background: "#0a1638" }}>🏫 Toda a escola</option>
+                {editing?.class_id && !(turmas ?? []).some((t) => t.id === editing.class_id) && (
+                  <option value={editing.class_id} style={{ background: "#0a1638" }}>👥 {editing.class_name ?? "Turma"}</option>
+                )}
                 {(turmas ?? []).map((t) => (
                   <option key={t.id} value={t.id} style={{ background: "#0a1638" }}>👥 {t.full_name || t.name}</option>
                 ))}
@@ -222,23 +242,24 @@ export default function CalendarioPage() {
               ))}
             </div>
           </div>
-          {endDate && date && endDate < date && (
+          {badYear && <p className="text-xs" style={{ color: "#f87171" }}>Confira o ano da data.</p>}
+          {!badYear && endDate && date && endDate < date && (
             <p className="text-xs" style={{ color: "#f87171" }}>A data final não pode ser antes da data inicial.</p>
           )}
           <div className="flex gap-3">
-            <button onClick={() => { resetForm(); setAdding(false); }}
+            <button onClick={resetForm}
               className="flex-1 py-3 rounded-xl font-semibold text-sm"
               style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.5)" }}>
               Cancelar
             </button>
-            <button onClick={addEvent} disabled={!valid || saving}
+            <button onClick={saveEvent} disabled={!valid || saving}
               className="flex-1 py-3 rounded-xl font-bold text-sm transition-all duration-150"
               style={{
                 background: valid && !saving ? "linear-gradient(135deg,#f0c040,#eab308)" : "rgba(255,255,255,0.06)",
                 color: valid && !saving ? "#0a1638" : "rgba(255,255,255,0.25)",
                 fontFamily: "'Space Grotesk',sans-serif",
               }}>
-              {saving ? "Salvando..." : "📅 Adicionar"}
+              {saving ? "Salvando..." : editing ? "💾 Salvar" : "📅 Adicionar"}
             </button>
           </div>
         </div>
@@ -297,6 +318,13 @@ export default function CalendarioPage() {
                       <p className="text-xs mt-1 whitespace-pre-line" style={{ color: "rgba(255,255,255,0.6)" }}>{e.description}</p>
                     )}
                   </div>
+                  {e.can_delete && (
+                    <button onClick={() => openEdit(e)} disabled={saving} title="Editar" aria-label={`Editar ${e.title}`}
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-xs shrink-0"
+                      style={{ background: "rgba(240,192,64,0.12)", color: "#f0c040" }}>
+                      ✏️
+                    </button>
+                  )}
                   {e.can_delete && (
                     <button onClick={() => remove(e)} disabled={busyId === e.id} title="Remover"
                       className="w-7 h-7 rounded-lg flex items-center justify-center text-xs shrink-0"

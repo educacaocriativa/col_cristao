@@ -360,6 +360,8 @@ export const calendarApi = {
     api.get(`/api/calendar${toQuery(params)}`),
   create: (body: unknown) =>
     api.post('/api/calendar', body),
+  update: (id: string, body: unknown) =>
+    api.put(`/api/calendar/${id}`, body),
   delete: (id: string) =>
     api.delete(`/api/calendar/${id}`),
 };

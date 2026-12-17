@@ -5,6 +5,7 @@ import Link from "next/link";
 import { alunosApi, comunicadosApi } from "../../_lib/api";
 import { useQuery } from "../../_lib/useQuery";
 import LoadError from "../_components/LoadError";
+import UpcomingEvents from "../_components/UpcomingEvents";
 import { getScoreColor } from "../_lib/dashboardUtils";
 import { FilhoGate, useFilho } from "./_lib/FilhoContext";
 
@@ -110,6 +111,8 @@ export default function RealHome({ parentName }: { parentName: string }) {
           <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>ativos no momento</p>
         </Link>
       </div>
+
+      <UpcomingEvents wide />
 
       {/* Notas por disciplina */}
       {subjects.length > 0 && (

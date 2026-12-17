@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { peiApi } from "../../../_lib/api";
 import { notify } from "../../../_lib/notify";
+import { plain } from "../../../_lib/materiaisAdaptados";
 import {
   DIAG_COLOR, DIAG_SHORT, ENCAMINHAMENTO_OPTS, STATUS_META, conditionList, cycleLabel, fmtDate, initials,
   type Condition, type Encaminhamento, type PeiList as PeiListData, type PeiListRow, type PeiStatus,
@@ -55,19 +56,19 @@ export default function PeiList({ basePath }: { basePath: string }) {
     sempei: semPei.length,
   }), [peis, semPei]);
 
-  const q = busca.trim().toLowerCase();
+  const q = plain(busca.trim());
   const filtered = useMemo(() => peis.filter((r) => {
     const okScope = scope === "todos" || r.status === scope;
     const okDiag = diag === "todos" || conditionList(r.condition, r.extra_conditions).includes(diag);
     const okBusca = !q
-      || r.name.toLowerCase().includes(q)
-      || (r.classes ?? "").toLowerCase().includes(q)
-      || conditionList(r.condition, r.extra_conditions).some((c) => DIAG_SHORT[c].toLowerCase().includes(q));
+      || plain(r.name).includes(q)
+      || plain(r.classes ?? "").includes(q)
+      || conditionList(r.condition, r.extra_conditions).some((c) => plain(DIAG_SHORT[c]).includes(q));
     return okScope && okDiag && okBusca;
   }), [peis, scope, diag, q]);
 
   const filteredSemPei = useMemo(() => semPei.filter((r) =>
-    !q || r.name.toLowerCase().includes(q) || (r.classes ?? "").toLowerCase().includes(q),
+    !q || plain(r.name).includes(q) || plain(r.classes ?? "").includes(q),
   ), [semPei, q]);
 
   const open = (id: string) => router.push(`${basePath}/${id}`);

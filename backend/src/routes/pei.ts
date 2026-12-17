@@ -70,8 +70,8 @@ type PeiRow = {
   updated_by_name: string | null;
 };
 
-async function loadPei(studentId: string): Promise<PeiRow | null> {
-  const r = await query(
+async function loadPei(studentId: string, run: typeof query = query): Promise<PeiRow | null> {
+  const r = await run(
     `SELECT p.condition, p.extra_conditions, p.condition_other, p.content,
             to_char(p.vigencia_inicio, 'YYYY-MM-DD') AS vigencia_inicio,
             to_char(p.proxima_revisao, 'YYYY-MM-DD') AS proxima_revisao,
@@ -89,8 +89,8 @@ function peiPayload(pei: PeiRow | null) {
   return { ...pei, status: peiStatus(pei.content, pei.vigencia_inicio, pei.proxima_revisao) };
 }
 
-async function sendStudentPei(res: Response, student: NonNullable<Awaited<ReturnType<typeof studentInScope>>>, status = 200) {
-  const pei = await loadPei(student.id);
+async function sendStudentPei(res: Response, student: NonNullable<Awaited<ReturnType<typeof studentInScope>>>, status = 200, saved?: PeiRow) {
+  const pei = saved ?? await loadPei(student.id);
   res.status(status).json({
     student: {
       id: student.id, name: student.name, school_name: student.school_name,
@@ -195,7 +195,9 @@ router.get('/:id', async (req: AuthRequest, res) => {
 });
 
 // ── PUT /api/pei/:id ─────────────────────────────────────────
-// Cria ou salva o PEI inteiro (o editor manda o plano completo).
+// Cria ou salva o PEI inteiro (o editor manda o plano completo). `base` evita que duas
+// pessoas editando juntas apaguem o trabalho uma da outra: se o PEI mudou, devolve 409
+// com a versão atual, e a tela junta as duas.
 router.put('/:id', async (req: AuthRequest, res) => {
   try {
     const student = await studentInScope(req.user!, String(req.params.id));
@@ -216,25 +218,39 @@ router.put('/:id', async (req: AuthRequest, res) => {
     // Perfil de adaptação (base para a prova adaptada) sai do diagnóstico.
     const content = { ...cleanContent(body.pei), ...perfisDoAluno(condition, extra_conditions) };
 
-    await query(
-      `INSERT INTO student_peis
-         (student_id, condition, extra_conditions, condition_other, content,
-          vigencia_inicio, proxima_revisao, created_by, updated_by)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $8)
-       ON CONFLICT (student_id) DO UPDATE SET
-         condition = EXCLUDED.condition,
-         extra_conditions = EXCLUDED.extra_conditions,
-         condition_other = EXCLUDED.condition_other,
-         content = EXCLUDED.content,
-         vigencia_inicio = EXCLUDED.vigencia_inicio,
-         proxima_revisao = EXCLUDED.proxima_revisao,
-         updated_by = EXCLUDED.updated_by`,
-      [
-        student.id, condition, extra_conditions, conditionOther || null, JSON.stringify(content),
-        body.vigencia_inicio ?? null, body.proxima_revisao ?? null, req.user!.id,
-      ],
-    );
-    await sendStudentPei(res, student);
+    const values = [
+      student.id, condition, extra_conditions, conditionOther || null, JSON.stringify(content),
+      body.vigencia_inicio ?? null, body.proxima_revisao ?? null, req.user!.id,
+    ];
+    const saved = await withTransaction(async (client) => {
+      const cur = await client.query('SELECT updated_at FROM student_peis WHERE student_id = $1 FOR UPDATE', [student.id]);
+      const atual = cur.rows[0] ? new Date(cur.rows[0].updated_at).toISOString() : null;
+      if (atual !== body.base) return null;
+      const r = await client.query(
+        atual === null
+          ? `INSERT INTO student_peis
+               (student_id, condition, extra_conditions, condition_other, content,
+                vigencia_inicio, proxima_revisao, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $8)
+             ON CONFLICT (student_id) DO NOTHING`
+          : `UPDATE student_peis SET condition = $2, extra_conditions = $3, condition_other = $4, content = $5::jsonb,
+                    vigencia_inicio = $6, proxima_revisao = $7, updated_by = $8
+              WHERE student_id = $1`,
+        values,
+      );
+      // 0 linhas: outra pessoa criou o PEI neste instante.
+      return r.rowCount ? loadPei(student.id, (text, params) => client.query(text, params)) : null;
+    });
+    if (!saved) {
+      const current = peiPayload(await loadPei(student.id));
+      res.status(409).json({
+        code: 'PEI_CHANGED', current,
+        message: current ? 'Este PEI foi alterado em outra tela. Recarregue a página para ver a versão atual.'
+          : 'Este PEI foi apagado em outra tela.',
+      });
+      return;
+    }
+    await sendStudentPei(res, student, 200, saved);
   } catch (err) {
     console.error('PUT /pei/:id:', err);
     res.status(500).json({ message: 'Erro ao salvar o PEI.' });

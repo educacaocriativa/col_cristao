@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { painelApi } from "../../_lib/api";
 import { useQuery } from "../../_lib/useQuery";
+import UpcomingEvents from "../_components/UpcomingEvents";
 import { getGreeting, getScoreColor } from "../_lib/dashboardUtils";
 
 interface Painel {
@@ -290,6 +291,8 @@ export default function RealHome({ fullName }: { fullName: string }) {
                 </div>
               </section>
             )}
+
+            <UpcomingEvents />
 
             {/* Comunicados */}
             <section>

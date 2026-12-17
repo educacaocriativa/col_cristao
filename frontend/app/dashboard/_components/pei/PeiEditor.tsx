@@ -4,7 +4,7 @@ import "./pei.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { peiApi } from "../../../_lib/api";
+import { ApiError, peiApi } from "../../../_lib/api";
 import { notify } from "../../../_lib/notify";
 import { useStoredUser } from "../../../_lib/useStoredUser";
 import {
@@ -12,93 +12,18 @@ import {
   DIAG_OPTS, ETAPAS, ETAPA_LABEL, FUNCOES, NIVEIS, OTHER_CONDITIONS, PRAZO_OPTS, REV_OPTS, SIGNIF_META, SIT_OPTS,
   STATUS_META, conditionList, fmtDate, formatOtherConditions, hasOther, initials, parseOtherConditions,
   readDraft, removeDraft, toggleCondition, writeDraft,
-  type AdaptacaoAcesso, type AdaptacaoSignificativa, type AvaliacaoArea, type Ciclo, type Condition, type Etapa,
+  type AdaptacaoAcesso, type AdaptacaoSignificativa, type AvaliacaoArea, type Ciclo, type Etapa,
   type EquipeMembro, type NivelApoio, type Objetivo, type PeiData, type PeiDetail, type PeiStatus, type Prazo,
   type RevisaoPeriodo, type Situacao,
 } from "../../../_lib/pei";
+import { buildBody, buildForm, mergeForms, splitLines, type Form } from "./peiForm";
 
-// ── Estado editável do assistente ────────────────────────────
-type Form = {
-  condition: Condition;
-  extra_conditions: Condition[];
-  condition_other: string;
-  vigencia_inicio: string;
-  revisao_periodo: "" | RevisaoPeriodo;
-  proxima_revisao: string;
-  historico: string;
-  avaliacao_areas: AvaliacaoArea[]; // sempre as 4 áreas, na ordem
-  potencias: string; // uma por linha
-  barreiras: string;
-  objetivos: Objetivo[];
-  adaptacoes_acesso: AdaptacaoAcesso[];
-  adaptacoes_significativas: AdaptacaoSignificativa[];
-  criterios_avaliacao: string;
-  recursos_assistivos: string;
-  estrategias_sala: string;
-  orientacoes_familia: string;
-  equipe: EquipeMembro[];
-  ciclos: Ciclo[];
-};
+type Base = { at: string | null; form: Form };
+type Conflito = { pei: PeiData; base: Form; campos: ReturnType<typeof mergeForms>["both"] } | { pei: null };
+type Rascunho = { form: Form; base: Base | null };
 type Patch = (p: Partial<Form>) => void;
 
-const splitLines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-
-function buildForm(pei: PeiData | null): Form {
-  const c = pei?.content ?? {};
-  const areas = new Map((c.avaliacao_areas ?? []).map((a) => [a.chave, a]));
-  return {
-    condition: pei?.condition ?? "typical",
-    extra_conditions: [...(pei?.extra_conditions ?? [])],
-    condition_other: pei?.condition_other ?? "",
-    vigencia_inicio: pei?.vigencia_inicio ?? "",
-    revisao_periodo: c.revisao_periodo ?? "",
-    proxima_revisao: pei?.proxima_revisao ?? "",
-    historico: c.historico ?? "",
-    avaliacao_areas: AREAS.map((a) => {
-      const prev = areas.get(a.chave);
-      return { chave: a.chave, nivel: prev?.nivel ?? null, descricao: prev?.descricao ?? "" };
-    }),
-    potencias: (c.potencias ?? []).join("\n"),
-    barreiras: (c.barreiras ?? []).join("\n"),
-    objetivos: (c.objetivos ?? []).map((o) => ({ ...o, bncc: [...o.bncc] })),
-    adaptacoes_acesso: [...(c.adaptacoes_acesso ?? [])],
-    adaptacoes_significativas: [...(c.adaptacoes_significativas ?? [])],
-    criterios_avaliacao: c.criterios_avaliacao ?? "",
-    recursos_assistivos: c.recursos_assistivos ?? "",
-    estrategias_sala: c.estrategias_sala ?? "",
-    orientacoes_familia: c.orientacoes_familia ?? "",
-    equipe: (c.equipe ?? []).map((m) => ({ ...m })),
-    ciclos: (c.ciclos ?? []).map((ci) => ({ ...ci })),
-  };
-}
-
-function buildBody(form: Form) {
-  const outros = hasOther(form.condition, form.extra_conditions);
-  return {
-    condition: form.condition,
-    extra_conditions: form.extra_conditions,
-    condition_other: outros ? form.condition_other.trim() : null,
-    vigencia_inicio: form.vigencia_inicio || null,
-    proxima_revisao: form.proxima_revisao || null,
-    pei: {
-      revisao_periodo: form.revisao_periodo || null,
-      historico: form.historico.trim(),
-      avaliacao_areas: form.avaliacao_areas,
-      barreiras: splitLines(form.barreiras),
-      potencias: splitLines(form.potencias),
-      objetivos: form.objetivos.filter((o) => o.texto.trim() || o.bncc.length),
-      adaptacoes_acesso: form.adaptacoes_acesso,
-      adaptacoes_significativas: form.adaptacoes_significativas,
-      criterios_avaliacao: form.criterios_avaliacao.trim(),
-      recursos_assistivos: form.recursos_assistivos.trim(),
-      estrategias_sala: form.estrategias_sala.trim(),
-      orientacoes_familia: form.orientacoes_familia.trim(),
-      equipe: form.equipe.filter((m) => m.nome.trim() || m.funcao.trim()),
-      ciclos: form.ciclos.filter((c) => c.rotulo.trim() || c.descricao.trim()),
-    },
-  };
-}
 
 function statusFromForm(form: Form): PeiStatus {
   const temObjetivo = form.objetivos.some((o) => o.texto.trim() !== "");
@@ -128,7 +53,48 @@ export default function PeiEditor({ studentId, basePath }: { studentId: string; 
   const [dirty, setDirty] = useState(false);
   const [erroAuto, setErroAuto] = useState<string | null>(null);
   const versaoRef = useRef(0);
+  // Versão salva de onde a tela partiu: se outra pessoa salvar depois dela, o servidor avisa.
+  const baseRef = useRef<Base | null>(null);
+  const formRef = useRef<Form | null>(null);
+  useEffect(() => { formRef.current = form; }, [form]);
+  /** Os dois mudaram o mesmo campo, ou o PEI foi apagado: a pessoa escolhe antes de salvar. */
+  const [conflito, setConflito] = useState<Conflito | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
+
+  /** Junta o que está na tela com a versão salva por outra pessoa. */
+  const juntar = useCallback((mine: Form, base: Form, pei: PeiData | null) => {
+    if (!pei) { setForm(mine); setDirty(true); setConflito({ pei: null }); return; }
+    const theirs = buildForm(pei);
+    const r = mergeForms(base, mine, theirs);
+    if (r.both.length) { setForm(mine); setDirty(true); setConflito({ pei, base, campos: r.both }); return; }
+    baseRef.current = { at: pei.updated_at, form: theirs };
+    versaoRef.current += 1;
+    setForm(r.keepMine);
+    setDirty(r.changed);
+    if (!r.changed) { removeDraft(studentId); return; }
+    notify(`${pei.updated_by_name ?? "Outra pessoa"} também alterou este PEI. Juntamos as duas versões.`, "info");
+  }, [studentId]);
+
+  function resolver(escolha: "minha" | "outra") {
+    if (!conflito || !form) return;
+    setConflito(null);
+    versaoRef.current += 1;
+    if (conflito.pei) {
+      const theirs = buildForm(conflito.pei);
+      const r = mergeForms(conflito.base, form, theirs);
+      baseRef.current = { at: conflito.pei.updated_at, form: theirs };
+      setForm(escolha === "minha" ? r.keepMine : r.keepTheirs);
+      setDirty(true);
+    } else if (escolha === "minha") {
+      baseRef.current = { at: null, form: buildForm(null) };
+      setForm({ ...form });
+      setDirty(true);
+    } else {
+      removeDraft(studentId);
+      setDirty(false);
+      router.push(basePath);
+    }
+  }
 
   useEffect(() => {
     if (!userId) return;
@@ -138,20 +104,20 @@ export default function PeiEditor({ studentId, basePath }: { studentId: string; 
         if (!alive) return;
         setDetail(d);
         setLoadError(null);
-        // Rascunho desta aba mais novo que o PEI salvo = trabalho não salvo: recupera.
-        const draft = readDraft<Form>(studentId, userId);
-        const salvoEm = d.pei ? new Date(d.pei.updated_at).getTime() : 0;
-        if (draft?.form && new Date(draft.at).getTime() > salvoEm) {
-          setForm({ ...buildForm(d.pei), ...draft.form });
-          setDirty(true);
-          notify("Recuperamos alterações do PEI que não tinham sido salvas.", "info");
-        } else {
-          setForm(buildForm(d.pei));
-        }
+        const atual = buildForm(d.pei);
+        const at = d.pei?.updated_at ?? null;
+        baseRef.current = { at, form: atual };
+        setConflito(null);
+        // Rascunho desta aba = trabalho não salvo: recupera.
+        const draft = readDraft<Rascunho>(studentId, userId)?.form;
+        if (!draft?.form || !draft.base) { setForm(atual); return; }
+        notify("Recuperamos alterações do PEI que não tinham sido salvas.", "info");
+        if (draft.base.at === at) { setForm(draft.form); setDirty(true); }
+        else juntar(draft.form, draft.base.form, d.pei); // alguém salvou depois do rascunho
       })
       .catch((e) => { if (alive) setLoadError(e instanceof Error ? e.message : "Não foi possível carregar o PEI."); });
     return () => { alive = false; };
-  }, [studentId, userId, reload]);
+  }, [studentId, userId, reload, juntar]);
 
   const patch = useCallback<Patch>((p) => {
     versaoRef.current += 1;
@@ -162,8 +128,8 @@ export default function PeiEditor({ studentId, basePath }: { studentId: string; 
 
   // Rascunho a cada alteração.
   useEffect(() => {
-    if (dirty && form && userId) writeDraft(studentId, userId, form);
-  }, [dirty, form, studentId, userId]);
+    if (dirty && form && userId) writeDraft<Rascunho>(studentId, userId, { form, base: baseRef.current });
+  }, [dirty, form, detail, studentId, userId]);
 
   // Aviso do navegador ao fechar/recarregar com alteração não salva.
   useEffect(() => {
@@ -185,10 +151,15 @@ export default function PeiEditor({ studentId, basePath }: { studentId: string; 
       }
       return false;
     }
+    if (conflito) {
+      if (!auto) notify("Antes de salvar, escolha no aviso acima qual versão usar.", "error");
+      return false;
+    }
     const versaoSalva = versaoRef.current;
     setSaving(true);
     try {
-      const d = await peiApi.save(studentId, buildBody(form));
+      const d = await peiApi.save(studentId, { ...buildBody(form), base: baseRef.current?.at ?? null });
+      baseRef.current = { at: d.pei?.updated_at ?? null, form: buildForm(d.pei) };
       setDetail(d);
       setSavedAt(new Date());
       setErroAuto(null);
@@ -202,20 +173,24 @@ export default function PeiEditor({ studentId, basePath }: { studentId: string; 
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Não foi possível salvar o PEI.";
       if (msg === "DEMO_READONLY") { setDirty(false); return false; }
+      if (e instanceof ApiError && e.code === "PEI_CHANGED" && baseRef.current) {
+        juntar(formRef.current ?? form, baseRef.current.form, (e.data.current ?? null) as PeiData | null);
+        return false;
+      }
       setErroAuto(msg);
       if (!auto) notify(msg, "error");
       return false;
     } finally {
       setSaving(false);
     }
-  }, [form, studentId]);
+  }, [form, studentId, conflito, juntar]);
 
   // Salvamento automático: 5 s depois da última alteração.
   useEffect(() => {
-    if (!dirty || saving || erroAuto || outrosSemDescricao) return;
+    if (!dirty || saving || erroAuto || outrosSemDescricao || conflito) return;
     const t = window.setTimeout(() => void salvar({ auto: true }), 5000);
     return () => window.clearTimeout(t);
-  }, [dirty, saving, erroAuto, outrosSemDescricao, form, salvar]);
+  }, [dirty, saving, erroAuto, outrosSemDescricao, conflito, form, salvar]);
 
   async function imprimir() {
     // Abre a aba já (o navegador bloqueia janela aberta depois de esperar o servidor).
@@ -323,6 +298,8 @@ export default function PeiEditor({ studentId, basePath }: { studentId: string; 
         <div className="pei-savebar">
           {erroAuto ? (
             <span className="pei-saved err" title={erroAuto}>⚠️ Não salvo: {erroAuto}</span>
+          ) : conflito ? (
+            <span className="pei-saved err">⚠️ Não salvo: escolha a versão abaixo</span>
           ) : dirty && outrosSemDescricao ? (
             <span className="pei-saved err">⚠️ Selecione uma opção em &quot;Outros&quot; ou preencha a descrição para salvar</span>
           ) : saving ? (
@@ -343,6 +320,27 @@ export default function PeiEditor({ studentId, basePath }: { studentId: string; 
           </button>
         </div>
       </div>
+
+      {conflito && (
+        <div className="pei-aviso" role="alert">
+          <span>⚠️</span>
+          <div>
+            {conflito.pei ? (
+              <>
+                <b>{conflito.pei.updated_by_name ?? "Outra pessoa"} alterou este PEI enquanto você editava.</b>{" "}
+                As duas versões mudaram: {conflito.campos.map((c) => c.label).join(", ")}. Qual fica nesses campos? O resto é juntado.
+                {conflito.campos.filter((c) => c.other).map((c) => (
+                  <p key={c.label} style={{ margin: "8px 0 0", whiteSpace: "pre-line", maxHeight: 160, overflow: "auto" }}><b>{c.label}, na outra versão:</b> {c.other}</p>
+                ))}
+              </>
+            ) : <><b>Este PEI foi apagado por outra pessoa enquanto você editava.</b> O que está na tela ainda não foi salvo.</>}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+              <button type="button" className="pei-btn pei-btn-primary" onClick={() => resolver("minha")}>{conflito.pei ? "Ficar com a minha" : "Criar de novo com o que está na tela"}</button>
+              <button type="button" className="pei-btn" onClick={() => resolver("outra")}>{conflito.pei ? "Usar a da outra pessoa" : "Descartar e voltar à lista"}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="pei-steps">
         {ETAPAS.map((e, k) => (

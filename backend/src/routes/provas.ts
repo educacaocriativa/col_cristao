@@ -84,7 +84,7 @@ router.post(
 
       if (!name || !file) {
         await removeUpload('provas', file?.filename);
-        res.status(400).json({ message: 'Campos obrigatorios: nome do arquivo e PDF.' });
+        res.status(400).json({ message: 'Campos obrigatórios: nome do arquivo e PDF.' });
         return;
       }
 
@@ -122,7 +122,7 @@ router.get('/:id/download', authenticateFile, authorize('super_admin', 'admin'),
     );
 
     if (result.rows.length === 0) {
-      res.status(404).json({ message: 'Prova nao encontrada.' });
+      res.status(404).json({ message: 'Prova não encontrada.' });
       return;
     }
 
@@ -130,7 +130,7 @@ router.get('/:id/download', authenticateFile, authorize('super_admin', 'admin'),
     const file = await openUpload('provas', file_path);
 
     if (!file) {
-      res.status(404).json({ message: 'Arquivo da prova nao encontrado.' });
+      res.status(404).json({ message: 'Arquivo da prova não encontrado.' });
       return;
     }
 

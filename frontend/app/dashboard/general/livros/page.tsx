@@ -88,6 +88,10 @@ export default function LivrosAdminPage() {
       .then((d) => setCollections(d as BookCollection[]));
   }
 
+  /** Depois de gravar: se só a lista falhar, não pode parecer que a gravação falhou. */
+  const refreshList = () => refetch().catch(() =>
+    notify("Pronto, mas a lista não pôde ser atualizada. Recarregue a página para ver.", "info"));
+
   // O estado só muda quando as respostas chegam
   function loadAll() {
     return Promise.all([
@@ -150,7 +154,7 @@ export default function LivrosAdminPage() {
         for_aluno: forAluno,
         for_professor: forProfessor,
       });
-      await refetch();
+      await refreshList();
       resetCollectionForm();
       setShowCollectionForm(false);
     } catch (err) {
@@ -187,7 +191,7 @@ export default function LivrosAdminPage() {
       fd.append("school_ids", JSON.stringify([selectedSchool]));
       fd.append("grade_level_ids", JSON.stringify(Array.from(selectedGrades)));
       await booksApi.addItem(itemCollection.id, fd);
-      await refetch();
+      await refreshList();
       resetItemForm();
       setItemCollection(null);
     } catch (err) {
@@ -206,7 +210,7 @@ export default function LivrosAdminPage() {
       return;
     try {
       await booksApi.deleteCollection(collection.id);
-      await refetch();
+      await refreshList();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao remover livro.");
     }
@@ -216,7 +220,7 @@ export default function LivrosAdminPage() {
     if (!confirm("Remover este PDF?")) return;
     try {
       await booksApi.delete(item.id);
-      await refetch();
+      await refreshList();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao remover PDF.");
     }
