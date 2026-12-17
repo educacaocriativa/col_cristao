@@ -71,15 +71,17 @@ function todayBR(): string {
 
 // ── Helpers de importação ────────────────────────────────────
 const SHIFT_SYNONYMS: Record<string, string> = {
-  manha: 'manha', manhã: 'manha', matutino: 'manha',
+  manha: 'manha', matutino: 'manha',
   tarde: 'tarde', vespertino: 'tarde',
   noite: 'noturno', noturno: 'noturno',
   integral: 'integral',
 };
 
-function normalizeShift(raw: string | undefined): string {
-  const k = (raw ?? '').trim().toLowerCase();
-  return SHIFT_SYNONYMS[k] ?? 'manha';
+/** Turno da planilha: vazio = manhã; não reconhecido → null (a linha é recusada). */
+function normalizeShift(raw: unknown): string | null {
+  const k = String(raw ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  if (!k) return 'manha';
+  return Object.keys(SHIFT_SYNONYMS).includes(k) ? SHIFT_SYNONYMS[k] : null;
 }
 
 // Resolve um grade_level por id OU nome; cria se não existir.
@@ -223,6 +225,11 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
         results.push({ row: rowNum, name: r.name.trim(), success: false, error: 'O ano/série pode ter no máximo 100 caracteres.' });
         continue;
       }
+      const shift = normalizeShift(r.shift);
+      if (!shift) {
+        results.push({ row: rowNum, name: r.name.trim(), success: false, error: `Turno "${String(r.shift).trim().slice(0, 40)}" não reconhecido. Use manhã, tarde, noturno ou integral.` });
+        continue;
+      }
 
       try {
         // Resolve grade_level (por id se veio pronto, ou por nome — cria se não existir)
@@ -232,7 +239,6 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
           continue;
         }
 
-        const shift = normalizeShift(r.shift);
         const fullName = await newClassFullName(userSchoolId, ayId, year, `${gl.name} | ${r.name.trim()}`);
 
         if (await classExists(userSchoolId, ayId, gl.id, r.name, shift)) {
@@ -825,8 +831,23 @@ router.post('/:id/chamada', authorize('professor', 'admin', 'super_admin'), asyn
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({ message: 'Data inválida.' });
     }
+    const day = new Date(`${date}T12:00:00Z`);
+    if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== date) {
+      return res.status(400).json({ message: 'Data inválida.' });
+    }
     if (date > todayBR()) {
       return res.status(400).json({ message: 'Não é possível lançar chamada em data futura.' });
+    }
+    // Data de antes do ano letivo da turma é ano digitado errado. Chamada que já existe continua
+    // editável, e depois do fim do ano pode (a data final do cadastro é só uma previsão).
+    const early = await query(
+      `SELECT ay.year FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id
+        WHERE c.id = $1 AND ay.year > $2::int
+          AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.class_id = c.id AND a.date = $3::date AND a.subject_id::text = $4)`,
+      [id, Number(date.slice(0, 4)), date, String(subject_id ?? '')]
+    );
+    if (early.rows.length) {
+      return res.status(400).json({ message: `Confira o ano da data: esta turma é do ano letivo de ${early.rows[0].year}.` });
     }
 
     const STATUSES = ['presente', 'falta', 'justificada'];

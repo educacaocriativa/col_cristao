@@ -99,8 +99,11 @@ app.get('/api/health', (_, res) => {
 
 app.use(errorHandler);
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`🚀 Servidor Colégio Cristão iniciado na porta ${PORT}`);
 });
+// O padrão do Node corta a requisição aos 5 minutos: um livro de 400 MB numa
+// internet lenta demora mais que isso para ser enviado.
+server.requestTimeout = 60 * 60 * 1000;
 
 export default app;

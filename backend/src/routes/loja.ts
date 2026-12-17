@@ -146,6 +146,11 @@ router.post('/:id/comprar', authorize('aluno'), async (req: AuthRequest, res) =>
         throw new HttpError(404, 'Produto não encontrado.');
       }
       const price = Number(product.coin_price);
+      // O aluno confirmou o preço que viu na tela: se mudou, ele precisa confirmar de novo.
+      const seen = req.body?.coin_price;
+      if (seen !== undefined && seen !== null && Number(seen) !== price) {
+        throw new HttpError(409, `O preço de "${product.name}" mudou para ${price} Estelares. Confira e confirme a compra de novo.`);
+      }
       if (product.stock !== null && Number(product.stock) <= 0) {
         throw new HttpError(409, 'Produto esgotado.');
       }

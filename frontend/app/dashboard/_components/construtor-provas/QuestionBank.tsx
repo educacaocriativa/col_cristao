@@ -187,6 +187,7 @@ export default function QuestionBank({ basePath }: { basePath: string }) {
 /** "Usar na prova": escolhe uma prova e copia a questão para o fim dela. */
 function UseInExamModal({ item, onClose, onDone }: { item: BankItem; onClose: () => void; onDone: (examId: string) => void }) {
   const [exams, setExams] = useState<ExamListRow[] | null>(null);
+  const [locked, setLocked] = useState(0); // enviadas ou aprovadas: não dá para editar
   const [err, setErr] = useState<string | null>(null);
   const [chosen, setChosen] = useState("");
   const [busy, setBusy] = useState(false);
@@ -194,7 +195,13 @@ function UseInExamModal({ item, onClose, onDone }: { item: BankItem; onClose: ()
   useEffect(() => {
     let alive = true;
     construtorProvasApi.list()
-      .then((l) => { if (alive) setExams(Array.isArray(l) ? l : []); })
+      .then((l) => {
+        if (!alive) return;
+        const all = Array.isArray(l) ? l : [];
+        const open = all.filter((e) => !e.locked);
+        setExams(open);
+        setLocked(all.length - open.length);
+      })
       .catch((e) => { if (alive) setErr(e instanceof Error ? e.message : "Não foi possível carregar as provas."); });
     return () => { alive = false; };
   }, []);
@@ -242,7 +249,9 @@ function UseInExamModal({ item, onClose, onDone }: { item: BankItem; onClose: ()
         </div>
         <div className="pei-mb">
           {!exams && !err ? <div className="pei-skel" /> : exams && exams.length === 0 ? (
-            <p className="pei-hint2">Você ainda não tem provas. Crie uma no Construtor de provas.</p>
+            <p className="pei-hint2">{locked > 0
+              ? "Todas as provas estão enviadas ou aprovadas pela coordenação. Reabra uma (ou cancele o envio) ou crie outra no Construtor de provas."
+              : "Você ainda não tem provas. Crie uma no Construtor de provas."}</p>
           ) : exams && (
             <div>
               <label className="pei-fl" htmlFor="prv-use-ex">Prova</label>
@@ -251,6 +260,7 @@ function UseInExamModal({ item, onClose, onDone }: { item: BankItem; onClose: ()
                 {same.length > 0 && <optgroup label={item.subject_name}>{same.map((e) => <option key={e.id} value={e.id}>{e.title} — {e.class_name ?? e.grade_name}</option>)}</optgroup>}
                 {others.length > 0 && <optgroup label="Outros componentes">{others.map((e) => <option key={e.id} value={e.id}>{e.title} — {e.subject_name}</option>)}</optgroup>}
               </select>
+              {locked > 0 && <p className="pei-hint2">Provas enviadas ou aprovadas pela coordenação não aparecem aqui.</p>}
             </div>
           )}
           {err && <p className="pei-err" role="alert">{err}</p>}

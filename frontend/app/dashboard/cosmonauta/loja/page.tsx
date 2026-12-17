@@ -56,7 +56,7 @@ export default function LojaPage() {
     if (!confirm(`Confirmar compra de "${product.name}" por ${product.coin_price} Estelares?`)) return;
     setBuying(product.id);
     try {
-      await lojaApi.comprar(product.id);
+      await lojaApi.comprar(product.id, product.coin_price);
       setSuccess(product.name);
       refetchCoins();
       refetchProducts();

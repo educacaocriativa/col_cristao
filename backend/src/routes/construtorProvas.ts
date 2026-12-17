@@ -225,12 +225,14 @@ router.get('/', route(async (req, res) => {
             (e.reviewed_version IS NOT NULL AND e.reviewed_version = e.version) AS review_ok,
             (SELECT COUNT(*)::int FROM school_exams a WHERE a.base_exam_id = e.id) AS adapted_count,
             e.status, (e.status = 'approved' AND e.approved_version = e.version) AS approved_ok,
+            (e.status IN ('pending', 'approved') OR COALESCE(be.status IN ('pending', 'approved'), false)) AS locked,
             COALESCE((SELECT SUM((q->>'value')::numeric) FROM jsonb_array_elements(e.questions) q
                        WHERE jsonb_typeof(q->'value') = 'number'), 0)::float8 AS total_value
        FROM school_exams e
        JOIN subjects s ON s.id = e.subject_id
        JOIN grade_levels g ON g.id = e.grade_level_id
        JOIN schools sc ON sc.id = e.school_id
+       LEFT JOIN school_exams be ON be.id = e.base_exam_id
        LEFT JOIN classes c ON c.id = e.class_id
        LEFT JOIN users u ON u.id = e.creator_id
        LEFT JOIN users st ON st.id = e.adapted_for_student_id

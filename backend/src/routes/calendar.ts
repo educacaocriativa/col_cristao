@@ -107,6 +107,8 @@ router.get('/', async (req: AuthRequest, res) => {
 });
 
 /** Campos do formulário (evento de dia inteiro), já conferidos. */
+const CLASS_OFF = 'Esta turma está desativada. Escolha outra turma ou a escola toda.';
+
 function eventFields(body: Record<string, unknown>) {
   const title = typeof body.title === 'string' ? body.title.trim() : '';
   if (!title) throw new HttpError(400, 'Informe o nome do evento.');
@@ -141,8 +143,9 @@ router.post('/', authorize('admin', 'pedagogico', 'super_admin'), async (req: Au
     let schoolId: string | null = user.schoolId ?? null;
     if (body.class_id) {
       if (typeof body.class_id !== 'string' || !UUID_RE.test(body.class_id)) throw new HttpError(400, 'Turma inválida.');
-      const c = await query(`SELECT school_id FROM classes WHERE id = $1`, [body.class_id]);
+      const c = await query(`SELECT school_id, active FROM classes WHERE id = $1`, [body.class_id]);
       if (!c.rows[0] || !(await canAccessClass(user, body.class_id))) throw new HttpError(404, 'Turma não encontrada.');
+      if (!c.rows[0].active) throw new HttpError(400, CLASS_OFF);
       classId = body.class_id;
       schoolId = c.rows[0].school_id;
     } else if (user.role === 'super_admin') {
@@ -192,8 +195,9 @@ router.put('/:id', authorize('admin', 'pedagogico', 'super_admin'), async (req: 
     const { title, description, eventType, date, endDate } = eventFields(body);
     const classId = body.class_id ? String(body.class_id) : null;
     if (classId && classId !== ev.class_id) {
-      const c = UUID_RE.test(classId) ? await query(`SELECT 1 FROM classes WHERE id = $1 AND school_id = $2`, [classId, ev.school_id]) : null;
+      const c = UUID_RE.test(classId) ? await query(`SELECT active FROM classes WHERE id = $1 AND school_id = $2`, [classId, ev.school_id]) : null;
       if (!c?.rows[0]) throw new HttpError(404, 'Turma não encontrada.');
+      if (!c.rows[0].active) throw new HttpError(400, CLASS_OFF);
     }
     const r = await query(
       `UPDATE calendar_events SET title = $2, description = $3, event_type = $4, class_id = $5, all_day = true,

@@ -330,6 +330,8 @@ export const socialApi = {
     api.post(`/api/social/posts/${id}/comentarios`, body),
   deletePost: (id: string) =>
     api.delete(`/api/social/posts/${id}`),
+  deleteComment: (id: string) =>
+    api.delete(`/api/social/comentarios/${id}`),
   moderar: (id: string, body: unknown) =>
     api.post(`/api/social/posts/${id}/moderar`, body),
   /** Turmas que o usuário acompanha no canal + se pode moderar / se é só leitura. */
@@ -435,8 +437,9 @@ export const lojaApi = {
     api.put(`/api/loja/${id}`, body),
   delete: (id: string) =>
     api.delete(`/api/loja/${id}`),
-  comprar: (id: string) =>
-    api.post(`/api/loja/${id}/comprar`, {}),
+  /** coinPrice = preço mostrado ao aluno; se tiver mudado, a compra é recusada. */
+  comprar: (id: string, coinPrice: number) =>
+    api.post(`/api/loja/${id}/comprar`, { coin_price: coinPrice }),
   getCompras: () =>
     api.get('/api/loja/compras'),
   getAdminCompras: () =>

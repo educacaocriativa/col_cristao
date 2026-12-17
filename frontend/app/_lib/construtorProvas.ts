@@ -158,6 +158,8 @@ export type ExamListRow = {
   question_count: number;
   total_value: number;
   can_delete: boolean;
+  /** Enviada ou aprovada pela coordenação (ela ou a prova original): não aceita edição. */
+  locked?: boolean;
   base_exam_id: string | null;
   student_name: string | null;
   is_adapted: boolean;
