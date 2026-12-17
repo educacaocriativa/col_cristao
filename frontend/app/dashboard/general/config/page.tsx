@@ -6,8 +6,10 @@ import { useQuery } from "../../../_lib/useQuery";
 import LoadError from "../../_components/LoadError";
 import { subjectStyle } from "../../_lib/subjectStyle";
 import { notify } from "@/app/_lib/notify";
+import { deactivateSubjectText } from "../../_lib/dashboardUtils";
 
 interface Subject {
+  used_in?: string[];
   id: string; name: string; code: string | null; color: string | null;
   icon: string | null; active: boolean; school_name: string; school_id: string;
 }
@@ -99,7 +101,7 @@ export default function ConfigPage() {
   })();
 
   async function handleDeleteSubject(s: Subject) {
-    if (!confirm(`Desativar "${s.name}"?`)) return;
+    if (!confirm(deactivateSubjectText(s.name, s.used_in))) return;
     try {
       await subjectsApi.delete(s.id);
       refetchSub();

@@ -49,6 +49,11 @@ async function keepSession<T>(call: () => Promise<T>): Promise<T> {
 const httpMessage = (status: number) =>
   status === 413 ? 'Dados grandes demais para enviar de uma vez.' : `HTTP ${status}`;
 
+/** Erro do servidor: além da mensagem, o código e os dados da resposta, para telas que precisam decidir. */
+export class ApiError extends Error {
+  constructor(message: string, readonly code?: string, readonly data: Record<string, unknown> = {}) { super(message); }
+}
+
 // ── Core fetch wrapper ────────────────────────────────────────
 async function apiFetch<T = unknown>(
   path: string,
@@ -92,7 +97,7 @@ async function apiFetch<T = unknown>(
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = '/trocar-senha';
     }
-    throw new Error(err.message || `HTTP ${res.status}`);
+    throw new ApiError(err.message || `HTTP ${res.status}`, err.code, err);
   }
 
   // 204 No Content
@@ -381,6 +386,9 @@ export const usuariosApi = {
     keepSession(() => api.put(`/api/usuarios/${id}`, body)),
   delete: (id: string) =>
     api.delete(`/api/usuarios/${id}`),
+  /** Admin geral: traz de volta um usuário removido. */
+  restore: (id: string) =>
+    api.post(`/api/usuarios/${id}/restaurar`, {}),
 };
 
 // Trilhas de Aprendizagem

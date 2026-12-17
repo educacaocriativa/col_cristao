@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { atividadesApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
+import { getStoredUser } from "../../../../_lib/auth";
 import MultipleChoice from "../../../_components/questions/MultipleChoice";
 import TrueFalse from "../../../_components/questions/TrueFalse";
 
@@ -50,6 +51,26 @@ const DIFF_CONFIG = {
 };
 
 const GOLD_BUTTON = { background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" };
+
+// Respostas em andamento, neste navegador, até a entrega: recarregar a página não perde nada.
+// A chave leva o aluno, para não misturar contas no mesmo computador.
+const draftKey = (activityId: string) => `cc_expedition_${getStoredUser()?.id ?? ""}_${activityId}`;
+
+/** Só volta o que ainda existe: a expedição pode ter sido editada. */
+function loadAnswers(activityId: string, questions: ApiQuestion[]): Record<string, string> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(draftKey(activityId)) ?? "{}") as Record<string, string>;
+    return Object.fromEntries(questions
+      .filter((q) => q.alternatives.some((a) => a.id === saved[q.id]))
+      .map((q) => [q.id, saved[q.id]]));
+  } catch { return {}; }
+}
+function saveAnswers(activityId: string, answers: Record<string, string>) {
+  try { localStorage.setItem(draftKey(activityId), JSON.stringify(answers)); } catch { /* sem armazenamento */ }
+}
+function clearAnswers(activityId: string) {
+  try { localStorage.removeItem(draftKey(activityId)); } catch { /* sem armazenamento */ }
+}
 
 function formatScore(n: number) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ",");
@@ -100,6 +121,7 @@ export default function RealExpedition({ id }: { id: string }) {
       }));
       const r = await atividadesApi.submeter(activity.id, { responses }) as SubmitResult;
       setResult(r);
+      clearAnswers(activity.id);
     } catch (err) {
       sentRef.current = false;
       setSubmitError(err instanceof Error ? err.message : "Erro ao enviar.");
@@ -211,8 +233,11 @@ export default function RealExpedition({ id }: { id: string }) {
   async function begin() {
     if (!activity) return;
     setStartError(null);
-    if (!activity.time_limit_minutes) { setStarted(true); return; }
-    if (resuming) { setRemaining(activity.time_left_seconds ?? 0); setStarted(true); return; }
+    // Sem tempo limite ou continuando, as questões já vieram
+    const restored = loadAnswers(activity.id, activity.questions);
+    if (!activity.time_limit_minutes) { setAnswers(restored); setStarted(true); return; }
+    if (resuming) {
+      setAnswers(restored); setRemaining(activity.time_left_seconds ?? 0); setStarted(true); return; }
     setStarting(true);
     try {
       const r = await atividadesApi.iniciar(activity.id);
@@ -294,7 +319,9 @@ export default function RealExpedition({ id }: { id: string }) {
     : "";
 
   function choose(altId: string) {
-    setAnswers((prev) => ({ ...prev, [question.id]: altId }));
+    const next = { ...answers, [question.id]: altId };
+    setAnswers(next);
+    saveAnswers(id, next);
   }
 
   // V/F: os botões usam "v"/"f"; o servidor usa o id da alternativa

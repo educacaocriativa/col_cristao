@@ -117,7 +117,7 @@ export default function TurmasAdminPage() {
   const [csvModal,     setCsvModal]     = useState(false);
   const [csvRows,      setCsvRows]      = useState<CsvRow[]>([]);
   const [csvImporting, setCsvImporting] = useState(false);
-  const [csvResults,   setCsvResults]   = useState<{ lines: number[]; name: string; success: boolean; error?: string }[] | null>(null);
+  const [csvResults,   setCsvResults]   = useState<{ lines: number[]; name: string; success: boolean; error?: string; warnings?: string[] }[] | null>(null);
 
   const { data: turmas, loading, error: turmasError, refetch } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
@@ -249,11 +249,11 @@ export default function TurmasAdminPage() {
       if (payload.length === 0) { setCsvResults(ignoredResults); return; }
 
       const res = await turmasApi.importBulk(payload, year) as {
-        results: { row: number; name: string; success: boolean; error?: string }[]; successCount: number;
+        results: { row: number; name: string; success: boolean; error?: string; warnings?: string[] }[]; successCount: number;
       };
       // "row" do backend é a posição da turma no envio → traduz para as linhas da planilha
       const results = res.results.map(r => ({
-        lines: grouped[r.row - 1]?.lines ?? [], name: r.name, success: r.success, error: r.error,
+        lines: grouped[r.row - 1]?.lines ?? [], name: r.name, success: r.success, error: r.error, warnings: r.warnings,
       }));
       setCsvResults([...results, ...ignoredResults].sort((a, b) => (a.lines[0] ?? 0) - (b.lines[0] ?? 0)));
       if (res.successCount > 0) refetch();
@@ -677,6 +677,19 @@ export default function TurmasAdminPage() {
                         <span className="whitespace-nowrap" style={{ color: "rgba(255,255,255,0.4)" }}>{formatLines(r.lines)}</span>
                         <span className="font-semibold text-white">{r.name}</span>
                         <span style={{ color: "#f87171" }}>— {r.error}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {csvResults.some(r => r.warnings?.length) && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold" style={{ color: "#fbbf24" }}>Importadas, mas com aviso:</p>
+                    {csvResults.filter(r => r.warnings?.length).map(r => (
+                      <div key={r.lines.join(",") || r.name} className="px-3 py-2 rounded-xl text-xs"
+                        style={{ background: "rgba(251,191,36,0.06)", border: "1px solid rgba(251,191,36,0.2)" }}>
+                        <span style={{ color: "rgba(255,255,255,0.4)" }}>{formatLines(r.lines)}</span>{" "}
+                        <span className="font-semibold text-white">{r.name}</span>
+                        {r.warnings!.map((w, i) => <p key={i} style={{ color: "#fbbf24" }}>• {w}</p>)}
                       </div>
                     ))}
                   </div>

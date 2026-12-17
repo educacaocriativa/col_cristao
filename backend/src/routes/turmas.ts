@@ -106,18 +106,19 @@ async function resolveGradeLevel(idOrName: { id?: string; name?: string }): Prom
   return created.rows[0];
 }
 
-// Resolve/cria um subject por nome na escola.
-async function resolveSubjectByName(schoolId: string, name: string): Promise<string | null> {
+// Resolve/cria um subject por nome na escola. Desativada não entra na turma: devolve só o nome, para avisar.
+async function resolveSubjectByName(schoolId: string, name: string): Promise<{ id: string } | { inactive: string } | null> {
   const clean = name.trim();
   if (!clean) return null;
   const existing = await query(
-    `SELECT id FROM subjects
-     WHERE LOWER(name) = LOWER($1) AND (school_id = $2 OR school_id IS NULL)
-     ORDER BY (school_id = $2) DESC
+    `SELECT id, name, active FROM subjects
+     WHERE LOWER(TRIM(name)) = LOWER($1) AND (school_id = $2 OR school_id IS NULL)
+     ORDER BY active DESC, (school_id = $2) DESC
      LIMIT 1`,
     [clean, schoolId]
   );
-  if (existing.rows.length) return existing.rows[0].id;
+  const found = existing.rows[0];
+  if (found) return found.active ? { id: found.id } : { inactive: found.name };
   // Cria já padronizada: "artes" → "Artes", ícone/cor pelo nome e código único na unidade
   const niceName = titleCaseSubject(clean);
   const { icon, color } = subjectStyle(niceName);
@@ -127,7 +128,7 @@ async function resolveSubjectByName(schoolId: string, name: string): Promise<str
      VALUES ($1, $2, $3, $4, $5, true) RETURNING id`,
     [schoolId, niceName, code, color, icon]
   );
-  return created.rows[0].id;
+  return { id: created.rows[0].id };
 }
 
 // Turma repetida = mesma unidade, mesmo ano letivo, mesma série, mesmo nome
@@ -203,7 +204,7 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
     if (!year) return res.status(400).json({ message: ACADEMIC_YEAR_MESSAGE });
     const ayId = await academicYearId(userSchoolId, year);
 
-    type ImportResult = { row: number; name: string; success: boolean; error?: string };
+    type ImportResult = { row: number; name: string; success: boolean; error?: string; warnings?: string[] };
     const results: ImportResult[] = [];
 
     for (let i = 0; i < rows.length; i++) {
@@ -250,12 +251,15 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
         // Só disciplinas desta unidade (ids de outra unidade são ignorados)
         const askedIds = (Array.isArray(r.subject_ids) ? r.subject_ids : []).map(String).filter((s: string) => TURMA_UUID_RE.test(s));
         const subjectIds: string[] = askedIds.length
-          ? (await query(`SELECT id FROM subjects WHERE id = ANY($1::uuid[]) AND school_id = $2`, [askedIds, userSchoolId])).rows.map((x) => x.id as string)
+          ? (await query(`SELECT id FROM subjects WHERE id = ANY($1::uuid[]) AND school_id = $2 AND active = true`, [askedIds, userSchoolId])).rows.map((x) => x.id as string)
           : [];
+        const warnings: string[] = [];
         if (Array.isArray(r.subject_names)) {
           for (const sn of r.subject_names as string[]) {
-            const sid = await resolveSubjectByName(userSchoolId, sn);
-            if (sid && !subjectIds.includes(sid)) subjectIds.push(sid);
+            const sub = await resolveSubjectByName(userSchoolId, sn);
+            if (sub && 'inactive' in sub) {
+              warnings.push(`${sub.inactive} está desativada e não entrou na turma. Reative em Disciplinas e depois inclua na turma.`);
+            } else if (sub && !subjectIds.includes(sub.id)) subjectIds.push(sub.id);
           }
         }
 
@@ -268,7 +272,7 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
           );
         }
 
-        results.push({ row: rowNum, name: fullName, success: true });
+        results.push({ row: rowNum, name: fullName, success: true, ...(warnings.length ? { warnings } : {}) });
       } catch (err: any) {
         console.error(`POST /turmas/import linha ${rowNum}:`, err);
         const msg =

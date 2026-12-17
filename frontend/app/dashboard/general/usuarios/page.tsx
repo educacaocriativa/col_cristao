@@ -8,6 +8,7 @@ import LoadError from "../../_components/LoadError";
 import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import { startImpersonation, ROLE_DASHBOARD, type AuthUser, type UserRole } from "../../../_lib/auth";
 import { notify } from "@/app/_lib/notify";
+import { formatCpf } from "../../_lib/dashboardUtils";
 
 const ROLE_CONFIG = {
   super_admin: { label: "Comandante Geral", color: "#f87171", bg: "rgba(248,113,113,0.12)", icon: "🌌" },
@@ -30,13 +31,11 @@ interface User {
   id: string; name: string; email: string | null; role: Role;
   profile_code?: string | null;
   school_name: string | null; active: boolean;
-  last_login: string | null; created_at: string;
+  last_login: string | null; created_at: string; deleted_at?: string | null;
 }
 interface School { id: string; name: string; city: string; }
 
 const EMPTY_FORM = { name: "", email: "", password: "", role: "professor" as Role, school_id: "", whatsapp: "", cpf: "" };
-const fmtCpf = (v: string) => v.replace(/\D/g, "").slice(0, 11)
-  .replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2");
 
 export default function UsuariosPage() {
   const router = useRouter();
@@ -48,13 +47,15 @@ export default function UsuariosPage() {
   const [form, setForm]             = useState({ ...EMPTY_FORM });
   const [created, setCreated]       = useState<{ name: string; email: string; profileCode: string | null; password: string } | null>(null);
   const [copied, setCopied]         = useState(false);
+  const [showRemoved, setShowRemoved] = useState(false);
+  const [restoring, setRestoring]   = useState<string | null>(null);
   // Quem já não tinha e-mail (ex.: aluno) pode ser editado sem informar um
   const emailRequired = !editingUser || !!editingUser.email;
   const schoolRequired = !editingUser && form.role !== "super_admin";
   const canSave = !!form.name.trim() && (!emailRequired || !!form.email.trim()) && (!schoolRequired || !!form.school_id) && !saving;
 
   const { data: users, loading, refetch, error: usersError } = useQuery<User[]>(
-    () => usuariosApi.list() as Promise<User[]>, []
+    () => usuariosApi.list(showRemoved ? { removidos: "1" } : undefined) as Promise<User[]>, [showRemoved]
   );
   const { data: schools, refetch: retrySchools, error: schoolsError } = useQuery<School[]>(
     () => schoolsApi.list() as Promise<School[]>, []
@@ -96,7 +97,10 @@ export default function UsuariosPage() {
         if (form.email.trim()) body.email = form.email;
         if (form.password) body.password = form.password;
         if (form.whatsapp) body.whatsapp = form.whatsapp;
-        await usuariosApi.update(editingUser.id, body);
+        const r = await usuariosApi.update(editingUser.id, body) as { children_updated?: number };
+        if (r.children_updated) {
+          notify(`${form.name} agora entra com ${form.email.trim().toLowerCase()}. O e-mail também foi trocado na ficha de ${r.children_updated} aluno${r.children_updated > 1 ? "s" : ""}.`, "success");
+        }
       } else {
         const res = await usuariosApi.create({
           name: form.name, email: form.email, role: form.role,
@@ -127,12 +131,25 @@ export default function UsuariosPage() {
   }
 
   async function handleDelete(u: User) {
-    if (!confirm(`Remover o usuário "${u.name}"? Ele perde o acesso e sai da lista.`)) return;
+    if (!confirm(`Remover o usuário "${u.name}"? A pessoa perde o acesso, sai da lista e das turmas.\n\nVocê pode trazê-la de volta em Removidos, mas as turmas precisam ser vinculadas de novo.`)) return;
     try {
       await usuariosApi.delete(u.id);
       refetch();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao remover usuário.");
+    }
+  }
+
+  async function handleRestore(u: User) {
+    setRestoring(u.id);
+    try {
+      await usuariosApi.restore(u.id);
+      notify(`${u.name} voltou e entra com a mesma senha.${u.role === "aluno" || u.role === "professor" ? " Falta vincular às turmas de novo." : ""}`, "success");
+      refetch();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao restaurar usuário.");
+    } finally {
+      setRestoring(null);
     }
   }
 
@@ -160,14 +177,21 @@ export default function UsuariosPage() {
             Usuários
           </h1>
           <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-            {loading ? "Carregando…" : `${activeCount} ativos · ${inactiveCount} inativos`}
+            {loading ? "Carregando…" : showRemoved ? `${(users ?? []).length} removido${(users ?? []).length === 1 ? "" : "s"}` : `${activeCount} ativos · ${inactiveCount} inativos`}
           </p>
         </div>
+        <div className="flex items-center gap-2">
+        <button onClick={() => setShowRemoved((v) => !v)}
+          className="px-4 py-3 rounded-xl font-semibold text-sm"
+          style={{ background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.7)", border: "1px solid rgba(255,255,255,0.12)" }}>
+          {showRemoved ? "← Voltar aos usuários" : "🗑 Removidos"}
+        </button>
         <button onClick={openCreate}
           className="px-5 py-3 rounded-xl font-bold text-sm"
           style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif", boxShadow: "0 4px 20px rgba(240,192,64,0.3)" }}>
           + Novo Usuário
         </button>
+        </div>
       </div>
 
       {/* Role filter */}
@@ -211,7 +235,7 @@ export default function UsuariosPage() {
       {!loading && (
         <div className="space-y-2">
           {filtered.length === 0 && (
-            <p className="text-center py-10 text-sm" style={{ color: "rgba(255,255,255,0.3)" }}>Nenhum usuário encontrado.</p>
+            <p className="text-center py-10 text-sm" style={{ color: "rgba(255,255,255,0.3)" }}>{showRemoved && !users?.length ? "Nenhum usuário removido." : "Nenhum usuário encontrado."}</p>
           )}
           {filtered.map((u) => {
             const cfg = ROLE_CONFIG[u.role] ?? ROLE_CONFIG.professor;
@@ -239,6 +263,14 @@ export default function UsuariosPage() {
                 )}
                 <span className="w-2 h-2 rounded-full shrink-0"
                   style={{ background: u.active ? "#34d399" : "#f87171", boxShadow: `0 0 4px ${u.active ? "#34d399" : "#f87171"}` }} />
+                {showRemoved ? (
+                  <button onClick={() => handleRestore(u)} disabled={restoring !== null}
+                    title={u.deleted_at ? `Removido em ${new Date(u.deleted_at).toLocaleDateString("pt-BR")}` : undefined}
+                    className="px-3 h-8 rounded-lg text-xs font-semibold shrink-0 disabled:opacity-50"
+                    style={{ background: "rgba(52,211,153,0.12)", color: "#34d399" }}>
+                    {restoring === u.id ? "Restaurando…" : "↩ Restaurar"}
+                  </button>
+                ) : (
                 <div className="flex gap-1 shrink-0">
                   <button onClick={() => openEdit(u)} title="Editar" aria-label="Editar"
                     className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
@@ -259,6 +291,7 @@ export default function UsuariosPage() {
                       style={{ background: "rgba(240,192,64,0.12)", color: "#f0c040" }}>🔑</button>
                   )}
                 </div>
+                )}
               </div>
             );
           })}
@@ -294,6 +327,11 @@ export default function UsuariosPage() {
                   placeholder="email@escola.edu.br"
                   className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
                   style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }} />
+                {editingUser?.role === "pais" && (
+                  <p className="text-xs mt-1.5" style={{ color: "rgba(255,255,255,0.4)" }}>
+                    Se você trocar, o e-mail muda também na ficha dos filhos.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>
@@ -337,7 +375,7 @@ export default function UsuariosPage() {
 
                   <div>
                     <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>CPF (opcional)</label>
-                    <input type="text" inputMode="numeric" value={form.cpf} onChange={(e) => setForm((p) => ({ ...p, cpf: fmtCpf(e.target.value) }))}
+                    <input type="text" inputMode="numeric" value={form.cpf} onChange={(e) => setForm((p) => ({ ...p, cpf: formatCpf(e.target.value) }))}
                       placeholder="000.000.000-00"
                       className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
                       style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }} />

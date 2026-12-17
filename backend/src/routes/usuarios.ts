@@ -7,7 +7,7 @@ import { generateToken, renewToken } from '../config/jwt';
 import type { PoolClient } from 'pg';
 import { contactProblem } from '../utils/contact';
 import { generateTempPassword, mustChangeOnFirstAccess, passwordProblem } from '../utils/passwords';
-import { initialPassword, prefixForRole, uniqueViolationMessage, withProfileCode } from '../utils/profileCode';
+import { duplicateUserMessage, initialPassword, prefixForRole, withProfileCode } from '../utils/profileCode';
 import { describeLinkIssues, linkTeacherToClass } from '../utils/teacherLinks';
 
 const router = Router();
@@ -17,13 +17,13 @@ router.use(authorize('admin', 'super_admin'));
 // Admin só gerencia usuários da própria unidade e nunca um super admin.
 async function findManageableUser(req: AuthRequest) {
   const r = await query(
-    `SELECT id, school_id, role, active, deleted_at FROM users WHERE id = $1`,
+    `SELECT id, school_id, email, role, active, deleted_at FROM users WHERE id = $1`,
     [req.params.id]
   );
   const u = r.rows[0];
   if (!u) return null;
   if (req.user!.role !== 'super_admin' && (u.school_id !== req.user!.schoolId || u.role === 'super_admin')) return null;
-  return u as { id: string; school_id: string | null; role: string; active: boolean; deleted_at: string | null };
+  return u as { id: string; school_id: string | null; email: string | null; role: string; active: boolean; deleted_at: string | null };
 }
 
 // ── GET /api/usuarios ────────────────────────────────────────
@@ -31,9 +31,11 @@ router.get('/', async (req: AuthRequest, res) => {
   try {
     const { role, schoolId } = req.user!;
     const { role: filterRole, search, active } = req.query;
+    // ?removidos=1: quem foi removido e pode ser restaurado (só Admin geral)
+    const removed = req.query.removidos === '1' && role === 'super_admin';
 
     const params: unknown[] = [];
-    let where = 'WHERE u.deleted_at IS NULL';
+    let where = `WHERE u.deleted_at IS ${removed ? 'NOT NULL' : 'NULL'}`;
 
     if (role !== 'super_admin') {
       params.push(schoolId);
@@ -45,7 +47,7 @@ router.get('/', async (req: AuthRequest, res) => {
     if (active !== undefined) { params.push(active === 'true'); where += ` AND u.active = $${params.length}`; }
 
     const result = await query(
-      `SELECT u.id, u.name, u.email, u.role, u.whatsapp, u.active, u.created_at, u.last_login,
+      `SELECT u.id, u.name, u.email, u.role, u.whatsapp, u.active, u.created_at, u.last_login, u.deleted_at,
               u.profile_code, u.cpf,
               s.name AS school_name,
               -- Professores: turmas em que estão e disciplinas que lecionam em cada uma
@@ -67,7 +69,7 @@ router.get('/', async (req: AuthRequest, res) => {
        FROM users u
        LEFT JOIN schools s ON s.id = u.school_id
        ${where}
-       ORDER BY u.role, u.name`,
+       ORDER BY ${removed ? 'u.deleted_at DESC' : 'u.role, u.name'}`,
       params
     );
     res.json(result.rows);
@@ -146,7 +148,7 @@ router.post('/', async (req: AuthRequest, res) => {
     });
   } catch (err: unknown) {
     if ((err as { code?: string }).code === '23505') {
-      res.status(409).json({ message: uniqueViolationMessage(err) });
+      res.status(409).json({ message: await duplicateUserMessage(err) });
       return;
     }
     console.error('POST /usuarios:', err);
@@ -225,7 +227,7 @@ router.post('/import', async (req: AuthRequest, res) => {
 
         results.push({ row: rowNum, name: u.name.trim(), success: true, ...(warnings.length ? { warnings } : {}) });
       } catch (err: any) {
-        const msg = err.code === '23505' ? uniqueViolationMessage(err) : 'Erro ao criar usuário.';
+        const msg = err.code === '23505' ? await duplicateUserMessage(err) : 'Erro ao criar usuário.';
         if (err.code !== '23505') console.error(`POST /usuarios/import linha ${rowNum}:`, err);
         results.push({ row: rowNum, name: u.name || `Linha ${rowNum}`, success: false, error: msg });
       }
@@ -275,20 +277,38 @@ router.put('/:id', async (req: AuthRequest, res) => {
 
     if (!updates.length) { res.status(400).json({ message: 'Nenhum campo para atualizar.' }); return; }
 
+    // O responsável enxerga os filhos pelo e-mail da ficha: trocou aqui, troca lá também.
+    // A sessão aberta cai, porque o login leva o e-mail.
+    const oldEmail = String(target.email ?? '').trim().toLowerCase();
+    const newEmail = email !== undefined ? String(email).toLowerCase().trim() : oldEmail;
+    const guardianMoved = target.role === 'pais' && !!oldEmail && newEmail !== oldEmail;
+    if (guardianMoved && !password) updates.push('session_version = session_version + 1');
+
     params.push(target.id);
-    const updated = await query(
-      `UPDATE users SET ${updates.join(', ')}, updated_at=NOW() WHERE id = $${params.length} RETURNING session_version`,
-      params
-    );
+    const { updated, children } = await withTransaction(async (db) => {
+      const updated = await db.query(
+        `UPDATE users SET ${updates.join(', ')}, updated_at=NOW() WHERE id = $${params.length} RETURNING session_version`,
+        params
+      );
+      if (!guardianMoved) return { updated, children: 0 };
+      const sheets = await db.query(
+        `UPDATE student_profiles SET
+           mother_email = CASE WHEN LOWER(TRIM(mother_email)) = $2 THEN $1 ELSE mother_email END,
+           father_email = CASE WHEN LOWER(TRIM(father_email)) = $2 THEN $1 ELSE father_email END
+         WHERE school_id = $3 AND $2 IN (LOWER(TRIM(mother_email)), LOWER(TRIM(father_email)))`,
+        [newEmail, oldEmail, target.school_id]
+      );
+      return { updated, children: sheets.rowCount ?? 0 };
+    });
     forgetUserStatus(target.id);
 
     // Trocou a própria senha: recebe um token novo para continuar logado
     const token = password && target.id === req.user!.id
       ? renewToken(req.user!, updated.rows[0].session_version) : undefined;
-    res.json({ message: 'Usuário atualizado.', token });
+    res.json({ message: 'Usuário atualizado.', token, ...(guardianMoved ? { children_updated: children } : {}) });
   } catch (err) {
     if ((err as { code?: string }).code === '23505') {
-      res.status(409).json({ message: uniqueViolationMessage(err) });
+      res.status(409).json({ message: await duplicateUserMessage(err) });
       return;
     }
     console.error('PUT /usuarios/:id:', err);
@@ -395,6 +415,37 @@ router.delete('/:id', async (req: AuthRequest, res) => {
   } catch (err) {
     console.error('DELETE /usuarios/:id:', err);
     res.status(500).json({ message: 'Erro ao remover usuário.' });
+  }
+});
+
+// ── POST /api/usuarios/:id/restaurar ─────────────────────────
+// Traz de volta quem foi removido: volta a entrar com a mesma senha. As turmas não voltam
+// (a remoção tira o vínculo); notas e chamadas continuam guardadas.
+router.post('/:id/restaurar', authorize('super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const target = await findManageableUser(req);
+    if (!target || !target.deleted_at) return res.status(404).json({ message: 'Usuário removido não encontrado.' });
+
+    // A matrícula interna também serve para entrar: não pode ter ido para outro aluno
+    const taken = await query(
+      `SELECT sp.internal_enrollment, u.name
+       FROM student_profiles mine
+       JOIN student_profiles sp ON UPPER(TRIM(sp.internal_enrollment)) = UPPER(TRIM(mine.internal_enrollment)) AND sp.user_id <> mine.user_id
+       JOIN users u ON u.id = sp.user_id AND u.deleted_at IS NULL
+       WHERE mine.user_id = $1 AND TRIM(mine.internal_enrollment) <> '' LIMIT 1`,
+      [target.id]
+    );
+    if (taken.rows.length) {
+      const { internal_enrollment, name } = taken.rows[0];
+      return res.status(409).json({ message: `A matrícula ${internal_enrollment} agora é de ${name}. Mude a matrícula desse aluno antes de restaurar.` });
+    }
+
+    await query(`UPDATE users SET deleted_at = NULL, active = true, updated_at = NOW() WHERE id = $1`, [target.id]);
+    forgetUserStatus(target.id);
+    res.json({ message: 'Usuário restaurado.' });
+  } catch (err) {
+    console.error('POST /usuarios/:id/restaurar:', err);
+    res.status(500).json({ message: 'Erro ao restaurar usuário.' });
   }
 });
 

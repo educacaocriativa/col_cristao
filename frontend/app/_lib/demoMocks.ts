@@ -166,6 +166,7 @@ const DEMO_ALUNOS = Object.entries(CLASS_STUDENTS).flatMap(([classId, students])
       sere_enrollment: "",
       classes: turma?.full_name ?? "",
       class_id: classId,
+      class_ids: [classId],
       active: true,
       profile_code: `ALU25${s.enrollment.slice(-3)}`,
     };
@@ -509,6 +510,7 @@ export function getDemoMockFor(path: string): any {
 
   // Usuários
   if (pathOnly === "/api/usuarios") {
+    if (path.includes("removidos=1")) return [];
     return [...DEMO_PROFESSORES, ...DEMO_PEDAGOGICOS];
   }
 

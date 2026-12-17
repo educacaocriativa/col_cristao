@@ -5,10 +5,11 @@ import { useQuery } from "../../../_lib/useQuery";
 import LoadError from "../../_components/LoadError";
 import { subjectsApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
+import { deactivateSubjectText } from "../../_lib/dashboardUtils";
 
 interface Subject {
   id: string; name: string; code: string | null; color: string;
-  icon: string; active: boolean; created_at: string; school_name: string;
+  icon: string; active: boolean; created_at: string; school_name: string; used_in?: string[];
 }
 
 const PALETTE = [
@@ -93,11 +94,11 @@ export default function DisciplinasPage() {
     }
   }
 
-  async function handleDelete(id: string) {
-    if (!confirm("Desativar esta disciplina?")) return;
-    setDeleting(id);
+  async function handleDelete(s: Subject) {
+    if (!confirm(deactivateSubjectText(s.name, s.used_in))) return;
+    setDeleting(s.id);
     try {
-      await subjectsApi.delete(id);
+      await subjectsApi.delete(s.id);
       refetch();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao desativar disciplina.");
@@ -194,7 +195,7 @@ export default function DisciplinasPage() {
                   title="Editar">
                   ✏️
                 </button>
-                <button onClick={() => handleDelete(s.id)}
+                <button onClick={() => handleDelete(s)}
                   disabled={deleting === s.id}
                   className="w-8 h-8 rounded-xl flex items-center justify-center text-sm disabled:opacity-40"
                   style={{ background: "rgba(248,113,113,0.1)", color: "#f87171", border: "1px solid rgba(248,113,113,0.2)" }}

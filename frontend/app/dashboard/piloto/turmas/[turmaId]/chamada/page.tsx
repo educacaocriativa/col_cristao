@@ -39,6 +39,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   const [notes, setNotes]             = useState<Record<string, string>>({});
   const [saving, setSaving]           = useState(false);
   const [saved, setSaved]             = useState(false);
+  const [dirty, setDirty]             = useState(false); // marcações ainda não salvas
   const [filterStatus, setFilterStatus]   = useState<AttendanceStatus | "all">("all");
   const [showDiaryPrompt, setShowDiaryPrompt] = useState(false);
   const [deleting, setDeleting]       = useState(false);
@@ -80,6 +81,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
     setRecords(init);
     setNotes(initNotes);
     setSaved(false);
+    setDirty(false);
   }
 
   const students = useMemo(() => chamada?.records ?? [], [chamada]);
@@ -101,8 +103,10 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
     [students, records, filterStatus]);
 
   function setStatus(studentId: string, status: AttendanceStatus) {
+    if ((records[studentId] || "presente") === status) return;
     setRecords((prev) => ({ ...prev, [studentId]: status }));
     setSaved(false);
+    setDirty(true);
   }
 
   function markAll(status: AttendanceStatus) {
@@ -110,6 +114,16 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
     students.forEach((s) => { next[s.student_id] = status; });
     setRecords(next);
     setSaved(false);
+    if (students.some((s) => (records[s.student_id] || "presente") !== status)) setDirty(true);
+  }
+
+  /** Trocar de dia ou de disciplina descarta o que não foi salvo: confirma antes. */
+  function leaveList(): boolean {
+    if (dirty && !confirm("Há marcações não salvas nesta chamada. Se continuar, elas serão perdidas.\n\nContinuar sem salvar?")) return false;
+    setDirty(false);
+    setSaved(false);
+    setShowDiaryPrompt(false); // o convite para o diário era da aula anterior
+    return true;
   }
 
   async function handleSave() {
@@ -127,6 +141,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
       };
       await turmasApi.saveChamada(turmaId, payload);
       setSaved(true);
+      setDirty(false);
       setSavedKey(key);
       setShowDiaryPrompt(true);
       setTimeout(() => setSaved(false), 4000);
@@ -188,7 +203,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
             disabled={saving || deleting}
             onChange={(e) => {
               if (e.target.value > today) { notify("Não é possível lançar chamada em data futura."); return; }
-              setDate(e.target.value); setSaved(false);
+              if (leaveList()) setDate(e.target.value);
             }}
             className="px-4 py-2 rounded-xl text-sm text-white outline-none"
             style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)" }}
@@ -202,7 +217,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
           {turma.subjects.map((sub) => (
             <button key={sub.subject_id}
               disabled={saving || deleting}
-              onClick={() => { setSubjectId(sub.subject_id); setSaved(false); }}
+              onClick={() => { if (sub.subject_id !== subjectId && leaveList()) setSubjectId(sub.subject_id); }}
               className="px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all duration-150 shrink-0"
               style={{
                 background: subjectId === sub.subject_id ? `${sub.color}25` : "rgba(255,255,255,0.05)",
@@ -297,7 +312,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
                       type="text"
                       placeholder="Observação (opcional)…"
                       value={notes[st.student_id] ?? ""}
-                      onChange={(e) => { setNotes((prev) => ({ ...prev, [st.student_id]: e.target.value })); setSaved(false); }}
+                      onChange={(e) => { setNotes((prev) => ({ ...prev, [st.student_id]: e.target.value })); setSaved(false); setDirty(true); }}
                       className="w-full px-3 py-2 rounded-lg text-xs text-white placeholder-white/30 outline-none"
                       style={{ background: "rgba(255,255,255,0.06)", border: `1px solid ${cfg.color}25` }}
                     />

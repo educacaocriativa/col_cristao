@@ -24,7 +24,10 @@ router.get('/', async (req: AuthRequest, res) => {
 
     const result = await query(
       `SELECT sub.id, sub.name, sub.code, sub.color, sub.icon, sub.active, sub.created_at,
-              s.name AS school_name, sub.school_id
+              s.name AS school_name, sub.school_id,
+              -- Turmas ativas que usam a disciplina: aviso antes de desativar
+              ARRAY(SELECT DISTINCT c.full_name::text FROM class_subjects cs JOIN classes c ON c.id = cs.class_id AND c.active = true
+                    WHERE cs.subject_id = sub.id ORDER BY 1) AS used_in
        FROM subjects sub
        JOIN schools s ON s.id = sub.school_id
        WHERE ${where.length ? where.join(' AND ') : 'TRUE'}
