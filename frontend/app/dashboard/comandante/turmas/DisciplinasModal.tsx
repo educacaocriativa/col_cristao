@@ -52,7 +52,7 @@ export default function DisciplinasModal({ turma, onClose, onChanged }: {
       const msg = next
         ? `Trocar o professor de ${s.name}?\n\nSai: ${s.teacher_name}\nEntra: ${next}`
         : `Deixar ${s.name} sem professor?\n\nSai: ${s.teacher_name}`;
-      if (!confirm(`${msg}\n\nNotas, chamadas e diário já lançados ficam guardados. ${next ? `As expedições e trilhas desta disciplina passam para ${next}.` : "Enquanto não houver professor, só a direção altera as expedições e trilhas."}`)) return;
+      if (!confirm(`${msg}\n\nNotas, chamadas e diário já lançados ficam guardados. ${next ? `As expedições, as trilhas e os materiais da disciplina nesta turma passam para ${next}.` : "Enquanto não houver professor, só a direção altera as expedições, trilhas e materiais da turma."}`)) return;
     }
     run(() => turmasApi.setDisciplinaProfessor(turma.id, s.subject_id, teacherId || null), "Erro ao definir o professor.");
   }

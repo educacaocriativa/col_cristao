@@ -592,6 +592,20 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
     const cleanQuestions = locked ? null : parseQuestions(req.body.questions);
 
     const changedTarget = act.classId !== current.class_id || act.subjectId !== current.subject_id;
+    if (changedTarget) {
+      // Nota e etapa ficariam na turma antiga, com a expedição na nova
+      const links = await query(
+        `SELECT EXISTS (SELECT 1 FROM grade_items WHERE activity_id = $1) AS graded,
+                EXISTS (SELECT 1 FROM trail_steps WHERE activity_id = $1) AS in_trail`,
+        [current.id]
+      );
+      const { graded, in_trail } = links.rows[0];
+      if (graded || in_trail) {
+        throw new HttpError(409, 'Não dá para trocar a turma ou a disciplina: esta expedição '
+          + (graded ? 'vale nota em uma avaliação do boletim. Remova a avaliação em Notas primeiro.'
+            : 'faz parte de uma trilha. Tire a etapa da trilha primeiro.'));
+      }
+    }
     const classSchoolId = locked || !changedTarget
       ? current.school_id
       : await checkClassSubject(user, act.classId, act.subjectId);

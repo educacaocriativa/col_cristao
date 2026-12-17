@@ -103,7 +103,8 @@ router.get('/', authorize('admin', 'pedagogico', 'super_admin'), async (req: Aut
                      AND LOWER(pu.email) = LOWER(TRIM(sp.mother_email))) AS mother_has_access,
               EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL
                      AND LOWER(pu.email) = LOWER(TRIM(sp.father_email))) AS father_has_access,
-              string_agg(DISTINCT c.full_name, ', ') AS classes
+              string_agg(DISTINCT c.full_name, ', ') AS classes,
+              COALESCE(array_agg(DISTINCT c.id) FILTER (WHERE c.id IS NOT NULL), '{}') AS class_ids
        FROM users u
        LEFT JOIN student_profiles sp ON sp.user_id = u.id
        ${classJoin}

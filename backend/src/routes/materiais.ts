@@ -5,7 +5,7 @@ import fs from 'fs';
 import { randomUUID } from 'crypto';
 import { query } from '../config/database';
 import { authenticate, authenticateFile, authorize, AuthRequest } from '../middleware/auth';
-import { canAccessClass, currentClassesSql } from '../utils/access';
+import { canAccessClass, currentClassesSql, teachesRowSql } from '../utils/access';
 import { parseVimeo, vimeoCanonicalUrl, vimeoHashFromUrl } from '../utils/vimeo';
 
 const router = Router();
@@ -134,10 +134,12 @@ async function assertClassForSubject(user: User, classId: string | null, subject
   }
 }
 
-const SELECT_MATERIAL = `
+/** `user` é o parâmetro com o id de quem consulta. */
+const selectMaterial = (user: string) => `
   SELECT m.id, m.title, m.description, m.material_type,
          m.vimeo_id, m.vimeo_url, m.file_url, (m.s3_key IS NOT NULL) AS has_file, m.file_size_bytes,
-         m.bimester, m.published, m.created_at, m.creator_id, m.school_id,
+         m.bimester, m.published, m.created_at, m.creator_id, m.school_id, m.class_id,
+         u.role AS creator_role, ${teachesRowSql('m', user)} AS teaches,
          sub.id AS subject_id, sub.name AS subject_name, sub.color AS subject_color, sub.icon AS subject_icon,
          c.full_name AS class_name, u.name AS creator_name
   FROM materials m
@@ -145,7 +147,19 @@ const SELECT_MATERIAL = `
   LEFT JOIN classes c ON c.id = m.class_id
   JOIN users u ON u.id = m.creator_id`;
 
-function canDelete(user: User, m: { creator_id: string; school_id: string }) {
+type MaterialOwner = {
+  creator_id: string; school_id: string; class_id: string | null;
+  /** O professor leciona hoje a disciplina na turma do material? */ teaches: boolean;
+  creator_role: string;
+};
+/**
+ * Material de uma turma acompanha a disciplina: quem a leciona hoje remove o que os
+ * professores colocaram. O geral da disciplina (sem turma) continua com quem criou.
+ */
+function canDelete(user: User, m: MaterialOwner) {
+  if (user.role === 'professor' && m.class_id) {
+    return m.teaches && (m.creator_id === user.id || m.creator_role === 'professor');
+  }
   return m.creator_id === user.id
     || user.role === 'super_admin'
     || (user.role === 'admin' && m.school_id === user.schoolId);
@@ -178,7 +192,8 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const user = req.user!;
     const { subject_id, class_id, bimester, material_type } = req.query;
     const params: unknown[] = [];
-    let sql = `${SELECT_MATERIAL} WHERE ${visibility(user, params)}`;
+    params.push(user.id);
+    let sql = `${selectMaterial('$1')} WHERE ${visibility(user, params)}`;
     if (subject_id) { params.push(subject_id); sql += ` AND m.subject_id = $${params.length}`; }
     if (class_id) { params.push(class_id); sql += ` AND m.class_id = $${params.length}`; }
     if (bimester) { params.push(Number(bimester)); sql += ` AND m.bimester = $${params.length}`; }
@@ -186,7 +201,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     sql += ' ORDER BY sub.name, m.bimester NULLS LAST, m.created_at DESC';
 
     const result = await query(sql, params);
-    res.json(result.rows.map(({ vimeo_url, ...m }) => ({ ...m, vimeo_hash: vimeoHashFromUrl(vimeo_url), can_delete: canDelete(user, m) })));
+    res.json(result.rows.map(({ vimeo_url, creator_role, teaches, ...m }) => ({ ...m, vimeo_hash: vimeoHashFromUrl(vimeo_url), can_delete: canDelete(user, { ...m, creator_role, teaches } as unknown as MaterialOwner) })));
   } catch (err) {
     sendError(res, err, 'Erro ao listar materiais.', 'GET /materiais:');
   }
@@ -291,10 +306,15 @@ router.get('/:id/file', authenticateFile, async (req: AuthRequest, res) => {
 router.delete('/:id', authenticate, authorize('professor', 'admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
-    const r = await query(`SELECT id, creator_id, school_id, s3_key FROM materials WHERE id = $1`, [req.params.id]);
+    const r = await query(
+      `SELECT m.id, m.creator_id, m.school_id, m.class_id, m.s3_key, u.role AS creator_role, ${teachesRowSql('m', '$2')} AS teaches
+       FROM materials m JOIN users u ON u.id = m.creator_id WHERE m.id = $1`,
+      [req.params.id, user.id]
+    );
     const m = r.rows[0];
     if (!m || (!canDelete(user, m) && user.role !== 'professor')) throw new HttpError(404, 'Material não encontrado.');
-    if (!canDelete(user, m)) throw new HttpError(403, 'Só quem criou o material pode removê-lo.');
+    if (!canDelete(user, m)) throw new HttpError(403, m.class_id
+      ? 'Você só pode remover materiais de professores, nas disciplinas que leciona.' : 'Só quem criou o material pode removê-lo.');
     await query(`DELETE FROM materials WHERE id = $1`, [m.id]);
     removeFile(m.s3_key);
     res.json({ message: 'Material removido.' });

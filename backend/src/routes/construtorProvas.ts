@@ -4,6 +4,7 @@ import zlib from 'zlib';
 import { z } from 'zod';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
+import { teacherClassesSql } from '../utils/access';
 import { MAX_QUESTIONS, QUESTION_KINDS, cleanQuestion, questionProblem, questionSchema } from '../utils/examQuestions';
 import { DIFFICULTIES, generateExamQuestions } from '../utils/examGenerator';
 import { importExamQuestions, type ImportFile } from '../utils/examImport';
@@ -69,11 +70,6 @@ const saveSchema = headerSchema.extend({
 });
 
 // ── Escopo ───────────────────────────────────────────────────
-/** Turmas do professor (regente ou de alguma disciplina). */
-const TEACHER_CLASSES = (p: string) => `(
-  SELECT class_id FROM class_teachers WHERE teacher_id = ${p}
-  UNION SELECT class_id FROM class_subjects WHERE teacher_id = ${p})`;
-
 /** Provas (alias e) que o usuário vê. */
 function examScope(user: User, params: unknown[]): string {
   if (user.role === 'super_admin') return 'TRUE';
@@ -135,7 +131,7 @@ async function checkHeader(
   if (!h.class_id) return;
   const params: unknown[] = [h.class_id, schoolId];
   let extra = '';
-  if (user.role === 'professor' && current?.class_id !== h.class_id) { params.push(user.id); extra = ` AND c.id IN ${TEACHER_CLASSES('$3')}`; }
+  if (user.role === 'professor' && current?.class_id !== h.class_id) { params.push(user.id); extra = ` AND c.id IN ${teacherClassesSql('$3')}`; }
   const c = await query(`SELECT c.grade_level_id FROM classes c WHERE c.id = $1 AND c.school_id = $2${extra}`, params);
   if (!c.rows[0]) throw new HttpError(400, user.role === 'professor' ? 'Escolha uma das suas turmas.' : 'Turma não encontrada nesta unidade.');
   if (c.rows[0].grade_level_id !== h.grade_level_id) throw new HttpError(400, 'A turma escolhida é de outro ano ou série.');
@@ -207,7 +203,7 @@ router.get('/opcoes', route(async (req, res) => {
       ORDER BY order_index, name`, [schoolId]);
   const params: unknown[] = [schoolId];
   let extra = '';
-  if (user.role === 'professor') { params.push(user.id); extra = ` AND c.id IN ${TEACHER_CLASSES('$2')}`; }
+  if (user.role === 'professor') { params.push(user.id); extra = ` AND c.id IN ${teacherClassesSql('$2')}`; }
   const classes = await query(
     `SELECT c.id, COALESCE(c.full_name, c.name) AS name, c.grade_level_id
        FROM classes c WHERE c.school_id = $1 AND c.active IS NOT FALSE${extra}
@@ -435,7 +431,7 @@ function studentScope(user: User, params: unknown[]): string {
     return `u.school_id = $${params.length}`;
   }
   params.push(user.id);
-  return `u.id IN (SELECT cs.student_id FROM class_students cs WHERE cs.active = true AND cs.class_id IN ${TEACHER_CLASSES(`$${params.length}`)})`;
+  return `u.id IN (SELECT cs.student_id FROM class_students cs WHERE cs.active = true AND cs.class_id IN ${teacherClassesSql(`$${params.length}`)})`;
 }
 
 /** Alunos com PEI que podem receber versão adaptada desta prova. */
@@ -769,7 +765,7 @@ router.post('/:id/duplicar', route(async (req, res) => {
   // A turma só vai junto se o professor também der aula nela.
   let classId: string | null = exam.class_id;
   if (classId && user.role === 'professor') {
-    const c = await query(`SELECT 1 WHERE $1::uuid IN ${TEACHER_CLASSES('$2')}`, [classId, user.id]);
+    const c = await query(`SELECT 1 WHERE $1::uuid IN ${teacherClassesSql('$2')}`, [classId, user.id]);
     if (!c.rows.length) classId = null;
   }
   const title = `${exam.title} (cópia)`.slice(0, 200);

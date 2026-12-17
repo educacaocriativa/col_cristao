@@ -33,7 +33,7 @@ const SCORE = 'COALESCE(g.final_score, g.score)';
 async function scope(req: AuthRequest) {
   const user = req.user!;
   const params: unknown[] = [];
-  const classWhere: string[] = ['c.active = true'];
+  const classWhere: string[] = [];
 
   let schoolId: string | null = user.schoolId ?? null;
   if (user.role === 'super_admin') {
@@ -53,9 +53,12 @@ async function scope(req: AuthRequest) {
 
   const { years, current } = schoolId ? await schoolYears(schoolId) : { years: [], current: null };
   let year: number | null = null;
+  let onlyActive = true;
   if (!classId) { // a turma já é de um ano só
     const asked = Number(req.query.year);
-    year = years.includes(asked) ? asked : current;
+    year = years.includes(asked) ? asked : current ?? years[0] ?? null;
+    // Ano que já passou: entram também as turmas desativadas no fim dele
+    if (year !== null && (current === null || year < current)) onlyActive = false;
     if (year !== null) {
       params.push(year);
       classWhere.push(`c.academic_year_id IN (SELECT id FROM academic_years WHERE year = $${params.length})`);
@@ -63,6 +66,8 @@ async function scope(req: AuthRequest) {
       classWhere.push(inDefaultYearSql('c'));
     }
   }
+
+  if (onlyActive) classWhere.push('c.active = true');
 
   // Parâmetros sem o bimestre (para consultas de frequência, que não filtram por bimestre)
   const baseParams = [...params];

@@ -123,7 +123,7 @@ export default function MateriaisPage() {
             {isVideo && m.vimeo_id && <span className="font-mono">vimeo/{m.vimeo_id}{m.vimeo_hash ? " · não listado" : ""}</span>}
             {!isVideo && (m.has_file ? <span>PDF enviado{size ? ` · ${size}` : ""}</span> : <span>Link externo</span>)}
             {m.bimester && <span>· {m.bimester}º Bim.</span>}
-            {!m.can_delete && <span>· por {m.creator_name}</span>}
+            {m.creator_name && <span>· por {m.creator_name}</span>}
           </div>
         </div>
         <button onClick={() => setViewing(m)}

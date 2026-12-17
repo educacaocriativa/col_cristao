@@ -22,6 +22,15 @@ export async function parentChildIds(parentEmail: string | null | undefined, sch
   return r.rows.map((row) => row.user_id as string);
 }
 
+/**
+ * Subconsulta SQL: turmas ativas em que o professor dá aula. Desativada a turma, ele
+ * deixa de ver os dados dos alunos dela (notas, PEI).
+ */
+export const teacherClassesSql = (teacher: string) => `(
+  SELECT tc.id FROM classes tc WHERE tc.active = true AND tc.id IN (
+    SELECT class_id FROM class_teachers WHERE teacher_id = ${teacher}
+    UNION SELECT class_id FROM class_subjects WHERE teacher_id = ${teacher}))`;
+
 /** Quem pode ver os dados (notas, frequência, expedições) deste aluno? */
 export async function canViewStudent(user: User, studentId: string): Promise<boolean> {
   switch (user.role) {
@@ -40,10 +49,7 @@ export async function canViewStudent(user: User, studentId: string): Promise<boo
       // Alunos (ativos) das turmas em que o professor dá aula
       const r = await query(
         `SELECT 1 FROM class_students cs
-         WHERE cs.student_id = $1 AND cs.active = true
-           AND cs.class_id IN (
-             SELECT class_id FROM class_teachers WHERE teacher_id = $2
-             UNION SELECT class_id FROM class_subjects WHERE teacher_id = $2)
+         WHERE cs.student_id = $1 AND cs.active = true AND cs.class_id IN ${teacherClassesSql('$2')}
          LIMIT 1`,
         [studentId, user.id]
       );

@@ -15,13 +15,22 @@ const defaultYearSql = (school: string) =>
 export const inDefaultYearSql = (c: string) =>
   `(SELECT cy.year FROM academic_years cy WHERE cy.id = ${c}.academic_year_id) = ${defaultYearSql(`${c}.school_id`)}`;
 
-/** Anos com turmas ativas na unidade (do mais recente para o mais antigo) e o ano padrão. */
+/**
+ * Anos que a unidade pode consultar (do mais recente para o mais antigo) e o ano padrão.
+ * Ano anterior ao padrão continua na lista depois que as turmas dele são desativadas,
+ * se houver notas ou chamadas.
+ */
 export async function schoolYears(schoolId: string): Promise<{ years: number[]; current: number | null }> {
   const r = await query(
-    `SELECT DISTINCT ay.year, ${defaultYearSql('$1')} AS current
+    `SELECT ay.year, bool_or(c.active) AS has_active, ${defaultYearSql('$1')} AS current
      FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id
-     WHERE c.school_id = $1 AND c.active = true ORDER BY ay.year DESC`,
+     WHERE c.school_id = $1
+       AND (c.active = true OR EXISTS (SELECT 1 FROM grades g WHERE g.class_id = c.id)
+            OR EXISTS (SELECT 1 FROM attendance a WHERE a.class_id = c.id))
+     GROUP BY ay.year ORDER BY ay.year DESC`,
     [schoolId]
   );
-  return { years: r.rows.map((x) => Number(x.year)), current: r.rows[0] ? Number(r.rows[0].current) : null };
+  const current = r.rows[0]?.current != null ? Number(r.rows[0].current) : null;
+  const years = r.rows.filter((x) => x.has_active || current === null || Number(x.year) < current).map((x) => Number(x.year));
+  return { years, current };
 }

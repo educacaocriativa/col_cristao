@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
+import { teacherClassesSql } from '../utils/access';
 import {
   cleanContent, followupSchema, normalizeConditions, peiSaveSchema, peiStatus,
   perfisDoAluno, zodMessage, type Condition, type PeiContent,
@@ -10,7 +11,7 @@ import {
 // Quem vê e edita (decidido pelo servidor, igual ao SuperPro):
 //   - super admin: todos os alunos;
 //   - direção (admin) e pedagógico: os alunos da própria unidade;
-//   - professor: só os alunos das turmas em que dá aula;
+//   - professor: só os alunos das turmas ativas em que dá aula;
 //   - aluno e responsável: nada.
 // Apagar um PEI: só direção e super admin.
 
@@ -30,9 +31,7 @@ function scopeSql(user: User, params: unknown[]): string {
   const p = `$${params.length}`;
   return `u.id IN (
     SELECT cs.student_id FROM class_students cs
-     WHERE cs.active = true AND cs.class_id IN (
-       SELECT class_id FROM class_teachers WHERE teacher_id = ${p}
-       UNION SELECT class_id FROM class_subjects WHERE teacher_id = ${p}))`;
+     WHERE cs.active = true AND cs.class_id IN ${teacherClassesSql(p)})`;
 }
 
 /** Turmas ativas do aluno, separadas por vírgula. */
