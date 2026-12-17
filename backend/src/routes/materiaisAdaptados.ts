@@ -1,13 +1,13 @@
 import { originalName as uploadOriginalName } from '../utils/uploadNames';
 import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
-import path from 'path';
 import fs from 'fs';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { ADAPTED_GRADES, ADAPTED_PROFILE_IDS } from '../utils/adaptedProfiles';
+import { openUpload, removeUpload, sendUpload, storeBuffer, storeUpload, uploadDir } from '../utils/storage';
 
 // Biblioteca de Materiais Adaptados: coleção → livro → lição → um PDF por tipo
 // de adaptação (TEA, TDAH, dislexia...).
@@ -92,16 +92,16 @@ const grantsSchema = z.object({
   school_ids: z.array(z.uuid({ error: 'Unidade inválida.' }), { error: 'Escolha as unidades.' }).max(1000),
 });
 
-// ── Arquivos (disco local, leitura sempre pela API) ──────────
-const ROOT = path.resolve(process.env.UPLOADS_DIR || './uploads', 'adapted-materials');
-const COVERS = path.join(ROOT, 'covers');
-fs.mkdirSync(COVERS, { recursive: true });
+// ── Arquivos (utils/storage, leitura sempre pela API) ────────
+const PDFS = 'adapted-materials';
+const COVERS = 'adapted-materials/covers';
+const PDF_DIR = uploadDir(PDFS);
 const MAX_PDF_MB = Number(process.env.MAX_ADAPTED_MB || 300);
 const MAX_COVER_MB = 5;
 
 const pdfUpload = multer({
   storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, ROOT),
+    destination: (_req, _file, cb) => cb(null, PDF_DIR),
     filename: (_req, _file, cb) => cb(null, `${randomUUID()}.pdf`),
   }),
   limits: { fileSize: MAX_PDF_MB * 1024 * 1024, files: 1, fields: 20 },
@@ -131,13 +131,6 @@ function single(up: multer.Multer, tooLarge: string) {
 const onePdf = single(pdfUpload, `O PDF passa do limite de ${MAX_PDF_MB} MB. Envie um arquivo menor.`);
 const oneCover = single(coverUpload, `A foto passa do limite de ${MAX_COVER_MB} MB. Envie uma imagem menor.`);
 
-function removeFile(dir: string, name: string | null | undefined): void {
-  if (!name) return;
-  fs.unlink(path.join(dir, path.basename(name)), (err) => {
-    if (err && err.code !== 'ENOENT') console.error('Materiais adaptados: falha ao apagar arquivo:', err.message);
-  });
-}
-
 async function assertPdf(file: Express.Multer.File | undefined): Promise<void> {
   if (!file) throw new HttpError(400, 'Envie o PDF da lição adaptada.');
   const fd = await fs.promises.open(file.path, 'r');
@@ -159,17 +152,6 @@ function sniffCover(b: Buffer): { type: string; ext: string } | null {
   if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { type: 'image/png', ext: 'png' };
   if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return { type: 'image/webp', ext: 'webp' };
   return null;
-}
-
-/** Envia o arquivo; se a leitura falhar no meio, encerra a conexão sem derrubar o servidor. */
-function streamFile(res: Response, filePath: string): void {
-  const stream = fs.createReadStream(filePath);
-  stream.on('error', (err) => {
-    console.error('Materiais adaptados: leitura de arquivo:', err.message);
-    res.destroy();
-  });
-  res.on('close', () => stream.destroy());
-  stream.pipe(res);
 }
 
 // ── Visibilidade ─────────────────────────────────────────────
@@ -233,7 +215,7 @@ router.patch('/colecoes/:id', staff, route(async (req, res) => {
   res.json(r.rows[0]);
 }));
 
-/** Grava a capa nova (ou null) e devolve a antiga, para apagar do disco depois. */
+/** Grava a capa nova (ou null) e devolve a antiga, para apagar o arquivo depois. */
 async function swapCover(id: unknown, file: string | null, type: string | null): Promise<string | null> {
   return withTransaction(async (client) => {
     const old = await client.query('SELECT cover_file FROM adapted_collections WHERE id = $1 FOR UPDATE', [id]);
@@ -247,20 +229,20 @@ router.put('/colecoes/:id/capa', staff, oneCover, route(async (req, res) => {
   const kind = req.file ? sniffCover(req.file.buffer) : null;
   if (!req.file || !kind) throw new HttpError(415, 'Envie a foto em JPG, PNG ou WebP.');
   const name = `${randomUUID()}.${kind.ext}`;
-  await fs.promises.writeFile(path.join(COVERS, name), req.file.buffer);
+  await storeBuffer(COVERS, name, req.file.buffer, kind.type);
   let old: string | null;
   try {
     old = await swapCover(req.params.id, name, kind.type);
   } catch (err) {
-    removeFile(COVERS, name);
+    await removeUpload(COVERS, name);
     throw err;
   }
-  removeFile(COVERS, old);
+  await removeUpload(COVERS, old);
   res.json({ cover: name });
 }));
 
 router.delete('/colecoes/:id/capa', staff, route(async (req, res) => {
-  removeFile(COVERS, await swapCover(req.params.id, null, null));
+  await removeUpload(COVERS, await swapCover(req.params.id, null, null));
   res.json({ cover: null });
 }));
 
@@ -270,13 +252,13 @@ router.get('/colecoes/:id/capa', route(async (req, res) => {
   const r = await query(
     `SELECT c.cover_file, c.cover_type FROM adapted_collections c WHERE c.id = $1 AND ${scope}`, params);
   const c = r.rows[0];
-  const file = c?.cover_file ? path.join(COVERS, path.basename(c.cover_file)) : null;
-  if (!file || !fs.existsSync(file)) throw new HttpError(404, 'Foto não encontrada.');
+  const file = c?.cover_file ? await openUpload(COVERS, c.cover_file) : null;
+  if (!file) throw new HttpError(404, 'Foto não encontrada.');
   res.setHeader('Content-Type', c.cover_type);
   // O nome do arquivo muda a cada troca (?v=), então a foto pode ficar no cache.
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  streamFile(res, file);
+  await sendUpload(res, file);
 }));
 
 // ── Acessos: unidades que veem a coleção ─────────────────────
@@ -340,6 +322,7 @@ router.post('/', staff, onePdf, route(async (req, res) => {
   try {
     const v = parse(uploadSchema, req.body);
     await assertPdf(file);
+    await storeUpload(PDFS, file!);
     const saved = await withTransaction(async (client) => {
       const c = await client.query('SELECT active FROM adapted_collections WHERE id = $1', [v.collection_id]);
       if (!c.rows[0]) throw new HttpError(404, 'Coleção não encontrada.');
@@ -361,7 +344,7 @@ router.post('/', staff, onePdf, route(async (req, res) => {
     });
     res.status(201).json(saved);
   } catch (err) {
-    removeFile(ROOT, file?.filename);
+    await removeUpload(PDFS, file?.filename);
     throw err;
   }
 }));
@@ -378,6 +361,7 @@ router.put('/:id/arquivo', staff, onePdf, route(async (req, res) => {
   let old: string;
   try {
     await assertPdf(file);
+    await storeUpload(PDFS, file!);
     old = await withTransaction(async (client) => {
       const cur = await client.query('SELECT file_name FROM adapted_materials WHERE id = $1 FOR UPDATE', [req.params.id]);
       if (!cur.rows[0]) throw new HttpError(404, 'Material não encontrado.');
@@ -386,10 +370,10 @@ router.put('/:id/arquivo', staff, onePdf, route(async (req, res) => {
       return cur.rows[0].file_name as string;
     });
   } catch (err) {
-    removeFile(ROOT, file?.filename);
+    await removeUpload(PDFS, file?.filename);
     throw err;
   }
-  removeFile(ROOT, old);
+  await removeUpload(PDFS, old);
   res.json({ id: req.params.id, filename: originalName(file!), size_bytes: file!.size });
 }));
 
@@ -405,14 +389,13 @@ router.get('/:id/arquivo', route(async (req, res) => {
       WHERE m.id = $1 AND ${scope}`, params);
   const m = r.rows[0];
   if (!m || (!m.active && req.user!.role !== 'super_admin')) throw new HttpError(404, 'Material não encontrado.');
-  const file = path.join(ROOT, path.basename(m.file_name));
-  if (!fs.existsSync(file)) throw new HttpError(404, 'O arquivo deste material não foi encontrado.');
+  const file = await openUpload(PDFS, m.file_name);
+  if (!file) throw new HttpError(404, 'O arquivo deste material não foi encontrado.');
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Length', fs.statSync(file).size);
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(m.original_name)}`);
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  streamFile(res, file);
+  await sendUpload(res, file);
 }));
 
 router.delete('/:id', staff, route(async (req, res) => {
@@ -433,7 +416,7 @@ router.delete('/:id', staff, route(async (req, res) => {
       `DELETE FROM adapted_books b WHERE b.id = $1 AND NOT EXISTS (SELECT 1 FROM adapted_lessons l WHERE l.book_id = b.id)`, [book_id]);
     return d.rows[0].file_name as string;
   });
-  removeFile(ROOT, file);
+  await removeUpload(PDFS, file);
   res.json({ message: 'PDF excluído.' });
 }));
 
