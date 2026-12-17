@@ -1,19 +1,18 @@
 import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
-import fs from 'fs';
 import { randomUUID } from 'crypto';
 import { query, withTransaction } from '../config/database';
 // authenticateFile: auth para download de arquivo, aceita token via header
 // Authorization OU via ?token= (necessário para abrir PDF em nova aba).
 import { authenticate, authenticateFile, authorize, AuthRequest } from '../middleware/auth';
+import { openUpload, removeUpload, sendUpload, storeUpload, uploadDir } from '../utils/storage';
 
 const router = Router();
 const BOOK_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ── Storage ──────────────────────────────────────────────────────
-const UPLOAD_DIR = path.resolve(process.env.UPLOADS_DIR || './uploads', 'books');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+const UPLOAD_DIR = uploadDir('books');
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
@@ -119,7 +118,6 @@ async function createBookItem(req: AuthRequest, collectionId: string | null, fil
   if (!collectionId && !forAluno && !forProfessor) missing.push('alvo (aluno e/ou professor)');
 
   if (missing.length > 0) {
-    fs.unlink(file.path, () => {});
     const err = new Error(`Campos obrigatórios: ${missing.join(', ')}.`);
     (err as any).status = 400;
     throw err;
@@ -131,12 +129,14 @@ async function createBookItem(req: AuthRequest, collectionId: string | null, fil
     [[...new Set(schoolIds)], [...new Set(gradeIds)]]
   );
   if (badId || known!.rows[0].schools !== new Set(schoolIds).size || known!.rows[0].grades !== new Set(gradeIds).size) {
-    fs.unlink(file.path, () => {});
     const noBook = collectionId !== null && !BOOK_UUID_RE.test(collectionId);
     const err = new Error(noBook ? 'Livro não encontrado.' : 'Unidade ou ano escolar inválido. Recarregue a página e escolha de novo.');
     (err as any).status = noBook ? 404 : 400;
     throw err;
   }
+
+  // Se algo falhar daqui em diante, a rota apaga o arquivo.
+  await storeUpload('books', file);
 
   // Tudo ou nada: se algo falhar, não fica livro sem arquivo nem vínculo pela metade.
   const bookId = await withTransaction(async (db) => {
@@ -164,7 +164,6 @@ async function createBookItem(req: AuthRequest, collectionId: string | null, fil
     [finalCollectionId]
   );
   if (collectionRes.rows.length === 0) {
-    fs.unlink(file.path, () => {});
     const err = new Error('Livro não encontrado.');
     (err as any).status = 404;
     throw err;
@@ -178,7 +177,7 @@ async function createBookItem(req: AuthRequest, collectionId: string | null, fil
       finalCollectionId,
       (typeof item_name === 'string' && item_name.trim()) ? item_name.trim() : collection.name,
       collection.subject,
-      path.basename(file.path),
+      file.filename,
       file.size,
       file.mimetype,
       collection.for_aluno,
@@ -220,7 +219,7 @@ router.post(
       res.status(201).json(full);
     } catch (err: any) {
       console.error('POST /books:', err);
-      if (req.file) fs.unlink(req.file.path, () => {});
+      await removeUpload('books', req.file?.filename);
       res.status(err.status || 500).json({ message: err.status ? err.message : 'Erro ao cadastrar livro.' });
     }
   }
@@ -273,7 +272,7 @@ router.post(
       res.status(201).json(full);
     } catch (err: any) {
       console.error('POST /books/collections/:id/items:', err);
-      if (req.file) fs.unlink(req.file.path, () => {});
+      await removeUpload('books', req.file?.filename);
       res.status(err.status || 500).json({ message: err.status ? err.message : 'Erro ao adicionar PDF ao livro.' });
     }
   }
@@ -502,9 +501,9 @@ router.get('/:id/file', authenticateFile, async (req: AuthRequest, res: Response
     if (result.rows.length === 0) {
       return res.status(404).json({ message: 'Livro não encontrado.' });
     }
-    const { file_path, mime_type, name } = result.rows[0];
-    const filePath = path.join(UPLOAD_DIR, file_path);
-    if (!fs.existsSync(filePath)) {
+    const { file_path, mime_type } = result.rows[0];
+    const file = await openUpload('books', file_path);
+    if (!file) {
       return res.status(404).json({ message: 'Arquivo do livro não encontrado.' });
     }
     res.setHeader('Content-Type', mime_type || 'application/pdf');
@@ -514,7 +513,7 @@ router.get('/:id/file', authenticateFile, async (req: AuthRequest, res: Response
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Download-Options', 'noopen');
-    fs.createReadStream(filePath).pipe(res);
+    await sendUpload(res, file);
   } catch (err) {
     console.error('GET /books/:id/file:', err);
     res.status(500).json({ message: 'Erro ao carregar arquivo.' });

@@ -6,7 +6,24 @@ dotenv.config();
 
 const hash = (p: string) => bcrypt.hash(p, 10);
 
+/**
+ * O seed APAGA o banco inteiro e coloca dados de demonstração. Fora da máquina
+ * de desenvolvimento, só roda se a pessoa digitar o nome do banco a ser apagado.
+ */
+function assertCanWipe() {
+  const dbName = process.env.DB_NAME || 'colegio_cristao';
+  const isLocalDev = process.env.NODE_ENV !== 'production'
+    && ['localhost', '127.0.0.1'].includes(process.env.DB_HOST || 'localhost');
+  if (isLocalDev || process.argv.includes(`--apagar-banco=${dbName}`)) return;
+  throw new Error(
+    `Seed bloqueado: ele APAGA todos os dados do banco "${dbName}".\n` +
+    'Para criar o primeiro acesso, use: npm run admin:create:prod\n' +
+    `Se quer mesmo apagar tudo, rode com --apagar-banco=${dbName}`
+  );
+}
+
 async function seed() {
+  assertCanWipe();
   console.log('🚀 Iniciando seed completo do Colégio Cristão...\n');
 
   try {
@@ -907,4 +924,4 @@ async function seed() {
   }
 }
 
-seed().catch(err => { console.error(err); process.exit(1); });
+seed().catch(err => { console.error(err instanceof Error ? err.message : err); process.exit(1); });

@@ -2,15 +2,14 @@ import { attachmentHeader, originalName } from '../utils/uploadNames';
 import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
-import fs from 'fs';
 import { randomUUID } from 'crypto';
 import { query } from '../config/database';
 import { authenticate, authenticateFile, authorize, AuthRequest } from '../middleware/auth';
+import { openUpload, removeUpload, sendUpload, storeUpload, uploadDir } from '../utils/storage';
 
 const router = Router();
 
-const UPLOAD_DIR = path.resolve(process.env.UPLOADS_DIR || './uploads', 'provas');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+const UPLOAD_DIR = uploadDir('provas');
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
@@ -84,11 +83,12 @@ router.post(
       const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
 
       if (!name || !file) {
-        if (file) fs.unlink(file.path, () => {});
+        await removeUpload('provas', file?.filename);
         res.status(400).json({ message: 'Campos obrigatorios: nome do arquivo e PDF.' });
         return;
       }
 
+      await storeUpload('provas', file);
       const result = await query(
         `INSERT INTO exam_pdfs (name, original_filename, file_path, file_size, mime_type, created_by)
          VALUES ($1,$2,$3,$4,$5,$6)
@@ -96,7 +96,7 @@ router.post(
         [
           name,
           originalName(file, 'prova.pdf'),
-          path.basename(file.path),
+          file.filename,
           file.size,
           file.mimetype,
           req.user?.id ?? null,
@@ -106,7 +106,7 @@ router.post(
       res.status(201).json(result.rows[0]);
     } catch (err) {
       console.error('POST /provas:', err);
-      if (req.file) fs.unlink(req.file.path, () => {});
+      await removeUpload('provas', req.file?.filename);
       res.status(500).json({ message: 'Erro ao adicionar prova.' });
     }
   }
@@ -127,9 +127,9 @@ router.get('/:id/download', authenticateFile, authorize('super_admin', 'admin'),
     }
 
     const { name, original_filename, file_path, mime_type } = result.rows[0];
-    const filePath = path.join(UPLOAD_DIR, file_path);
+    const file = await openUpload('provas', file_path);
 
-    if (!fs.existsSync(filePath)) {
+    if (!file) {
       res.status(404).json({ message: 'Arquivo da prova nao encontrado.' });
       return;
     }
@@ -141,7 +141,7 @@ router.get('/:id/download', authenticateFile, authorize('super_admin', 'admin'),
     res.setHeader('Content-Type', mime_type || 'application/pdf');
     res.setHeader('Content-Disposition', attachmentHeader(downloadName));
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    fs.createReadStream(filePath).pipe(res);
+    await sendUpload(res, file);
   } catch (err) {
     console.error('GET /provas/:id/download:', err);
     res.status(500).json({ message: 'Erro ao baixar prova.' });
