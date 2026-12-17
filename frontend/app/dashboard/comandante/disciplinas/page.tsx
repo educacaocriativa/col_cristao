@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { subjectsApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
+import { deactivateSubjectText } from "../../_lib/dashboardUtils";
 
 interface Subject {
   id: string; name: string; code: string | null; color: string;
-  icon: string; active: boolean; created_at: string; school_name: string;
+  icon: string; active: boolean; created_at: string; school_name: string; used_in?: string[];
 }
 
 const PALETTE = [
@@ -34,7 +36,7 @@ export default function DisciplinasPage() {
   const [reactivating,   setReactivating]   = useState<string | null>(null);
   const [showInactive,   setShowInactive]   = useState(false);
 
-  const { data: allSubjects, loading, refetch } = useQuery<Subject[]>(
+  const { data: allSubjects, loading, refetch, error: allSubjectsError } = useQuery<Subject[]>(
     () => subjectsApi.listAll() as Promise<Subject[]>, []
   );
 
@@ -92,11 +94,11 @@ export default function DisciplinasPage() {
     }
   }
 
-  async function handleDelete(id: string) {
-    if (!confirm("Desativar esta disciplina?")) return;
-    setDeleting(id);
+  async function handleDelete(s: Subject) {
+    if (!confirm(deactivateSubjectText(s.name, s.used_in))) return;
+    setDeleting(s.id);
     try {
-      await subjectsApi.delete(id);
+      await subjectsApi.delete(s.id);
       refetch();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao desativar disciplina.");
@@ -116,6 +118,8 @@ export default function DisciplinasPage() {
       setReactivating(null);
     }
   }
+
+  if (allSubjectsError) return <LoadError error={allSubjectsError} onRetry={() => { refetch(); }} />;
 
   return (
     <div className="p-6 space-y-6">
@@ -191,7 +195,7 @@ export default function DisciplinasPage() {
                   title="Editar">
                   ✏️
                 </button>
-                <button onClick={() => handleDelete(s.id)}
+                <button onClick={() => handleDelete(s)}
                   disabled={deleting === s.id}
                   className="w-8 h-8 rounded-xl flex items-center justify-center text-sm disabled:opacity-40"
                   style={{ background: "rgba(248,113,113,0.1)", color: "#f87171", border: "1px solid rgba(248,113,113,0.2)" }}
@@ -241,8 +245,7 @@ export default function DisciplinasPage() {
 
       {/* ── MODAL ── */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={e => { if (e.target === e.currentTarget) closeModal(); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-5 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>
@@ -273,7 +276,7 @@ export default function DisciplinasPage() {
             {/* Nome */}
             <div>
               <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Nome *</label>
-              <input type="text" value={form.name}
+              <input type="text" value={form.name} maxLength={150}
                 onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
                 placeholder="Ex: Matemática, Língua Portuguesa…"
                 className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
@@ -284,7 +287,7 @@ export default function DisciplinasPage() {
             {/* Código */}
             <div>
               <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Código / Sigla</label>
-              <input type="text" value={form.code}
+              <input type="text" value={form.code} maxLength={20}
                 onChange={e => setForm(p => ({ ...p, code: e.target.value }))}
                 placeholder="Ex: MAT, PORT, CIEN…"
                 className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"

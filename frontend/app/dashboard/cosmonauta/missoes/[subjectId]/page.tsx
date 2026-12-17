@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { trilhasApi, coinsApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
+import LoadError from "../../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 interface TrailStep {
@@ -90,8 +91,7 @@ function StepModal({ step, trailId, color, onComplete, onClose }: {
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(12px)" }}
+    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4 modal-backdrop"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl overflow-hidden"
         style={{ background: "#0d1f4a", border: `1px solid ${color}40` }}>
@@ -193,8 +193,7 @@ function GroupModal({ node, trailId, color, onComplete, onClose }: {
   const allDone = node.steps.every((s) => localDone.has(s.id));
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(12px)" }}
+    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-0 sm:p-4 modal-backdrop"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl overflow-hidden"
         style={{ background: "#0d1f4a", border: `1px solid ${color}40` }}>
@@ -291,13 +290,13 @@ export default function SubjectMissoesPage({ params }: { params: Promise<{ subje
   const [openSingle,  setOpenSingle]    = useState<TrailStep | null>(null);
   const [toast,       setToast]         = useState<number | null>(null);
 
-  const { data: trails, loading } = useQuery<Trail[]>(
+  const { data: trails, loading, refetch: retryTrails, error: trailsError } = useQuery<Trail[]>(
     () => trilhasApi.list() as Promise<Trail[]>, []
   );
-  const { data: coinsData, refetch: refetchCoins } = useQuery<CoinsData>(
+  const { data: coinsData, error: coinsError, refetch: refetchCoins } = useQuery<CoinsData>(
     () => coinsApi.getBalance() as Promise<CoinsData>, []
   );
-  const { data: trailDetail, refetch: refetchDetail } = useQuery<Trail>(
+  const { data: trailDetail, refetch: refetchDetail, error: trailDetailError } = useQuery<Trail>(
     activeTrail ? () => trilhasApi.get(activeTrail) as Promise<Trail> : null,
     [activeTrail]
   );
@@ -328,6 +327,8 @@ export default function SubjectMissoesPage({ params }: { params: Promise<{ subje
     </div>
   );
 
+  if (trailsError ?? trailDetailError) return <LoadError error={trailsError ?? trailDetailError} onRetry={() => { if (trailsError) retryTrails(); if (trailDetailError) refetchDetail(); }} />;
+
   return (
     <div className="flex flex-col h-full">
       {toast !== null && <CoinsToast amount={toast} onDone={() => setToast(null)} />}
@@ -353,6 +354,12 @@ export default function SubjectMissoesPage({ params }: { params: Promise<{ subje
             ← {activeTrail ? "Trilhas" : "Missões"}
           </button>
           <div className="flex-1" />
+          {!coinsData && coinsError && (
+            <button type="button" onClick={refetchCoins} className="px-3 py-1.5 rounded-xl text-xs font-semibold"
+              style={{ background: "rgba(248,113,113,0.1)", color: "#f87171", border: "1px solid rgba(248,113,113,0.25)" }}>
+              🌟 Saldo não carregou · Tentar de novo
+            </button>
+          )}
           {coinsData && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl"
               style={{ background: "rgba(240,192,64,0.15)", border: "1px solid rgba(240,192,64,0.3)" }}>
@@ -394,7 +401,7 @@ export default function SubjectMissoesPage({ params }: { params: Promise<{ subje
               <p className="text-xs font-bold uppercase tracking-wider" style={{ color }}>{firstTrail.subject_name}</p>
             </div>
             <h1 className="text-lg font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>
-              {subjectTrails.length} trilha{subjectTrails.length !== 1 ? "s" : ""} disponível{subjectTrails.length !== 1 ? "is" : ""}
+              {subjectTrails.length} trilha{subjectTrails.length !== 1 ? "s" : ""} {subjectTrails.length !== 1 ? "disponíveis" : "disponível"}
             </h1>
           </>
         ) : null}

@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { query } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { canAccessClass, familyClassIds } from '../utils/access';
+import { canAccessClass, familyClassIds, teacherClassesSql } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -31,7 +31,7 @@ function parseDate(raw: unknown, label: string): string {
 }
 
 // ── GET /api/calendar?from=AAAA-MM-DD&to=AAAA-MM-DD (ou ?year=&month=) ──
-// Equipe: eventos da escola. Aluno/pais: da escola toda + das próprias turmas.
+// Direção e coordenação: eventos da unidade. Professor, aluno e pais: da escola toda + das próprias turmas.
 router.get('/', async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
@@ -51,6 +51,9 @@ router.get('/', async (req: AuthRequest, res) => {
     if (user.role === 'aluno' || user.role === 'pais') {
       params.push(await familyClassIds(user));
       where.push(`(ce.class_id IS NULL OR ce.class_id = ANY($${params.length}::uuid[]))`);
+    } else if (user.role === 'professor') {
+      params.push(user.id);
+      where.push(`(ce.class_id IS NULL OR ce.class_id IN ${teacherClassesSql(`$${params.length}`)})`);
     }
 
     // Período: from/to, ou ano/mês
@@ -103,6 +106,30 @@ router.get('/', async (req: AuthRequest, res) => {
   }
 });
 
+/** Campos do formulário (evento de dia inteiro), já conferidos. */
+const CLASS_OFF = 'Esta turma está desativada. Escolha outra turma ou a escola toda.';
+
+function eventFields(body: Record<string, unknown>) {
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  if (!title) throw new HttpError(400, 'Informe o nome do evento.');
+  if (title.length > 255) throw new HttpError(400, 'Nome muito longo (máx. 255 caracteres).');
+  const description = typeof body.description === 'string' && body.description.trim() ? body.description.trim() : null;
+
+  const eventType = String(body.event_type ?? 'evento');
+  if (!EVENT_TYPES.includes(eventType)) throw new HttpError(400, 'Tipo de evento inválido.');
+
+  const date = parseDate(body.date ?? body.start_datetime, 'Data');
+  const endDate = body.end_date ? parseDate(body.end_date, 'Data final') : null;
+  for (const d of [date, endDate]) {
+    if (d && (d < '2000-01-01' || d > '2100-12-31')) throw new HttpError(400, `Confira o ano da data: ${d.slice(0, 4)}.`);
+  }
+  if (endDate && endDate < date) throw new HttpError(400, 'A data final não pode ser antes da data inicial.');
+
+  const color = typeof body.color === 'string' && /^#[0-9a-f]{6}$/i.test(body.color) ? body.color : null;
+
+  return { title, description, eventType, date, endDate, color };
+}
+
 // ── POST /api/calendar ───────────────────────────────────────
 // Evento de dia inteiro: { title, date, end_date?, event_type, class_id?, description? }
 router.post('/', authorize('admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
@@ -110,26 +137,15 @@ router.post('/', authorize('admin', 'pedagogico', 'super_admin'), async (req: Au
     const user = req.user!;
     const body = req.body ?? {};
 
-    const title = typeof body.title === 'string' ? body.title.trim() : '';
-    if (!title) throw new HttpError(400, 'Informe o nome do evento.');
-    if (title.length > 255) throw new HttpError(400, 'Nome muito longo (máx. 255 caracteres).');
-    const description = typeof body.description === 'string' && body.description.trim() ? body.description.trim() : null;
-
-    const eventType = body.event_type ?? 'evento';
-    if (!EVENT_TYPES.includes(eventType)) throw new HttpError(400, 'Tipo de evento inválido.');
-
-    const date = parseDate(body.date ?? body.start_datetime, 'Data');
-    const endDate = body.end_date ? parseDate(body.end_date, 'Data final') : null;
-    if (endDate && endDate < date) throw new HttpError(400, 'A data final não pode ser antes da data inicial.');
-
-    const color = typeof body.color === 'string' && /^#[0-9a-f]{6}$/i.test(body.color) ? body.color : null;
+    const { title, description, eventType, date, endDate, color } = eventFields(body);
 
     let classId: string | null = null;
     let schoolId: string | null = user.schoolId ?? null;
     if (body.class_id) {
       if (typeof body.class_id !== 'string' || !UUID_RE.test(body.class_id)) throw new HttpError(400, 'Turma inválida.');
-      const c = await query(`SELECT school_id FROM classes WHERE id = $1`, [body.class_id]);
+      const c = await query(`SELECT school_id, active FROM classes WHERE id = $1`, [body.class_id]);
       if (!c.rows[0] || !(await canAccessClass(user, body.class_id))) throw new HttpError(404, 'Turma não encontrada.');
+      if (!c.rows[0].active) throw new HttpError(400, CLASS_OFF);
       classId = body.class_id;
       schoolId = c.rows[0].school_id;
     } else if (user.role === 'super_admin') {
@@ -157,19 +173,51 @@ router.post('/', authorize('admin', 'pedagogico', 'super_admin'), async (req: Au
   }
 });
 
+/** Evento que este usuário pode editar e remover. */
+async function loadEditable(user: NonNullable<AuthRequest['user']>, rawId: unknown) {
+  const id = String(rawId);
+  if (!UUID_RE.test(id)) throw new HttpError(404, 'Evento não encontrado.');
+  const r = await query(`SELECT school_id, creator_id, class_id FROM calendar_events WHERE id = $1`, [id]);
+  const ev = r.rows[0];
+  if (!ev) throw new HttpError(404, 'Evento não encontrado.');
+  const allowed = user.role === 'super_admin' || ev.creator_id === user.id
+    || ((user.role === 'admin' || user.role === 'pedagogico') && ev.school_id === user.schoolId);
+  if (!allowed) throw new HttpError(403, 'Você não pode alterar este evento.');
+  return { id, school_id: ev.school_id as string, class_id: ev.class_id as string | null };
+}
+
+// ── PUT /api/calendar/:id ────────────────────────────────────
+// Mesmos campos do POST. O evento continua na unidade dele.
+router.put('/:id', authorize('admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const ev = await loadEditable(req.user!, req.params.id);
+    const body = req.body ?? {};
+    const { title, description, eventType, date, endDate } = eventFields(body);
+    const classId = body.class_id ? String(body.class_id) : null;
+    if (classId && classId !== ev.class_id) {
+      const c = UUID_RE.test(classId) ? await query(`SELECT active FROM classes WHERE id = $1 AND school_id = $2`, [classId, ev.school_id]) : null;
+      if (!c?.rows[0]) throw new HttpError(404, 'Turma não encontrada.');
+      if (!c.rows[0].active) throw new HttpError(400, CLASS_OFF);
+    }
+    const r = await query(
+      `UPDATE calendar_events SET title = $2, description = $3, event_type = $4, class_id = $5, all_day = true,
+              start_datetime = ($6::date + time '00:00') AT TIME ZONE '${TZ}',
+              end_datetime = CASE WHEN $7::date IS NULL THEN NULL ELSE ($7::date + time '23:59:59') AT TIME ZONE '${TZ}' END
+        WHERE id = $1`,
+      [ev.id, title, description, eventType, classId, date, endDate]
+    );
+    if (!r.rowCount) throw new HttpError(404, 'Evento não encontrado.');
+    res.json({ message: 'Evento atualizado.' });
+  } catch (err) {
+    sendError(res, err, 'Erro ao atualizar evento.', 'PUT /calendar/:id:');
+  }
+});
+
 // ── DELETE /api/calendar/:id ─────────────────────────────────
 router.delete('/:id', authorize('admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
-    const id = String(req.params.id);
-    if (!UUID_RE.test(id)) throw new HttpError(404, 'Evento não encontrado.');
-    const r = await query(`SELECT school_id, creator_id FROM calendar_events WHERE id = $1`, [id]);
-    const ev = r.rows[0];
-    if (!ev) throw new HttpError(404, 'Evento não encontrado.');
-    const allowed = user.role === 'super_admin' || ev.creator_id === user.id
-      || ((user.role === 'admin' || user.role === 'pedagogico') && ev.school_id === user.schoolId);
-    if (!allowed) throw new HttpError(403, 'Você não pode remover este evento.');
-
+    const { id } = await loadEditable(user, req.params.id);
     await query(`DELETE FROM calendar_events WHERE id = $1`, [id]);
     res.json({ message: 'Evento removido.' });
   } catch (err) {

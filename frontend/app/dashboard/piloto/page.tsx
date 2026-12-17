@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
+import { isDemoUser } from "../../_lib/auth";
+import { useStoredUser } from "../../_lib/useStoredUser";
 import CalendarWidget from "../_components/CalendarWidget";
 import RealHome from "./RealHome";
 import { TEACHER_CLASSES, DIARY_ENTRIES } from "../_components/teacherMockData";
@@ -23,16 +24,9 @@ const WEEKDAY_SHORT: Record<string, string> = {
 
 export default function PilotoPage() {
   const router = useRouter();
-  const [userName, setUserName] = useState("Professor");
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const { user, hydrated } = useStoredUser();
+  const userName = user ? user.name.split(" ")[0] : "Professor";
 
-  useEffect(() => {
-    const u = getStoredUser();
-    setUser(u);
-    if (u) setUserName(u.name.split(" ")[0]);
-    setHydrated(true);
-  }, []);
 
   const todayKey     = WEEKDAY_INDEX[new Date().getDay()];
   const todayClasses = useMemo(() => TEACHER_CLASSES.filter((tc) => tc.schedule[todayKey]), [todayKey]);

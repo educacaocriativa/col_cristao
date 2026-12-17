@@ -226,8 +226,7 @@ export default function MeuLivroView() {
       {/* Lista de partes (livro com vários PDFs) */}
       {selectedCollection && !openItem && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+          className="fixed inset-0 z-40 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setSelectedCollectionId(null); }}
         >
           <div className="w-full max-w-lg rounded-3xl p-5 space-y-4" style={{ background: "#0d1a3a", border: `1px solid ${subjectStyle(selectedCollection.subject).color}44` }}>
@@ -310,7 +309,7 @@ export default function MeuLivroView() {
             </button>
           </div>
           <div className="flex-1 min-h-0">
-            <PdfViewer bookId={openItem.id} />
+            <PdfViewer bookId={openItem.id} size={openItem.file_size} />
           </div>
         </div>
       )}
@@ -323,34 +322,58 @@ function itemTitle(collection: BookCollection, item: BookItem): string {
   return `${collection.name} — ${item.name}`;
 }
 
-function PdfViewer({ bookId }: { bookId: string }) {
+/** Baixa o arquivo avisando quanto já chegou. `size` = tamanho cadastrado, se a resposta não informar. */
+async function readWithProgress(res: Response, size: number | null, onProgress: (percent: number) => void): Promise<Blob> {
+  const total = Number(res.headers.get("Content-Length")) || Number(size) || 0;
+  if (!res.body || !total) return res.blob();
+  const reader = res.body.getReader();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    received += value.length;
+    onProgress(Math.min(100, Math.floor((received / total) * 100)));
+  }
+  return new Blob(parts, { type: "application/pdf" });
+}
+
+function PdfViewer({ bookId, size }: { bookId: string; size: number | null }) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [percent, setPercent] = useState(0);
 
   useEffect(() => {
     let revoked = false;
+    const abort = new AbortController(); // fechou o livro: para de baixar
     let currentUrl: string | null = null;
     (async () => {
       try {
         const token = typeof window !== "undefined" ? localStorage.getItem("cc_mission_token") : null;
         const res = await fetch(booksApi.fileUrl(bookId), {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: abort.signal,
         });
         if (res.status === 404) throw new Error("Este livro não está disponível para você.");
         if (!res.ok) throw new Error("Não foi possível abrir o livro. Tente novamente.");
-        const blob = await res.blob();
+        const blob = await readWithProgress(res, size, (p) => { if (!revoked) setPercent(p); });
         if (revoked) return;
         currentUrl = URL.createObjectURL(blob);
         setBlobUrl(currentUrl);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Erro ao carregar PDF.");
+        if (revoked) return;
+        // Queda de conexão chega com a mensagem do navegador, em inglês
+        setError(e instanceof Error && !(e instanceof TypeError) && e.name !== "AbortError"
+          ? e.message : "Não foi possível baixar o livro. Verifique a internet e abra de novo.");
       }
     })();
     return () => {
       revoked = true;
+      abort.abort();
       if (currentUrl) URL.revokeObjectURL(currentUrl);
     };
-  }, [bookId]);
+  }, [bookId, size]);
 
   if (error) {
     return (
@@ -361,8 +384,12 @@ function PdfViewer({ bookId }: { bookId: string }) {
   }
   if (!blobUrl) {
     return (
-      <div className="flex items-center justify-center h-full text-sm" style={{ color: "rgba(255,255,255,0.45)" }}>
-        Carregando livro...
+      <div className="flex flex-col items-center justify-center gap-3 h-full text-sm" style={{ color: "rgba(255,255,255,0.6)" }}>
+        <p>{percent > 0 ? `Carregando livro… ${percent}%` : "Carregando livro…"}</p>
+        <div className="w-56 h-1.5 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,0.1)" }}
+          role="progressbar" aria-label="Carregando livro" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+          <div className="h-full rounded-full" style={{ width: `${percent}%`, background: "#f0c040" }} />
+        </div>
       </div>
     );
   }

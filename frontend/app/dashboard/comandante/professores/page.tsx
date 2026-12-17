@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { usuariosApi, turmasApi, subjectsApi } from "../../../_lib/api";
 import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import { notify } from "@/app/_lib/notify";
+import { parseShift, turmaLabel } from "../../_lib/dashboardUtils";
 
 interface Professor {
   id: string; name: string; email: string; role: string;
@@ -14,7 +16,7 @@ interface Professor {
 }
 interface Subject { id: string; name: string; color: string; icon: string; }
 interface Turma   {
-  id: string; full_name: string; name: string; grade_level_name: string;
+  id: string; full_name: string; name: string; grade_level_name: string; shift: string;
   subjects?: { subject_id: string; name: string }[];
 }
 type CsvResult = { row: number; name: string; success: boolean; error?: string; warnings?: string[] };
@@ -23,29 +25,48 @@ const norm = (v: string) => v.toLowerCase().replace(/\s+/g, " ").trim();
 
 // Lê a célula "turmas" da planilha. O nome completo da turma tem " | "
 // ("2º Ano | Turma Beta"), e "|" também separa várias turmas — então junta
-// pedaços vizinhos até formar o nome de uma turma que existe.
-function resolveTurmasCell(raw: string, turmas: Turma[]): { ids: string[]; unknown: string[] } {
-  const byFull = new Map(turmas.map(t => [norm(t.full_name), t.id]));
-  const byName = new Map<string, string | null>();
-  for (const t of turmas) {
-    const k = norm(t.name);
-    byName.set(k, byName.has(k) ? null : t.id); // nome curto só vale se for único
-  }
-  const find = (v: string) => byFull.get(norm(v)) ?? byName.get(norm(v)) ?? null;
-  const ids: string[] = []; const unknown: string[] = [];
+// pedaços vizinhos até formar o nome de uma turma que existe. O turno pode vir
+// depois do nome: "2º Ano | Turma Beta (tarde)".
+function resolveTurmasCell(raw: string, turmas: Turma[]): { ids: string[]; warnings: string[] } {
+  const named = (v: string) => {
+    const full = turmas.filter(t => norm(t.full_name) === norm(v));
+    return full.length ? full : turmas.filter(t => norm(t.name) === norm(v));
+  };
+  /** Turma com esse texto; um aviso, se o nome existe mas não dá para saber qual é; ou null. */
+  const find = (v: string): { id: string } | { warning: string } | null => {
+    let same = named(v);
+    let shift: string | null = null;
+    if (!same.length) {
+      const m = v.match(/^(.+?)\s*[(·]\s*([^()·]+?)\s*\)?$/);
+      shift = m ? parseShift(m[2]) : null;
+      if (!m || !shift) return null;
+      same = named(m[1]);
+      if (!same.length) return null;
+    }
+    const found = shift ? same.filter(t => t.shift === shift) : same;
+    if (found.length === 1) return { id: found[0].id };
+    const options = same.map(turmaLabel).join("; ");
+    return { warning: found.length
+      ? `Há ${found.length} turmas chamadas ${v} (${options}). Escreva o nome completo com o turno, como "${found[0].full_name} (tarde)". Turma não vinculada.`
+      : `${v}: não existe nesse turno (existe: ${options}). Turma não vinculada.` };
+  };
+  const ids: string[] = []; const warnings: string[] = [];
   for (const chunk of raw.split(";")) {
     const parts = chunk.split("|").map(x => x.trim()).filter(Boolean);
     let i = 0;
     while (i < parts.length) {
       let matched = false;
       for (let j = parts.length; j > i; j--) {
-        const id = find(parts.slice(i, j).join(" | "));
-        if (id) { if (!ids.includes(id)) ids.push(id); i = j; matched = true; break; }
+        const r = find(parts.slice(i, j).join(" | "));
+        if (!r) continue;
+        if ("warning" in r) warnings.push(r.warning);
+        else if (!ids.includes(r.id)) ids.push(r.id);
+        i = j; matched = true; break;
       }
-      if (!matched) { unknown.push(parts[i]); i++; }
+      if (!matched) { warnings.push(`Turma não encontrada: ${parts[i]}`); i++; }
     }
   }
-  return { ids, unknown };
+  return { ids, warnings };
 }
 
 function resolveSubjectsCell(raw: string, subjects: Subject[]): { ids: string[]; unknown: string[] } {
@@ -94,13 +115,13 @@ export default function ProfessoresPage() {
   const [csvImporting, setCsvImporting] = useState(false);
   const [csvResults,   setCsvResults]   = useState<CsvResult[] | null>(null);
 
-  const { data: professores, loading, refetch } = useQuery<Professor[]>(
+  const { data: professores, loading, error: profError, refetch } = useQuery<Professor[]>(
     () => usuariosApi.list({ role: "professor" }) as Promise<Professor[]>, []
   );
-  const { data: subjects } = useQuery<Subject[]>(
+  const { data: subjects, error: subjectsError, refetch: retrySubjects } = useQuery<Subject[]>(
     () => subjectsApi.list() as Promise<Subject[]>, []
   );
-  const { data: turmas } = useQuery<Turma[]>(
+  const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
   );
 
@@ -178,7 +199,7 @@ export default function ProfessoresPage() {
     const issues: string[] = [];
     let linked = 0;
     for (const classId of selTurmas) {
-      const turmaName = (turmas ?? []).find(t => t.id === classId)?.full_name ?? "Turma";
+      const turmaName = (turmas ?? []).filter(t => t.id === classId).map(turmaLabel)[0] ?? "Turma";
       try {
         const res = await turmasApi.assignProfessor(classId, newProfId, selSubjects) as { issues?: string[]; classLinked?: boolean };
         issues.push(...(res.issues ?? []));
@@ -261,7 +282,8 @@ export default function ProfessoresPage() {
       '# Colunas obrigatórias: nome, email',
       '# A senha é gerada automaticamente: CódigoPerfil@3primeirosDigitosCPF',
       `# Disciplinas disponíveis: ${(subjects ?? []).map(s => s.name).join('; ')}`,
-      `# Turmas disponíveis: ${(turmas ?? []).map(t => t.full_name).join('; ')}`,
+      '# Turmas com o mesmo nome em dois turnos: escreva o turno depois do nome, como 2º Ano | Turma Beta (tarde)',
+      `# Turmas disponíveis: ${(turmas ?? []).map(turmaLabel).join('; ')}`,
     ].join('\n');
     const csv = `${note}\n${header}\n${example}\n`;
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
@@ -314,7 +336,7 @@ export default function ProfessoresPage() {
         const tms   = resolveTurmasCell(turmaRaw, turmas ?? []);
         frontWarnings.push([
           ...subs.unknown.map(x => `Disciplina não encontrada: ${x}`),
-          ...tms.unknown.map(x => `Turma não encontrada: ${x}`),
+          ...tms.warnings,
         ]);
         const subjectIds = subs.ids;
         const classIds   = tms.ids;
@@ -353,7 +375,7 @@ export default function ProfessoresPage() {
             Professores
           </h1>
           <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-            {loading ? "Carregando…" : `${(professores ?? []).filter(t => t.active).length} ativos · ${(professores ?? []).filter(t => !t.active).length} inativos`}
+            {loading ? "Carregando…" : profError ? "—" : `${(professores ?? []).filter(t => t.active).length} ativos · ${(professores ?? []).filter(t => !t.active).length} inativos`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -399,6 +421,8 @@ export default function ProfessoresPage() {
           <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin"
             style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
         </div>
+      ) : profError ? (
+        <LoadError compact error={profError} onRetry={refetch} />
       ) : filtered.length === 0 ? (
         <div className="text-center py-12 rounded-2xl"
           style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
@@ -503,8 +527,7 @@ export default function ProfessoresPage() {
 
       {/* ── CREATE MODAL (3 steps) ── */}
       {modalStep > 0 && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={e => { if (e.target === e.currentTarget) closeCreateModal(); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-4 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>
@@ -570,7 +593,9 @@ export default function ProfessoresPage() {
                 <p className="text-xs" style={{ color: "rgba(255,255,255,0.45)" }}>
                   Selecione as disciplinas que este professor leciona.
                 </p>
-                {(subjects ?? []).length === 0 ? (
+                {subjectsError ? (
+                  <LoadError compact what="as disciplinas" error={subjectsError} onRetry={retrySubjects} />
+                ) : (subjects ?? []).length === 0 ? (
                   <div className="text-center py-6 rounded-2xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                     <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Nenhuma disciplina cadastrada.</p>
                   </div>
@@ -620,7 +645,9 @@ export default function ProfessoresPage() {
                   Selecione as turmas que este professor vai atender.
                   {selSubjects.length > 0 && " Só aparecem liberadas as turmas que têm pelo menos uma das disciplinas escolhidas — a grade da turma não é alterada."}
                 </p>
-                {(turmas ?? []).length === 0 ? (
+                {turmasError ? (
+                  <LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} />
+                ) : (turmas ?? []).length === 0 ? (
                   <div className="text-center py-6 rounded-2xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                     <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Nenhuma turma cadastrada.</p>
                   </div>
@@ -639,7 +666,7 @@ export default function ProfessoresPage() {
                             color: blocked ? "rgba(255,255,255,0.25)" : sel ? "#60a5fa" : "rgba(255,255,255,0.6)",
                             border: `1px solid ${sel ? "rgba(96,165,250,0.4)" : "rgba(255,255,255,0.1)"}`,
                           }}>
-                          <span>🚀 {tc.full_name}{sel && <span className="ml-1.5">✓</span>}
+                          <span>🚀 {turmaLabel(tc)}{sel && <span className="ml-1.5">✓</span>}
                             {linkTarget?.links?.some(l => l.class_id === tc.id) && (
                               <span className="ml-2 font-normal" style={{ color: "#34d399" }}>
                                 (já leciona: {linkTarget.links.find(l => l.class_id === tc.id)!.subjects.join(", ") || "sem disciplina"})
@@ -741,8 +768,7 @@ export default function ProfessoresPage() {
 
       {/* ── EDIT MODAL ── */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={e => { if (e.target === e.currentTarget) setEditing(null); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-4"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>
@@ -787,8 +813,7 @@ export default function ProfessoresPage() {
 
       {/* ── CSV IMPORT MODAL ── */}
       {csvModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={e => { if (e.target === e.currentTarget) closeCsvModal(); }}>
           <div className="w-full max-w-xl rounded-3xl p-6 space-y-5 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>
@@ -811,6 +836,7 @@ export default function ProfessoresPage() {
               <p className="text-xs" style={{ color: "rgba(255,255,255,0.5)" }}>
                 Obrigatórios: <span style={{ color: "#f0c040" }}>nome, email</span>.
                 Separe várias disciplinas ou turmas com <span style={{ color: "#f0c040" }}>barra (|)</span>; o nome completo da turma pode ser usado (ex.: 2º Ano | Turma Beta).
+                Se houver duas turmas com o mesmo nome, escreva o turno: <span style={{ color: "#f0c040" }}>2º Ano | Turma Beta (tarde)</span>.
               </p>
               <button onClick={downloadTemplate}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm"

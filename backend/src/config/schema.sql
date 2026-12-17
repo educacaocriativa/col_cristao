@@ -634,3 +634,214 @@ CREATE INDEX idx_exam_pdfs_name_trgm ON exam_pdfs USING gin (name gin_trgm_ops);
 CREATE INDEX idx_exam_pdfs_deleted_at ON exam_pdfs(deleted_at);
 
 CREATE TRIGGER trigger_exam_pdfs_updated BEFORE UPDATE ON exam_pdfs FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+
+-- ============================================================
+-- PEI (PLANO EDUCACIONAL INDIVIDUALIZADO)
+-- ============================================================
+CREATE TABLE student_peis (
+  student_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  condition VARCHAR(20) NOT NULL DEFAULT 'typical'
+    CHECK (condition IN ('typical','tea1','tea2','tea3','adhd','giftedness','visual','dyslexia','other')),
+  extra_conditions TEXT[] NOT NULL DEFAULT '{}',
+  condition_other TEXT,
+  content JSONB NOT NULL DEFAULT '{}'::jsonb,
+  vigencia_inicio DATE,
+  proxima_revisao DATE,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TRIGGER trigger_student_peis_updated BEFORE UPDATE ON student_peis FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+
+-- ============================================================
+-- BIBLIOTECA DE MATERIAIS ADAPTADOS
+-- ============================================================
+CREATE TABLE IF NOT EXISTS adapted_collections (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  name VARCHAR(160) NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT true,
+  cover_file TEXT,
+  cover_type VARCHAR(30),
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_adapted_collections_name ON adapted_collections (lower(name));
+
+CREATE TABLE IF NOT EXISTS adapted_collection_schools (
+  collection_id UUID NOT NULL REFERENCES adapted_collections(id) ON DELETE CASCADE,
+  school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  granted_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  PRIMARY KEY (collection_id, school_id)
+);
+CREATE INDEX IF NOT EXISTS idx_adapted_collection_schools_school ON adapted_collection_schools (school_id);
+
+CREATE TABLE IF NOT EXISTS adapted_books (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  collection_id UUID NOT NULL REFERENCES adapted_collections(id) ON DELETE RESTRICT,
+  grade VARCHAR(60) NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  subject VARCHAR(120) NOT NULL DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_adapted_books ON adapted_books (collection_id, grade, lower(title));
+
+CREATE TABLE IF NOT EXISTS adapted_lessons (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  book_id UUID NOT NULL REFERENCES adapted_books(id) ON DELETE RESTRICT,
+  name VARCHAR(200) NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_adapted_lessons ON adapted_lessons (book_id, lower(name));
+
+CREATE TABLE IF NOT EXISTS adapted_materials (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  lesson_id UUID NOT NULL REFERENCES adapted_lessons(id) ON DELETE RESTRICT,
+  profile VARCHAR(120) NOT NULL,
+  file_name TEXT NOT NULL UNIQUE,
+  original_name VARCHAR(200) NOT NULL,
+  size_bytes BIGINT NOT NULL,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  CONSTRAINT uq_adapted_materials_profile UNIQUE (lesson_id, profile)
+);
+
+DO $$
+DECLARE t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['adapted_collections','adapted_books','adapted_lessons','adapted_materials'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trigger_' || t || '_updated') THEN
+      EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION update_updated_at()', 'trigger_' || t || '_updated', t);
+    END IF;
+  END LOOP;
+END $$;
+
+-- ============================================================
+-- CONSTRUTOR DE PROVAS
+-- ============================================================
+CREATE TABLE IF NOT EXISTS school_exams (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID NOT NULL REFERENCES schools(id),
+  creator_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  title VARCHAR(200) NOT NULL,
+  subject_id UUID NOT NULL REFERENCES subjects(id),
+  grade_level_id UUID NOT NULL REFERENCES grade_levels(id),
+  class_id UUID REFERENCES classes(id) ON DELETE SET NULL,
+  exam_date DATE,
+  instructions TEXT NOT NULL DEFAULT '',
+  questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_school_exams_school ON school_exams (school_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_school_exams_creator ON school_exams (creator_id);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trigger_school_exams_updated') THEN
+    CREATE TRIGGER trigger_school_exams_updated BEFORE UPDATE ON school_exams FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+  END IF;
+END $$;
+
+-- ============================================================
+-- BANCO DE QUESTÕES DO CONSTRUTOR DE PROVAS
+-- ============================================================
+CREATE TABLE IF NOT EXISTS exam_question_bank (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID NOT NULL REFERENCES schools(id),
+  creator_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  subject_id UUID NOT NULL REFERENCES subjects(id),
+  grade_level_id UUID NOT NULL REFERENCES grade_levels(id),
+  kind VARCHAR(30) NOT NULL,
+  question JSONB NOT NULL,
+  skill_references TEXT[] NOT NULL DEFAULT '{}',
+  search_text TEXT NOT NULL DEFAULT '',
+  usage_count INTEGER NOT NULL DEFAULT 0,
+  source_exam_id UUID REFERENCES school_exams(id) ON DELETE SET NULL,
+  source_question_id VARCHAR(80),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_exam_bank_school ON exam_question_bank (school_id, subject_id, grade_level_id);
+CREATE INDEX IF NOT EXISTS idx_exam_bank_skills ON exam_question_bank USING GIN (skill_references);
+-- Salvar de novo a mesma questão da mesma prova atualiza o item em vez de duplicar.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_exam_bank_source ON exam_question_bank (source_exam_id, source_question_id)
+  WHERE source_exam_id IS NOT NULL AND source_question_id IS NOT NULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trigger_exam_bank_updated') THEN
+    CREATE TRIGGER trigger_exam_bank_updated BEFORE UPDATE ON exam_question_bank FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+  END IF;
+END $$;
+
+-- ── Prova adaptada pelo PEI (fase 3) ──
+-- Construtor de provas (fase 3): prova adaptada pelo PEI.
+-- A versão adaptada é uma cópia da prova, vinculada à original e a um aluno.
+-- Só imprime depois da revisão humana: reviewed_version = version (qualquer
+-- edição depois da revisão sobe a versão e exige revisar de novo).
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS base_exam_id UUID REFERENCES school_exams(id) ON DELETE SET NULL;
+-- Aluno removido: a versão adaptada (que tem dado de saúde) sai junto.
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS adapted_for_student_id UUID REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS adaptation JSONB;
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS reviewed_version INTEGER;
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_school_exams_base ON school_exams (base_exam_id) WHERE base_exam_id IS NOT NULL;
+-- Uma versão adaptada por aluno para cada prova (gerar de novo substitui).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_school_exams_adapted ON school_exams (base_exam_id, adapted_for_student_id)
+  WHERE base_exam_id IS NOT NULL AND adapted_for_student_id IS NOT NULL;
+
+-- ── Aprovação da coordenação (fase 4) ──
+-- Construtor de provas (fase 4): aprovação da coordenação antes de imprimir.
+-- A direção liga ou desliga por unidade. Uma etapa: rascunho → aguardando
+-- aprovação → aprovada (ou devolvida, com comentário).
+
+ALTER TABLE schools ADD COLUMN IF NOT EXISTS exam_approval_required BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'draft';
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS approved_version INTEGER;
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS status_at TIMESTAMPTZ;
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS status_by UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE school_exams ADD COLUMN IF NOT EXISTS status_comment TEXT;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'school_exams_status_check') THEN
+    ALTER TABLE school_exams ADD CONSTRAINT school_exams_status_check CHECK (status IN ('draft', 'pending', 'approved', 'returned'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_school_exams_pending ON school_exams (school_id) WHERE status = 'pending';
+
+-- Histórico: quem enviou, aprovou, devolveu (e o comentário).
+CREATE TABLE IF NOT EXISTS school_exam_events (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  exam_id UUID NOT NULL REFERENCES school_exams(id) ON DELETE CASCADE,
+  actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  action VARCHAR(20) NOT NULL CHECK (action IN ('submitted', 'cancelled', 'approved', 'returned', 'reopened')),
+  comment TEXT,
+  version INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_school_exam_events_exam ON school_exam_events (exam_id, created_at);
+
+-- Versões adaptadas sem o nome do aluno no título (o título vira o nome do PDF
+-- e circula por WhatsApp/e-mail). Só renomeia títulos que ainda têm o nome.
+UPDATE school_exams a
+   SET title = left(b.title || ' — versão adaptada ' || x.n, 200)
+  FROM (SELECT id, row_number() OVER (PARTITION BY base_exam_id ORDER BY created_at, id) AS n
+          FROM school_exams WHERE base_exam_id IS NOT NULL) x,
+       school_exams b, users st
+ WHERE a.id = x.id AND b.id = a.base_exam_id AND st.id = a.adapted_for_student_id
+   AND position(st.name IN a.title) > 0;

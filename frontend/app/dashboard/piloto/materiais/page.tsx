@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { materiaisApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import MaterialViewer, { formatSize, type MaterialItem } from "../../_components/MaterialViewer";
 import { notify } from "@/app/_lib/notify";
 
@@ -27,14 +28,14 @@ export default function MateriaisPage() {
   const pressedOnBackdrop = useRef(false);
 
   // Só as disciplinas que o professor leciona
-  const { data: subjectsData, loading: subjectsLoading } = useQuery<Subject[]>(
+  const { data: subjectsData, loading: subjectsLoading, refetch: retrySubjectsData, error: subjectsDataError } = useQuery<Subject[]>(
     () => materiaisApi.disciplinas() as Promise<Subject[]>,
     []
   );
   const subjects = subjectsData ?? [];
   const effectiveSubjectId = activeSubjectId || subjects[0]?.subject_id || "";
 
-  const { data: materials, loading, refetch } = useQuery<MaterialItem[]>(
+  const { data: materials, loading, refetch, error: materialsError } = useQuery<MaterialItem[]>(
     effectiveSubjectId
       ? () => materiaisApi.list({ subject_id: effectiveSubjectId }) as Promise<MaterialItem[]>
       : null,
@@ -122,7 +123,7 @@ export default function MateriaisPage() {
             {isVideo && m.vimeo_id && <span className="font-mono">vimeo/{m.vimeo_id}{m.vimeo_hash ? " · não listado" : ""}</span>}
             {!isVideo && (m.has_file ? <span>PDF enviado{size ? ` · ${size}` : ""}</span> : <span>Link externo</span>)}
             {m.bimester && <span>· {m.bimester}º Bim.</span>}
-            {!m.can_delete && <span>· por {m.creator_name}</span>}
+            {m.creator_name && <span>· por {m.creator_name}</span>}
           </div>
         </div>
         <button onClick={() => setViewing(m)}
@@ -140,6 +141,8 @@ export default function MateriaisPage() {
       </div>
     );
   }
+
+  if (subjectsDataError ?? materialsError) return <LoadError error={subjectsDataError ?? materialsError} onRetry={() => { if (subjectsDataError) retrySubjectsData(); if (materialsError) refetch(); }} />;
 
   return (
     <div className="p-6 space-y-5">
@@ -280,8 +283,7 @@ export default function MateriaisPage() {
 
       {/* Upload modal */}
       {showUpload && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.7)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 modal-backdrop"
           onMouseDown={(e) => { pressedOnBackdrop.current = e.target === e.currentTarget; }}
           onClick={(e) => { if (pressedOnBackdrop.current && e.target === e.currentTarget && !saving) setShowUpload(false); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-5 max-h-[92vh] overflow-y-auto"

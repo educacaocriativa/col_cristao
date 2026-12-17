@@ -3,6 +3,8 @@
 import { useMemo } from "react";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
+import AnoLetivoPicker, { useAnoLetivo } from "../../_components/AnoLetivoPicker";
 import { FilhoGate, useFilho } from "../_lib/FilhoContext";
 import { getScoreColor } from "../../_lib/dashboardUtils";
 
@@ -29,10 +31,11 @@ function Badge({ v }: { v: number | null }) {
 
 export default function ControleNotasPage() {
   const { filho } = useFilho();
+  const ano = useAnoLetivo(filho?.id);
 
-  const { data: grades, loading } = useQuery<GradeRow[]>(
-    filho ? () => alunosApi.getNotas(filho.id) as Promise<GradeRow[]> : null,
-    [filho?.id]
+  const { data: grades, loading, refetch: retryGrades, error: gradesError } = useQuery<GradeRow[]>(
+    filho ? () => alunosApi.getNotas(filho.id, ano.year) as Promise<GradeRow[]> : null,
+    [filho?.id, ano.year]
   );
 
   const subjects = useMemo<SubjectSummary[]>(() => {
@@ -66,6 +69,8 @@ export default function ControleNotasPage() {
 
 
   if (!filho) return <FilhoGate title="Boletim Escolar" />;
+  if (gradesError) return <LoadError error={gradesError} onRetry={() => { retryGrades(); }} />;
+
   return (
     <div className="p-6 space-y-6">
       <div>
@@ -74,6 +79,8 @@ export default function ControleNotasPage() {
           {filho.name}{filho.classes ? ` — ${filho.classes}` : ""}
         </p>
       </div>
+
+      <AnoLetivoPicker ano={ano} />
 
       {/* Stats */}
       <div className="grid grid-cols-3 gap-3">

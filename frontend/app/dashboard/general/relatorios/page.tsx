@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { getStoredUser, isDemoUser, type AuthUser } from "../../../_lib/auth";
+import {  } from "react";
+import { isDemoUser } from "../../../_lib/auth";
+import { useStoredUser } from "../../../_lib/useStoredUser";
 import RealRelatoriosRede from "./RealRelatoriosRede";
 
 const UNITS = [
@@ -21,9 +22,7 @@ const NETWORK_STUDENTS = UNITS.reduce((s, u) => s + u.students, 0);
 const NETWORK_APPROVAL = UNITS.reduce((s, u) => s + u.approval, 0) / UNITS.length;
 
 export default function GeneralRelatoriosPage() {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => { setUser(getStoredUser()); setHydrated(true); }, []);
+  const { user, hydrated } = useStoredUser();
   if (!hydrated) return null;
   if (!isDemoUser(user)) return <RealRelatoriosRede />;
   return <DemoRelatoriosRede />;

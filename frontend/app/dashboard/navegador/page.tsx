@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
-import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
+import { isDemoUser } from "../../_lib/auth";
+import { useStoredUser } from "../../_lib/useStoredUser";
 import { TEACHER_CLASSES, CLASS_GRADES, DIARY_ENTRIES } from "../_components/teacherMockData";
-import { MOCK_ACTIVITIES, MOCK_ANNOUNCEMENTS } from "../_components/mockData";
 import RealHome from "./RealHome";
 
 function scoreColor(v: number) {
@@ -12,13 +12,8 @@ function scoreColor(v: number) {
 }
 
 export default function NavegadorPage() {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const { user, hydrated } = useStoredUser();
 
-  useEffect(() => {
-    setUser(getStoredUser());
-    setHydrated(true);
-  }, []);
 
   const totalStudents = useMemo(() => TEACHER_CLASSES.reduce((s, tc) => s + tc.studentCount, 0), []);
 

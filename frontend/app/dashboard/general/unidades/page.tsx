@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   schoolsApi,
@@ -9,6 +9,7 @@ import {
   impersonateApi,
 } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import {
   startImpersonation,
   ROLE_DASHBOARD,
@@ -208,7 +209,6 @@ export default function UnidadesPage() {
   const [alunos, setAlunos] = useState<AlunoForm[]>([{ ...EMPTY_ALUNO }]);
   // Falhas de cadastro por etapa do assistente (chave = número da etapa)
   const [stepErrors, setStepErrors] = useState<Record<number, string[]>>({});
-  const [gradeLevels, setGradeLevels] = useState<GradeLevel[]>([]);
   const [summary, setSummary] = useState({
     admin: 0,
     turmas: 0,
@@ -220,15 +220,19 @@ export default function UnidadesPage() {
   const {
     data: schools,
     loading,
+    error: schoolsError,
     refetch,
   } = useQuery<School[]>(() => schoolsApi.list() as Promise<School[]>, []);
 
-  useEffect(() => {
-    schoolsApi
-      .gradeLevels()
-      .then((d) => setGradeLevels(d as GradeLevel[]))
-      .catch(() => {});
-  }, []);
+  const {
+    data: gradeLevelData,
+    error: gradesError,
+    refetch: retryGrades,
+  } = useQuery<GradeLevel[]>(
+    () => schoolsApi.gradeLevels() as Promise<GradeLevel[]>,
+    [],
+  );
+  const gradeLevels = gradeLevelData ?? [];
 
   const totals = {
     students: (schools ?? []).reduce((s, u) => s + Number(u.student_count), 0),
@@ -274,21 +278,21 @@ export default function UnidadesPage() {
           .trim()
           .toLowerCase()
           .replace(/^\uFEFF/, ""),
-      complete: (results: any) => {
+      complete: (results: Papa.ParseResult<Record<string, string>>) => {
         if (results.errors.length > 0) {
           notify(
             "Erro ao analisar o CSV: " +
-              results.errors.map((e: any) => e.message).join(", "),
+              results.errors.map((e) => e.message).join(", "),
           );
           return;
         }
-        const rows = (results.data as Record<string, string>[]).filter((r) =>
+        const rows = results.data.filter((r) =>
           Object.values(r).some((v) => String(v ?? "").trim()),
         );
         setCsvRows(rows);
         setCsvResults(null);
       },
-      error: (error: any) => {
+      error: (error: Error) => {
         notify("Erro ao ler o arquivo CSV: " + error.message);
       },
     });
@@ -666,8 +670,12 @@ export default function UnidadesPage() {
       )
     )
       return;
-    await schoolsApi.delete(s.id);
-    refetch();
+    try {
+      await schoolsApi.delete(s.id);
+      refetch();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao mover a unidade para a lixeira.");
+    }
   }
 
   // ── Helpers ──────────────────────────────────────────────────
@@ -696,7 +704,9 @@ export default function UnidadesPage() {
 
   // ── Wizard steps content ─────────────────────────────────────
 
-  function StepIndicator() {
+  // Funções de desenho (não componentes): chamadas como {renderX()} para o
+  // React não recriar o componente a cada render.
+  function renderStepIndicator() {
     return (
       <div className="flex items-center justify-between mb-6">
         {WIZARD_STEPS.map((s, i) => {
@@ -765,7 +775,7 @@ export default function UnidadesPage() {
     );
   }
 
-  function WizardActions({
+  function renderWizardActions({
     onSave,
     saveLabel,
     canSave = true,
@@ -851,6 +861,8 @@ export default function UnidadesPage() {
           >
             {loading
               ? "Carregando…"
+              : schoolsError
+              ? "—"
               : `${totals.active} unidade${totals.active !== 1 ? "s" : ""} ativa${totals.active !== 1 ? "s" : ""}`}
           </p>
         </div>
@@ -892,19 +904,19 @@ export default function UnidadesPage() {
           {
             icon: "👨‍🚀",
             label: "Total Alunos",
-            value: totals.students,
+            value: schoolsError ? "—" : totals.students,
             color: "#60a5fa",
           },
           {
             icon: "👨‍🏫",
             label: "Total Professores",
-            value: totals.teachers,
+            value: schoolsError ? "—" : totals.teachers,
             color: "#34d399",
           },
           {
             icon: "🏛",
             label: "Unidades Ativas",
-            value: totals.active,
+            value: schoolsError ? "—" : totals.active,
             color: "#f0c040",
           },
         ].map((s) => (
@@ -945,7 +957,11 @@ export default function UnidadesPage() {
         </div>
       )}
 
-      {!loading && (!schools || schools.length === 0) && (
+      {!loading && schoolsError && (
+        <LoadError compact error={schoolsError} onRetry={refetch} />
+      )}
+
+      {!loading && !schoolsError && (!schools || schools.length === 0) && (
         <div className="flex flex-col items-center gap-4 py-16 text-center">
           <span className="text-6xl">🏛</span>
           <p className="text-lg font-bold text-white">
@@ -962,7 +978,7 @@ export default function UnidadesPage() {
       )}
 
       {/* School list */}
-      {!loading && schools && schools.length > 0 && (
+      {!loading && !schoolsError && schools && schools.length > 0 && (
         <div className="space-y-3">
           {schools.map((u) => {
             const isOpen = selected === u.id;
@@ -1195,11 +1211,7 @@ export default function UnidadesPage() {
       {/* ── WIZARD MODAL ────────────────────────────────────── */}
       {step > 0 && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{
-            background: "rgba(0,0,0,0.8)",
-            backdropFilter: "blur(10px)",
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
         >
           <div
             className="w-full max-w-lg rounded-3xl p-6 overflow-y-auto space-y-5"
@@ -1240,7 +1252,7 @@ export default function UnidadesPage() {
               </div>
             )}
 
-            <StepIndicator />
+            {renderStepIndicator()}
 
             {/* ── Step 1: Unidade ── */}
             {step === 1 && (
@@ -1342,12 +1354,7 @@ export default function UnidadesPage() {
                     Pendente: {schoolFormMissing.join(", ")}
                   </p>
                 )}
-                <WizardActions
-                  onSave={handleSaveSchool}
-                  saveLabel="Criar Unidade →"
-                  canSave={schoolFormMissing.length === 0}
-                  canSkip={false}
-                />
+                {renderWizardActions({ onSave: handleSaveSchool, saveLabel: "Criar Unidade →", canSave: schoolFormMissing.length === 0, canSkip: false })}
               </div>
             )}
 
@@ -1398,10 +1405,7 @@ export default function UnidadesPage() {
                     onChange={(v) => setAdminForm((p) => ({ ...p, cpf: v }))}
                   />
                 </div>
-                <WizardActions
-                  onSave={handleSaveAdmin}
-                  saveLabel="Salvar Administrador →"
-                />
+                {renderWizardActions({ onSave: handleSaveAdmin, saveLabel: "Salvar Administrador →" })}
               </div>
             )}
 
@@ -1453,6 +1457,14 @@ export default function UnidadesPage() {
                           updateRow(setTurmas, i, { grade_level_id: v })
                         }
                       />
+                      {gradesError && (
+                        <LoadError
+                          compact
+                          what="os anos"
+                          error={gradesError}
+                          onRetry={retryGrades}
+                        />
+                      )}
                       <FormField
                         label="Nome da Turma"
                         value={t.name}
@@ -1479,10 +1491,7 @@ export default function UnidadesPage() {
                 >
                   + Adicionar Turma
                 </button>
-                <WizardActions
-                  onSave={handleSaveTurmas}
-                  saveLabel="Salvar Turmas →"
-                />
+                {renderWizardActions({ onSave: handleSaveTurmas, saveLabel: "Salvar Turmas →" })}
               </div>
             )}
 
@@ -1624,8 +1633,7 @@ export default function UnidadesPage() {
                 >
                   + Adicionar Coordenador
                 </button>
-                <WizardActions
-                  onSave={() =>
+                {renderWizardActions({ onSave: () =>
                     handleSaveUsers(
                       pedagogicos,
                       setPedagogicos,
@@ -1633,10 +1641,7 @@ export default function UnidadesPage() {
                       4,
                       "pedagogicos",
                       turmasApi.addPedagogico,
-                    )
-                  }
-                  saveLabel="Salvar Pedagógico →"
-                />
+                    ), saveLabel: "Salvar Pedagógico →" })}
               </div>
             )}
 
@@ -1777,8 +1782,7 @@ export default function UnidadesPage() {
                 >
                   + Adicionar Professor
                 </button>
-                <WizardActions
-                  onSave={() =>
+                {renderWizardActions({ onSave: () =>
                     handleSaveUsers(
                       professores,
                       setProfessores,
@@ -1786,10 +1790,7 @@ export default function UnidadesPage() {
                       5,
                       "professores",
                       turmasApi.addProfessor,
-                    )
-                  }
-                  saveLabel="Salvar Professores →"
-                />
+                    ), saveLabel: "Salvar Professores →" })}
               </div>
             )}
 
@@ -1894,10 +1895,7 @@ export default function UnidadesPage() {
                 >
                   + Adicionar Aluno
                 </button>
-                <WizardActions
-                  onSave={handleSaveAlunos}
-                  saveLabel="Salvar Alunos →"
-                />
+                {renderWizardActions({ onSave: handleSaveAlunos, saveLabel: "Salvar Alunos →" })}
               </div>
             )}
 
@@ -2007,11 +2005,7 @@ export default function UnidadesPage() {
       {/* ── EDIT MODAL (simple) ──────────────────────────────── */}
       {editModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{
-            background: "rgba(0,0,0,0.75)",
-            backdropFilter: "blur(8px)",
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setEditModal(null);
           }}
@@ -2160,11 +2154,7 @@ export default function UnidadesPage() {
       {/* ── CSV IMPORT MODAL ────────────────────────────────── */}
       {csvModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{
-            background: "rgba(0,0,0,0.8)",
-            backdropFilter: "blur(10px)",
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) closeCsvModal();
           }}

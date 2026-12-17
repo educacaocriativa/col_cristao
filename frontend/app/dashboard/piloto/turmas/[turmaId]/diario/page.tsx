@@ -1,9 +1,11 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { diarioApi, turmasApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
+import LoadError from "../../../../_components/LoadError";
+import { useHydrated } from "../../../../../_lib/useStoredUser";
 import { notify } from "@/app/_lib/notify";
 
 interface Subject { id: string; subject_id: string; name: string; color: string; }
@@ -20,6 +22,8 @@ interface DiaryEntry {
   subject_name: string;
   subject_color: string;
   teacher_name: string;
+  /** Falso nos registros de quem dava a aula antes: só leitura. */
+  can_edit?: boolean;
 }
 
 interface EditState {
@@ -46,18 +50,21 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
   const [saving, setSaving]   = useState(false);
   const [saved, setSaved]     = useState(false);
 
-  const { data: turma } = useQuery<TurmaBase>(
+  const { data: turma, refetch: retryTurma, error: turmaError } = useQuery<TurmaBase>(
     () => turmasApi.get(turmaId) as Promise<TurmaBase>,
     [turmaId]
   );
 
   // Auto-open from chamada redirect (reads ?date=&subject_id= on client)
-  useEffect(() => {
-    if (typeof window === "undefined" || editing) return;
+  // (lido uma vez, já no navegador, durante o render — sem efeito)
+  const hydrated = useHydrated();
+  const [urlRead, setUrlRead] = useState(false);
+  if (hydrated && !urlRead) {
+    setUrlRead(true);
     const sp = new URLSearchParams(window.location.search);
     const preDate = sp.get("date");
     const preSubjectId = sp.get("subject_id");
-    if (preDate && preSubjectId) {
+    if (preDate && preSubjectId && !editing) {
       setEditing({
         date: preDate,
         subject_id: preSubjectId,
@@ -67,10 +74,9 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
         resources: "",
       });
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }
 
-  const { data: entries, loading, refetch } = useQuery<DiaryEntry[]>(
+  const { data: entries, loading, refetch, error: entriesError } = useQuery<DiaryEntry[]>(
     () => diarioApi.list({ class_id: turmaId }) as Promise<DiaryEntry[]>,
     [turmaId]
   );
@@ -256,6 +262,8 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
   }
 
   // ── LIST VIEW ────────────────────────────────────────────
+  if (turmaError ?? entriesError) return <LoadError error={turmaError ?? entriesError} onRetry={() => { if (turmaError) retryTurma(); if (entriesError) refetch(); }} />;
+
   return (
     <div className="p-6 space-y-5">
       <div>
@@ -320,7 +328,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
                       {entry.subject_name}{entry.teacher_name ? ` · por ${entry.teacher_name}` : ""}
                     </p>
                   </div>
-                  <div className="flex gap-1.5 shrink-0">
+                  {entry.can_edit !== false && <div className="flex gap-1.5 shrink-0">
                     <button onClick={() => openEdit(entry)}
                       className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
                       style={{ background: "rgba(240,192,64,0.1)", color: "#f0c040" }}>
@@ -331,7 +339,7 @@ export default function DiarioPage({ params }: { params: Promise<{ turmaId: stri
                       style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>
                       🗑
                     </button>
-                  </div>
+                  </div>}
                 </div>
                 <p className="text-sm leading-relaxed mb-3" style={{ color: "rgba(255,255,255,0.8)" }}>
                   {entry.content}

@@ -4,6 +4,7 @@ import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { turmasApi, gradeItemsApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
+import LoadError from "../../../../_components/LoadError";
 import { getInitials, getScoreColor } from "../../../../_lib/dashboardUtils";
 import { notify } from "@/app/_lib/notify";
 
@@ -52,20 +53,20 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
   const [savingItem, setSavingItem]         = useState(false);
   const [scoreEdits, setScoreEdits]         = useState<Record<string, Record<string, string>>>({});
   const [savingScores, setSavingScores]     = useState<string | null>(null);
+  const [touched, setTouched]               = useState<string[]>([]); // avaliações com nota digitada e não salva
   const [expandedItem, setExpandedItem]     = useState<string | null>(null);
 
-  const { data: turma } = useQuery<TurmaBase>(
+  const { data: turma, refetch: retryTurma, error: turmaError } = useQuery<TurmaBase>(
     () => turmasApi.get(turmaId) as Promise<TurmaBase>,
     [turmaId]
   );
 
-  useEffect(() => {
-    if (turma?.subjects.length && !subjectId) {
-      setSubjectId(turma.subjects[0].subject_id);
-    }
-  }, [turma, subjectId]);
+  // (ajuste durante o render: a condição deixa de valer logo após a escolha)
+  if (turma?.subjects.length && !subjectId) {
+    setSubjectId(turma.subjects[0].subject_id);
+  }
 
-  const { data: gradeData, loading, refetch } = useQuery<GradeData>(
+  const { data: gradeData, loading, refetch, error: gradeDataError } = useQuery<GradeData>(
     subjectId
       ? () => gradeItemsApi.list(turmaId, { subject_id: subjectId, bimester: String(activeBimester) }) as Promise<GradeData>
       : null,
@@ -73,7 +74,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
   );
 
   // Activities available for linking (expedition type)
-  const { data: availableActivities } = useQuery<ActivityOption[]>(
+  const { data: availableActivities, refetch: retryAvailableActivities, error: availableActivitiesError } = useQuery<ActivityOption[]>(
     subjectId && showAddItem && itemForm.item_type === "expedicao"
       ? () => gradeItemsApi.activitiesForGrading(turmaId, { subject_id: subjectId }) as Promise<ActivityOption[]>
       : null,
@@ -81,8 +82,19 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
   );
 
   // Sync manual score edits
-  useEffect(() => {
-    if (!gradeData) return;
+  const [seenGradeData, setSeenGradeData] = useState(gradeData);
+  if (seenGradeData !== gradeData) {
+    setSeenGradeData(gradeData);
+    if (gradeData) {
+      // Salvar uma avaliação recarrega tudo: o que foi digitado nas outras continua
+      const fresh = scoreEditsFrom(gradeData);
+      const keep = touched.filter((id) => fresh[id]);
+      keep.forEach((id) => { fresh[id] = scoreEdits[id] ?? fresh[id]; });
+      setScoreEdits(fresh);
+      if (keep.length !== touched.length) setTouched(keep);
+    }
+  }
+  function scoreEditsFrom(gradeData: NonNullable<typeof seenGradeData>) {
     const edits: Record<string, Record<string, string>> = {};
     gradeData.items
       .filter((i) => i.item_type === "sala")
@@ -92,8 +104,24 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
           .filter((s) => s.item_id === item.id)
           .forEach((s) => { edits[item.id][s.student_id] = s.score !== null ? String(s.score) : ""; });
       });
-    setScoreEdits(edits);
-  }, [gradeData]);
+    return edits;
+  }
+
+  // Fechar ou recarregar a página com notas não salvas: o navegador avisa
+  const dirty = touched.length > 0;
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  /** Sair desta lista descarta as notas não salvas: pergunta antes. */
+  function leaveList(go: () => void) {
+    if (dirty && !confirm("Há notas digitadas que ainda não foram salvas.\n\nSair sem salvar?")) return;
+    setTouched([]);
+    go();
+  }
 
   const students = turma?.students ?? [];
   const items = gradeData?.items ?? [];
@@ -171,6 +199,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
           : null,
       }));
       await gradeItemsApi.saveScores(turmaId, itemId, scores);
+      setTouched((prev) => prev.filter((id) => id !== itemId));
       refetch();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao salvar notas.");
@@ -199,11 +228,13 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
     setItemForm({ ...BLANK_ITEM });
   }
 
+  if (turmaError ?? gradeDataError ?? availableActivitiesError) return <LoadError error={turmaError ?? gradeDataError ?? availableActivitiesError} onRetry={() => { if (turmaError) retryTurma(); if (gradeDataError) refetch(); if (availableActivitiesError) retryAvailableActivities(); }} />;
+
   return (
     <div className="p-6 space-y-5">
       {/* Header */}
       <div>
-        <button onClick={() => router.back()} className="text-xs mb-3 flex items-center gap-1"
+        <button onClick={() => leaveList(() => router.back())} className="text-xs mb-3 flex items-center gap-1"
           style={{ color: "rgba(255,255,255,0.4)" }}>
           ← {turma?.full_name ?? "Turma"}
         </button>
@@ -233,7 +264,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
         <div className="flex gap-2 overflow-x-auto pb-1">
           {turma.subjects.map((sub) => (
             <button key={sub.subject_id}
-              onClick={() => setSubjectId(sub.subject_id)}
+              onClick={() => { if (sub.subject_id !== subjectId) leaveList(() => setSubjectId(sub.subject_id)); }}
               className="px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0"
               style={{
                 background: subjectId === sub.subject_id ? `${sub.color}25` : "rgba(255,255,255,0.05)",
@@ -249,7 +280,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
       {/* Bimester tabs */}
       <div className="flex gap-2 overflow-x-auto pb-1">
         {BIMESTERS.map((b) => (
-          <button key={b} onClick={() => setActiveBimester(b)}
+          <button key={b} onClick={() => { if (b !== activeBimester) leaveList(() => setActiveBimester(b)); }}
             className="px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0"
             style={{
               background: activeBimester === b ? "rgba(240,192,64,0.2)" : "rgba(255,255,255,0.05)",
@@ -309,7 +340,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
 
         // For expedição: scores from autoScores
         const autoScoresForItem = (gradeData?.autoScores ?? []).filter((s) => s.item_id === item.id);
-        const completedStudents = autoScoresForItem.filter((s) => s.activity_status === "completed").length;
+        const completedStudents = autoScoresForItem.filter((s) => s.activity_status === "completed" || s.activity_status === "late").length;
         const scoredCount = isExpedicao
           ? completedStudents
           : students.filter((s) => scoreEdits[item.id]?.[s.id] !== undefined && scoreEdits[item.id]?.[s.id] !== "").length;
@@ -357,6 +388,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                   className="px-3 py-1.5 rounded-xl text-xs font-semibold"
                   style={{ background: `${itemColor}15`, color: itemColor }}>
                   {isOpen ? "Fechar" : "Ver Notas"}
+                  {touched.includes(item.id) && <span style={{ color: "#fbbf24" }}> · não salvas</span>}
                 </button>
               </div>
             </div>
@@ -450,8 +482,10 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                           <input
                             type="number" min="0" max={item.max_score} placeholder="—"
                             value={val}
+                            disabled={savingScores !== null}
                             onChange={(e) => {
                               const raw = e.target.value;
+                              setTouched((prev) => prev.includes(item.id) ? prev : [...prev, item.id]);
                               const clamped = raw === "" ? "" : String(Math.min(item.max_score, Math.max(0, Number(raw))));
                               setScoreEdits((prev) => ({
                                 ...prev,
@@ -469,7 +503,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                       );
                     })}
                     <button onClick={() => handleSaveScores(item.id)}
-                      disabled={savingScores === item.id}
+                      disabled={savingScores !== null}
                       className="w-full mt-3 py-2.5 rounded-xl font-bold text-sm disabled:opacity-50"
                       style={{ background: `linear-gradient(135deg,${itemColor},${itemColor}cc)`, color: "#fff" }}>
                       {savingScores === item.id ? "Salvando…" : "💾 Salvar Notas"}
@@ -526,7 +560,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                           scoreVal = v !== undefined && v !== "" ? Number(v) : null;
                         } else {
                           const auto = gradeData?.autoScores.find((s) => s.item_id === item.id && s.student_id === st.id);
-                          if (auto?.score != null && auto.activity_status === "completed") {
+                          if (auto?.score != null && (auto.activity_status === "completed" || auto.activity_status === "late")) {
                             const actMax = item.activity_max_score ?? 100;
                             scoreVal = (auto.score / actMax) * item.max_score;
                           }
@@ -554,8 +588,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
 
       {/* Add/Edit Item Modal */}
       {showAddItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-5 overflow-y-auto max-h-[92vh]"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>
@@ -592,7 +625,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
               <div>
                 <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Nome *</label>
                 <input type="text" placeholder="Ex: Prova 1, Trabalho de Grupo…"
-                  value={itemForm.name}
+                  value={itemForm.name} maxLength={200}
                   onChange={(e) => setItemForm((p) => ({ ...p, name: e.target.value }))}
                   className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
                   style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }}
@@ -624,8 +657,8 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                     <label className="text-xs font-semibold mb-1.5 block" style={{ color: "#f0c040" }}>
                       ⭐ Moedas Estelares (proporcional à nota)
                     </label>
-                    <input type="number" min="0" max="9999" value={itemForm.max_coins}
-                      onChange={(e) => setItemForm((p) => ({ ...p, max_coins: Number(e.target.value) }))}
+                    <input type="number" min="0" max="9999" step="1" value={itemForm.max_coins}
+                      onChange={(e) => setItemForm((p) => ({ ...p, max_coins: Math.max(0, Math.round(Number(e.target.value) || 0)) }))}
                       className="w-full px-3 py-2.5 rounded-xl text-sm text-white outline-none"
                       style={{ background: "rgba(240,192,64,0.07)", border: "1px solid rgba(240,192,64,0.2)" }}
                       placeholder="0 = sem moedas"

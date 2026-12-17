@@ -4,6 +4,7 @@ import { useState } from "react";
 import { relatoriosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
 import { getScoreColor } from "../../_lib/dashboardUtils";
+import YearButtons from "../../_components/YearButtons";
 
 interface Resumo { media: number | null; alunos_avaliados: number; alunos_abaixo: number; alunos_total: number; frequencia: number | null; }
 interface ClassAvg { class_id: string; class_name: string; alunos: number; media: number | null; abaixo: number; frequencia: number | null; }
@@ -12,6 +13,8 @@ interface AtRisk { student_id: string; student_name: string; class_name: string;
 interface LowAtt { student_id: string; student_name: string; class_name: string; faltas: number; aulas: number; frequencia: number; }
 
 interface DesempenhoData {
+  years?: number[];
+  year?: number | null;
   passing: number;
   minAttendance: number;
   resumo: Resumo;
@@ -38,11 +41,15 @@ function recomendacoes(cls: ClassAvg, risk: AtRisk[], low: LowAtt[], passing: nu
 
 export default function DesempenhoPage() {
   const [bimester, setBimester] = useState("");
+  const [year, setYear] = useState<number | null>(null);
   const [expandedClass, setExpandedClass] = useState<string | null>(null);
 
   const { data, loading, error } = useQuery<DesempenhoData>(
-    () => relatoriosApi.desempenho(bimester ? { bimester } : undefined) as Promise<DesempenhoData>,
-    [bimester]
+    () => relatoriosApi.desempenho({
+      ...(bimester ? { bimester } : {}),
+      ...(year ? { year: String(year) } : {}),
+    }) as Promise<DesempenhoData>,
+    [bimester, year]
   );
 
   const passing = data?.passing ?? 70;
@@ -68,6 +75,8 @@ export default function DesempenhoPage() {
           {[1, 2, 3, 4].map((b) => <option key={b} value={b} style={{ background: "#0a1638" }}>{b}º bimestre</option>)}
         </select>
       </div>
+
+      <YearButtons years={data?.years ?? []} shown={data?.year ?? null} onPick={(y) => { setYear(y); setExpandedClass(null); }} />
 
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

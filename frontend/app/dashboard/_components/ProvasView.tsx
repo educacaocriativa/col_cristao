@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { provasApi } from "../../_lib/api";
+import { notify } from "@/app/_lib/notify";
 
 interface ProvaPdf {
   id: string;
@@ -36,6 +37,7 @@ export default function ProvasView({ canUpload }: { canUpload: boolean }) {
   const [name, setName] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -49,7 +51,8 @@ export default function ProvasView({ canUpload }: { canUpload: boolean }) {
   }
 
   useEffect(() => {
-    refetch()
+    provasApi.list()
+      .then((data) => setProvas(data as ProvaPdf[]))
       .catch((err) => setError(err instanceof Error ? err.message : "Erro ao carregar provas."))
       .finally(() => setLoading(false));
   }, []);
@@ -80,6 +83,19 @@ export default function ProvasView({ canUpload }: { canUpload: boolean }) {
     }
   }
 
+  async function removeProva(prova: ProvaPdf) {
+    if (!confirm(`Remover a prova "${prova.name}"?\n\nEla some para todas as unidades e o arquivo é apagado. Não dá para desfazer.`)) return;
+    setRemoving(prova.id);
+    try {
+      await provasApi.delete(prova.id);
+      setProvas((list) => list.filter((p) => p.id !== prova.id));
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao remover prova.");
+    } finally {
+      setRemoving(null);
+    }
+  }
+
   return (
     <div className="p-6 space-y-5">
       {canUpload && (
@@ -95,6 +111,7 @@ export default function ProvasView({ canUpload }: { canUpload: boolean }) {
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                maxLength={255}
                 placeholder="Ex: Prova 1 - Matematica"
                 className="input-base"
               />
@@ -181,6 +198,7 @@ export default function ProvasView({ canUpload }: { canUpload: boolean }) {
                     {prova.created_by_name ? ` | ${prova.created_by_name}` : ""}
                   </p>
                 </div>
+                <div className="flex gap-2 shrink-0">
                 <a
                   href={provasApi.downloadUrlWithToken(prova.id)}
                   className="px-4 py-2 rounded-xl text-sm font-bold"
@@ -191,6 +209,17 @@ export default function ProvasView({ canUpload }: { canUpload: boolean }) {
                 >
                   Baixar
                 </a>
+                {canUpload && (
+                  <button
+                    onClick={() => removeProva(prova)}
+                    disabled={removing !== null}
+                    className="px-4 py-2 rounded-xl text-sm font-bold disabled:opacity-50"
+                    style={{ background: "rgba(248,113,113,0.12)", color: "#f87171" }}
+                  >
+                    {removing === prova.id ? "Removendo..." : "Remover"}
+                  </button>
+                )}
+                </div>
               </div>
             ))}
           </div>

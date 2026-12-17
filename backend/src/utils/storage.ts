@@ -4,13 +4,13 @@ import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import type { Response } from 'express';
 import dotenv from 'dotenv';
-import { DeleteObjectCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 
 dotenv.config();
 
 /**
- * Onde ficam os arquivos enviados (livros, materiais e provas).
+ * Onde ficam os arquivos enviados (livros, materiais, provas e materiais adaptados).
  *
  * Com S3_BUCKET: no S3, em <pasta>/<arquivo>. O disco só guarda o arquivo
  * durante o envio. Assim o servidor pode ser recriado sem perder nada.
@@ -18,7 +18,7 @@ dotenv.config();
  *
  * As credenciais da AWS vêm do papel (IAM role) do servidor: nada de chave no .env.
  */
-export type UploadFolder = 'books' | 'materials' | 'provas';
+export type UploadFolder = 'books' | 'materials' | 'provas' | 'adapted-materials' | 'adapted-materials/covers';
 
 const BUCKET = (process.env.S3_BUCKET || '').trim();
 // O padrão do SDK são 50 conexões; com uma turma inteira abrindo livros, o resto ficaria na fila.
@@ -55,6 +55,12 @@ export async function storeUpload(folder: UploadFolder, file: Express.Multer.Fil
     throw new Error('Não foi possível guardar o arquivo. Tente novamente.');
   }
   await removeLocal(folder, file.filename);
+}
+
+/** Guarda um arquivo pequeno que está na memória (fotos de capa). Chamar antes de gravar no banco. */
+export async function storeBuffer(folder: UploadFolder, name: string, content: Buffer, contentType: string): Promise<void> {
+  if (!s3) { await fs.promises.writeFile(localPath(folder, name), content); return; }
+  await s3.send(new PutObjectCommand({ Bucket: BUCKET, Key: s3Key(folder, name), Body: content, ContentType: contentType }));
 }
 
 /** Apaga o arquivo. Falha não interrompe quem chamou: só vai para o log. */

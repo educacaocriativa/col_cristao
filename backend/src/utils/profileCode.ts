@@ -76,8 +76,24 @@ export function initialPassword(profileCode: string, cpf?: string | null): strin
   return digits.length >= 3 ? `${profileCode}@${digits.substring(0, 3)}` : `${profileCode}@CC2`;
 }
 
-/** Mensagem legível para violação de UNIQUE (código 23505) ao cadastrar usuários. */
-export function uniqueViolationMessage(err: any): string {
+/**
+ * Mensagem para violação de UNIQUE (código 23505) ao gravar usuários. O e-mail e o CPF de
+ * quem foi removido continuam reservados: nesse caso, explica como trazer a pessoa de volta.
+ */
+export async function duplicateUserMessage(err: any): Promise<string> {
+  const value = /=\((.+)\) /.exec(err?.detail ?? '')?.[1];
+  const [label, sql] = err?.constraint === 'users_email_key'
+    ? ['E-mail', `SELECT 1 FROM users WHERE email = $1 AND deleted_at IS NOT NULL`]
+    : err?.constraint === 'student_profiles_cpf_key'
+      ? ['CPF', `SELECT 1 FROM student_profiles sp JOIN users u ON u.id = sp.user_id WHERE sp.cpf = $1 AND u.deleted_at IS NOT NULL`]
+      : [null, ''];
+  if (label && value && (await query(sql, [value])).rows.length) {
+    return `${label} de um usuário que foi removido. Para usar de novo, o Admin geral precisa restaurá-lo em Usuários → Removidos.`;
+  }
+  return uniqueViolationMessage(err);
+}
+
+function uniqueViolationMessage(err: any): string {
   switch (err?.constraint) {
     case 'users_email_key':
       return 'E-mail já cadastrado.';

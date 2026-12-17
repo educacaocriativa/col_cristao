@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 import { alunosApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import { useHydrated } from "../../../_lib/useStoredUser";
 
 export interface Filho {
   id: string;
@@ -30,9 +31,11 @@ function readStored(): string | null {
 export function FilhoProvider({ children }: { children: React.ReactNode }) {
   const { data, loading, error } = useQuery<Filho[]>(() => alunosApi.getFilhos() as Promise<Filho[]>, []);
   const filhos = useMemo(() => data ?? [], [data]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  useEffect(() => { setSelectedId(readStored()); }, []);
+  // Escolha feita nesta visita; sem ela, vale a última escolha salva no navegador.
+  const [chosenId, setSelectedId] = useState<string | null>(null);
+  const hydrated = useHydrated();
+  const storedId = useMemo(() => (hydrated ? readStored() : null), [hydrated]);
+  const selectedId = chosenId ?? storedId;
 
   const filho = filhos.find((f) => f.id === selectedId) ?? filhos[0] ?? null;
 

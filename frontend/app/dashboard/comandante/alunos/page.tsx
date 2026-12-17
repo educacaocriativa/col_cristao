@@ -2,10 +2,12 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
-import { alunosApi, turmasApi, usuariosApi } from "../../../_lib/api";
+import LoadError from "../../_components/LoadError";
+import { alunosApi, ApiError, turmasApi, usuariosApi } from "../../../_lib/api";
 import ResetPasswordButton from "../../_components/ResetPasswordButton";
 import React from "react";
 import { notify } from "@/app/_lib/notify";
+import { formatCpf, parseShift, shiftLabel, turmaLabel } from "../../_lib/dashboardUtils";
 
 // ── tipos ──────────────────────────────────────────────────────
 interface Aluno {
@@ -17,6 +19,13 @@ interface Aluno {
   mother_email: string | null; father_name: string | null;
   father_email: string | null; father_whatsapp: string | null;
   mother_has_access?: boolean; father_has_access?: boolean;
+  /** O e-mail já é de um responsável de outra unidade, que não enxerga este aluno. */
+  mother_other_unit?: boolean; father_other_unit?: boolean;
+  class_ids?: string[];
+  rg?: string | null; sere_enrollment?: string | null;
+  address?: string | null; address_number?: string | null; address_complement?: string | null;
+  neighborhood?: string | null; city?: string | null; state?: string | null; zip_code?: string | null;
+  student_email?: string | null; student_whatsapp?: string | null;
 }
 type CsvResult = {
   row: number; name: string; success: boolean; error?: string; warnings?: string[];
@@ -24,7 +33,9 @@ type CsvResult = {
 };
 
 const EMPTY_EDIT = {
-  name: "", email: "", whatsapp: "", birth_date: "", internal_enrollment: "",
+  name: "", email: "", cpf: "", whatsapp: "", birth_date: "", internal_enrollment: "",
+  rg: "", sere_enrollment: "", student_email: "", student_whatsapp: "",
+  address: "", address_number: "", address_complement: "", neighborhood: "", city: "", state: "", zip_code: "",
   mother_name: "", mother_email: "", mother_whatsapp: "",
   father_name: "", father_email: "", father_whatsapp: "",
 };
@@ -35,6 +46,22 @@ function formatBirth(v: string | null): string {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
 }
 interface Turma { id: string; full_name: string; shift: string; }
+const normName = (v: string) => v.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Turma da linha da planilha. Na dúvida (mesmo nome em dois turnos) não escolhe: avisa. */
+function findCsvTurma(turmas: Turma[], name: string, shiftText: string): { id?: string; warning?: string } {
+  if (!name.trim()) return {};
+  const fail = (why: string) => ({ warning: `${why} O aluno ficou sem turma.` });
+  const same = turmas.filter((t) => normName(t.full_name) === normName(name));
+  if (!same.length) return fail(`Turma não encontrada: ${name}.`);
+  const shift = shiftText.trim() ? parseShift(shiftText) : null;
+  if (shiftText.trim() && !shift) return fail(`Turno não reconhecido: ${shiftText} (use manhã, tarde, noturno ou integral).`);
+  const found = shift ? same.filter((t) => t.shift === shift) : same;
+  const shifts = same.map((t) => shiftLabel(t.shift)).join(", ");
+  if (!found.length) return fail(`${name} não existe no turno ${shiftLabel(shift!)} (existe em: ${shifts}).`);
+  if (found.length > 1) return fail(`Há ${found.length} turmas chamadas ${name} (${shifts}). Preencha a coluna turno.`);
+  return { id: found[0].id };
+}
 
 const BRA_STATES = [
   "AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS",
@@ -62,9 +89,6 @@ const EMPTY_FORM = {
 
 function getInitials(name: string) {
   return name.split(" ").map(n => n[0]).join("").slice(0, 2).toUpperCase();
-}
-function formatPhone(v: string | null) {
-  return v ? v.replace(/\D/g, "").replace(/(\d{2})(\d{5})(\d{4})/, "($1) $2-$3") : "";
 }
 
 // ── página ─────────────────────────────────────────────────────
@@ -108,24 +132,24 @@ export default function AlunosAdminPage() {
   const [parentResult, setParentResult] = useState<{ name: string; email: string; password: string } | null>(null);
   const [editForm,   setEditForm]   = useState({ ...EMPTY_EDIT });
   const [editSaving, setEditSaving] = useState(false);
+  // Trocar o e-mail do responsável mexe na conta dele: quem edita escolhe como
+  const [guardianAsk, setGuardianAsk] = useState<{ message: string; canAll: boolean } | null>(null);
   const [busyId,     setBusyId]     = useState<string | null>(null);
 
-  const { data: alunos, loading, refetch } = useQuery<Aluno[]>(
+  const { data: alunos, loading, error: alunosError, refetch } = useQuery<Aluno[]>(
     () => alunosApi.list() as Promise<Aluno[]>, []
   );
-  const { data: turmas } = useQuery<Turma[]>(
+  const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
   );
 
   const filtered = useMemo(() => (alunos ?? []).filter(a =>
-    (!classFilter || (a.classes ?? "").includes(
-      (turmas ?? []).find(t => t.id === classFilter)?.full_name ?? ""
-    )) &&
+    (!classFilter || (a.class_ids ?? []).includes(classFilter)) &&
     (!search ||
       a.name.toLowerCase().includes(search.toLowerCase()) ||
       (a.internal_enrollment ?? "").includes(search) ||
       (a.email ?? "").toLowerCase().includes(search.toLowerCase()))
-  ), [alunos, classFilter, turmas, search]);
+  ), [alunos, classFilter, search]);
 
   const f = (field: keyof typeof EMPTY_FORM, value: string) =>
     setForm(p => ({ ...p, [field]: value }));
@@ -149,6 +173,9 @@ export default function AlunosAdminPage() {
   async function handleSave() {
     if (!form.name.trim() || !form.email.trim() || !form.cpf.trim()) {
       setActiveSection(0); return;
+    }
+    if (form.cpf.replace(/\D/g, "").length !== 11) {
+      setActiveSection(0); notify("CPF inválido: use os 11 números."); return;
     }
     setSaving(true);
     try {
@@ -185,7 +212,12 @@ export default function AlunosAdminPage() {
   // ── Editar / desativar / copiar senha ───────────────────────────
   function openEdit(a: Aluno) {
     setEditing(a);
+    setGuardianAsk(null);
     setEditForm({
+      cpf: formatCpf(a.cpf), rg: a.rg ?? "", sere_enrollment: a.sere_enrollment ?? "",
+      student_email: a.student_email ?? "", student_whatsapp: a.student_whatsapp ?? "",
+      address: a.address ?? "", address_number: a.address_number ?? "", address_complement: a.address_complement ?? "",
+      neighborhood: a.neighborhood ?? "", city: a.city ?? "", state: a.state ?? "", zip_code: a.zip_code ?? "",
       name: a.name ?? "", email: a.email ?? "", whatsapp: a.whatsapp ?? "",
       birth_date: a.birth_date ?? "", internal_enrollment: a.internal_enrollment ?? "",
       mother_name: a.mother_name ?? "", mother_email: a.mother_email ?? "", mother_whatsapp: a.mother_whatsapp ?? "",
@@ -193,14 +225,21 @@ export default function AlunosAdminPage() {
     });
   }
 
-  async function handleSaveEdit() {
+  async function handleSaveEdit(guardianScope?: "all" | "only") {
     if (!editing) return;
     setEditSaving(true);
     try {
-      await alunosApi.update(editing.id, editForm);
+      const r = await alunosApi.update(editing.id, { ...editForm, guardian_scope: guardianScope }) as { message: string; accounts_moved?: number };
+      if (r.accounts_moved) notify(r.message, "success", { sticky: true });
       setEditing(null);
+      setGuardianAsk(null);
       refetch();
     } catch (err) {
+      if (err instanceof ApiError && err.code === "GUARDIAN_EMAIL") {
+        setGuardianAsk({ message: err.message, canAll: err.data.can_update_all === true });
+        return;
+      }
+      setGuardianAsk(null);
       notify(err instanceof Error ? err.message : "Erro ao salvar aluno.");
     } finally {
       setEditSaving(false);
@@ -267,9 +306,9 @@ export default function AlunosAdminPage() {
   // ── CSV handlers ─────────────────────────────────────────────
 
   function downloadAlunosTemplate() {
-    const header = 'nome,email,cpf,whatsapp,rg,data_nascimento,matricula_interna,matricula_sere,turma,nome_mae,email_mae,whatsapp_mae,nome_pai,email_pai,whatsapp_pai';
-    const example = '"Alice Fernandes","alice@email.com","000.000.000-00","(41)99999-0000","00.000.000-0","2010-05-15","2025001","","","Maria Fernandes","mae@email.com","(41)99999-0001","João Fernandes","pai@email.com","(41)99999-0002"';
-    const note = `# Obrigatórios: nome, email, cpf | turma = nome completo da turma (ex: 6º Ano | Cativante)\n# Turnos disponíveis: ${(turmas ?? []).map(t => t.full_name).join(' | ')}`;
+    const header = 'nome,email,cpf,whatsapp,rg,data_nascimento,matricula_interna,matricula_sere,turma,turno,nome_mae,email_mae,whatsapp_mae,nome_pai,email_pai,whatsapp_pai';
+    const example = '"Alice Fernandes","alice@email.com","000.000.000-00","(41)99999-0000","00.000.000-0","2010-05-15","2025001","","","","Maria Fernandes","mae@email.com","(41)99999-0001","João Fernandes","pai@email.com","(41)99999-0002"';
+    const note = `# Obrigatórios: nome, email, cpf | turma = nome completo da turma (ex: 6º Ano | Cativante) | turno = manhã, tarde, noturno ou integral (só é preciso se houver turmas com o mesmo nome)\n# Turmas disponíveis: ${(turmas ?? []).map(turmaLabel).join('; ')}`;
     const csv = `${note}\n${header}\n${example}\n`;
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -311,13 +350,10 @@ export default function AlunosAdminPage() {
     if (csvRows.length === 0) return;
     setCsvImporting(true);
     try {
-      const norm = (v: string) => v.toLowerCase().replace(/\s+/g, ' ').trim();
-      const turmaMap = new Map((turmas ?? []).map(t => [norm(t.full_name), t.id]));
       const frontWarnings: string[][] = [];
       const payload = csvRows.map(r => {
-        const turmaName = norm(r['turma'] || '');
-        const classId = turmaName ? turmaMap.get(turmaName) : undefined;
-        frontWarnings.push(turmaName && !classId ? [`Turma não encontrada: ${r['turma']} — aluno ficou sem turma.`] : []);
+        const { id: classId, warning } = findCsvTurma(turmas ?? [], r['turma'] || '', r['turno'] || '');
+        frontWarnings.push(warning ? [warning] : []);
         return {
           name:                r['nome']           || r['name'] || '',
           email:               r['email']          || '',
@@ -429,14 +465,16 @@ export default function AlunosAdminPage() {
           style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)" }}>
           <option value="" style={{ background: "#0a1638" }}>Todas as turmas</option>
           {(turmas ?? []).map(t => (
-            <option key={t.id} value={t.id} style={{ background: "#0a1638" }}>{t.full_name}</option>
+            <option key={t.id} value={t.id} style={{ background: "#0a1638" }}>{turmaLabel(t)}</option>
           ))}
         </select>
       </div>
 
-      <p className="text-xs" style={{ color: "rgba(255,255,255,0.3)" }}>
+      {turmasError && !alunosError && <LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} />}
+
+      {!alunosError && <p className="text-xs" style={{ color: "rgba(255,255,255,0.3)" }}>
         {filtered.length} aluno{filtered.length !== 1 ? "s" : ""} encontrado{filtered.length !== 1 ? "s" : ""}
-      </p>
+      </p>}
 
       {/* List */}
       {loading ? (
@@ -444,6 +482,8 @@ export default function AlunosAdminPage() {
           <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin"
             style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
         </div>
+      ) : alunosError ? (
+        <LoadError compact error={alunosError} onRetry={() => { refetch(); if (turmasError) retryTurmas(); }} />
       ) : (
         <div className="space-y-2">
           {filtered.length === 0 && (
@@ -509,8 +549,7 @@ export default function AlunosAdminPage() {
 
       {/* ── CSV IMPORT MODAL ── */}
       {csvModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           {...backdropProps(() => closeCsvModal())}>
           <div className="w-full max-w-2xl rounded-3xl p-6 space-y-5 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>
@@ -528,12 +567,13 @@ export default function AlunosAdminPage() {
               <p className="text-sm font-bold" style={{ color: "#f0c040" }}>Modelo de Planilha</p>
               <div className="font-mono text-xs px-3 py-2 rounded-xl overflow-x-auto"
                 style={{ background: "rgba(0,0,0,0.3)", color: "rgba(255,255,255,0.6)", whiteSpace: "nowrap" }}>
-                nome · email · cpf · whatsapp · rg · data_nascimento · matricula_interna · matricula_sere · turma · nome_mae · email_mae · whatsapp_mae · nome_pai · email_pai · whatsapp_pai
+                nome · email · cpf · whatsapp · rg · data_nascimento · matricula_interna · matricula_sere · turma · turno · nome_mae · email_mae · whatsapp_mae · nome_pai · email_pai · whatsapp_pai
               </div>
               <p className="text-xs" style={{ color: "rgba(255,255,255,0.5)" }}>
                 Obrigatório: <span style={{ color: "#f0c040" }}>nome</span> (recomendado: email e cpf). Data: DD/MM/AAAA.
                 Sem CPF, a senha inicial é <span style={{ color: "#f0c040" }}>CÓDIGO@CC2</span>.
                 A coluna <span style={{ color: "#f0c040" }}>turma</span> deve conter o nome completo da turma (ex: <em>6º Ano | Cativante</em>).
+                Preencha <span style={{ color: "#f0c040" }}>turno</span> (manhã, tarde, noturno ou integral) quando houver turmas com o mesmo nome.
               </p>
               <button onClick={downloadAlunosTemplate}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm"
@@ -572,7 +612,7 @@ export default function AlunosAdminPage() {
                           <td className="px-3 py-2 font-semibold text-white max-w-[120px] truncate">{r['nome'] || r['name'] || '—'}</td>
                           <td className="px-3 py-2 max-w-[140px] truncate" style={{ color: "rgba(255,255,255,0.5)" }}>{r['email'] || '—'}</td>
                           <td className="px-3 py-2" style={{ color: "rgba(255,255,255,0.5)" }}>{r['cpf'] || '—'}</td>
-                          <td className="px-3 py-2 max-w-[120px] truncate" style={{ color: "rgba(255,255,255,0.5)" }}>{r['turma'] || '—'}</td>
+                          <td className="px-3 py-2 max-w-[120px] truncate" style={{ color: "rgba(255,255,255,0.5)" }}>{[r['turma'], r['turno']].filter(Boolean).join(' · ') || '—'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -680,8 +720,7 @@ export default function AlunosAdminPage() {
 
       {/* ── MODAL ACESSO DO RESPONSÁVEL ── */}
       {parentFor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           {...backdropProps(() => setParentFor(null))}>
           <div className="w-full max-w-lg rounded-3xl p-6 space-y-4"
             style={{ background: "#0d1a3a", border: "1px solid rgba(167,139,250,0.3)" }}>
@@ -721,8 +760,8 @@ export default function AlunosAdminPage() {
                   // Versão mais recente da lista (atualiza "Já tem acesso" depois de criar)
                   const cur = alunos?.find(x => x.id === parentFor.id) ?? parentFor;
                   return [
-                    { which: "mae" as const, label: "Mãe", name: cur.mother_name, email: cur.mother_email, has: cur.mother_has_access },
-                    { which: "pai" as const, label: "Pai", name: cur.father_name, email: cur.father_email, has: cur.father_has_access },
+                    { which: "mae" as const, label: "Mãe", name: cur.mother_name, email: cur.mother_email, has: cur.mother_has_access, other: cur.mother_other_unit },
+                    { which: "pai" as const, label: "Pai", name: cur.father_name, email: cur.father_email, has: cur.father_has_access, other: cur.father_other_unit },
                   ];
                 })().map(p => (
                   <div key={p.which} className="flex items-center gap-3 rounded-xl px-4 py-3"
@@ -732,6 +771,11 @@ export default function AlunosAdminPage() {
                       <p className="text-xs truncate" style={{ color: "rgba(255,255,255,0.45)" }}>
                         {p.email || "Sem e-mail cadastrado (use ✏️ Editar para incluir)"}
                       </p>
+                      {p.other && (
+                        <p className="text-xs mt-1" style={{ color: "#fbbf24" }}>
+                          Este e-mail já tem conta em outra unidade e não enxerga este aluno. Use ✏️ Editar para cadastrar outro e-mail.
+                        </p>
+                      )}
                     </div>
                     {p.has ? (
                       <div className="flex items-center gap-2 shrink-0">
@@ -746,7 +790,7 @@ export default function AlunosAdminPage() {
                       </div>
                     ) : (
                       <button onClick={() => createParentAccess(parentFor, p.which)}
-                        disabled={!p.email || parentBusy !== null}
+                        disabled={!p.email || p.other || parentBusy !== null}
                         className="px-3 py-2 rounded-lg text-xs font-bold shrink-0 disabled:opacity-40"
                         style={{ background: "rgba(167,139,250,0.15)", color: "#a78bfa" }}>
                         {parentBusy === p.which ? "Criando…" : "Criar acesso"}
@@ -765,8 +809,7 @@ export default function AlunosAdminPage() {
 
       {/* ── MODAL EDITAR ALUNO ── */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           {...backdropProps(() => setEditing(null))}>
           <div className="w-full max-w-2xl rounded-3xl p-6 space-y-4 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "90vh" }}>
@@ -782,6 +825,31 @@ export default function AlunosAdminPage() {
               <Field label="WhatsApp" value={editForm.whatsapp} onChange={v => setEditForm(p => ({ ...p, whatsapp: v }))} />
               <Field label="Data de nascimento" type="date" value={editForm.birth_date} onChange={v => setEditForm(p => ({ ...p, birth_date: v }))} />
               <Field label="Matrícula interna" value={editForm.internal_enrollment} onChange={v => setEditForm(p => ({ ...p, internal_enrollment: v }))} />
+              <Field label="CPF" placeholder="000.000.000-00" value={editForm.cpf} onChange={v => setEditForm(p => ({ ...p, cpf: formatCpf(v) }))} />
+              <Field label="RG" value={editForm.rg} onChange={v => setEditForm(p => ({ ...p, rg: v }))} />
+              <Field label="Matrícula SERE" value={editForm.sere_enrollment} onChange={v => setEditForm(p => ({ ...p, sere_enrollment: v }))} />
+              <Field label="E-mail pessoal do aluno" type="email" value={editForm.student_email} onChange={v => setEditForm(p => ({ ...p, student_email: v }))} />
+              <Field label="WhatsApp do aluno" value={editForm.student_whatsapp} onChange={v => setEditForm(p => ({ ...p, student_whatsapp: v }))} />
+            </div>
+            <p className="text-xs font-semibold pt-1" style={{ color: "rgba(255,255,255,0.5)" }}>🏠 Endereço</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field label="Logradouro" value={editForm.address} onChange={v => setEditForm(p => ({ ...p, address: v }))} />
+              <Field label="Número" value={editForm.address_number} onChange={v => setEditForm(p => ({ ...p, address_number: v }))} />
+              <Field label="Complemento" value={editForm.address_complement} onChange={v => setEditForm(p => ({ ...p, address_complement: v }))} />
+              <Field label="Bairro" value={editForm.neighborhood} onChange={v => setEditForm(p => ({ ...p, neighborhood: v }))} />
+              <Field label="Cidade" value={editForm.city} onChange={v => setEditForm(p => ({ ...p, city: v }))} />
+              <div className="grid grid-cols-[4.5rem_1fr] gap-3">
+                <div>
+                  <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>UF</label>
+                  <select aria-label="UF" value={editForm.state} onChange={e => setEditForm(p => ({ ...p, state: e.target.value }))}
+                    className="w-full px-3 py-2.5 rounded-xl text-sm text-white outline-none"
+                    style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }}>
+                    <option value="" style={{ background: "#0a1638" }}>—</option>
+                    {BRA_STATES.map(s => <option key={s} value={s} style={{ background: "#0a1638" }}>{s}</option>)}
+                  </select>
+                </div>
+                <Field label="CEP" value={editForm.zip_code} onChange={v => setEditForm(p => ({ ...p, zip_code: v }))} />
+              </div>
             </div>
             <p className="text-xs font-semibold pt-1" style={{ color: "rgba(255,255,255,0.5)" }}>👩 Mãe</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -797,14 +865,37 @@ export default function AlunosAdminPage() {
             </div>
             <p className="text-xs" style={{ color: "rgba(255,255,255,0.3)" }}>
               O e-mail da mãe ou do pai é o que liga o acesso dos responsáveis a este aluno.
+              Se você trocar, a conta do responsável passa a usar o e-mail novo.
             </p>
+            {guardianAsk && (
+              <div role="alert" className="rounded-2xl px-4 py-3 space-y-3"
+                style={{ background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.3)" }}>
+                <p className="text-sm font-semibold" style={{ color: "#fbbf24" }}>Acesso do responsável</p>
+                <p className="text-sm whitespace-pre-line" style={{ color: "rgba(255,255,255,0.75)" }}>{guardianAsk.message}</p>
+                <div className="flex flex-wrap gap-2">
+                  {guardianAsk.canAll && (
+                    <button onClick={() => handleSaveEdit("all")} disabled={editSaving}
+                      className="px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
+                      style={{ background: "rgba(240,192,64,0.18)", color: "#f0c040" }}>Trocar em todos os filhos</button>
+                  )}
+                  <button onClick={() => handleSaveEdit("only")} disabled={editSaving}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+                    style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.75)" }}>
+                    {guardianAsk.canAll ? "Trocar só neste aluno" : "Salvar mesmo assim"}
+                  </button>
+                  <button onClick={() => setGuardianAsk(null)} disabled={editSaving}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+                    style={{ background: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.5)" }}>Voltar e corrigir</button>
+                </div>
+              </div>
+            )}
             <div className="flex gap-3 pt-1">
               <button onClick={() => setEditing(null)}
                 className="flex-1 py-3 rounded-2xl font-semibold text-sm"
                 style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.5)" }}>
                 Cancelar
               </button>
-              <button onClick={handleSaveEdit} disabled={!editForm.name.trim() || editSaving}
+              <button onClick={() => handleSaveEdit()} disabled={!editForm.name.trim() || editSaving || !!guardianAsk}
                 className="flex-1 py-3 rounded-2xl font-bold text-sm disabled:opacity-50"
                 style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" }}>
                 {editSaving ? "Salvando…" : "Salvar"}
@@ -816,8 +907,7 @@ export default function AlunosAdminPage() {
 
       {/* ── MODAL MATRÍCULA ─────────────────────────────────────── */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           {...backdropProps(() => setShowModal(false))}>
           <div className="w-full max-w-2xl rounded-3xl flex flex-col"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "90vh" }}>
@@ -865,13 +955,13 @@ export default function AlunosAdminPage() {
                     value={form.email} onChange={v => f("email", v)} />
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="CPF *" placeholder="000.000.000-00"
-                      value={form.cpf} onChange={v => f("cpf", v)} />
+                      value={form.cpf} onChange={v => f("cpf", formatCpf(v))} />
                     <Field label="WhatsApp" placeholder="(41) 99999-0000"
                       value={form.whatsapp} onChange={v => f("whatsapp", v)} />
                   </div>
                   <div className="rounded-xl px-4 py-3 text-xs"
                     style={{ background: "rgba(240,192,64,0.08)", border: "1px solid rgba(240,192,64,0.2)", color: "#f0c040" }}>
-                    🔑 Senha gerada: <strong>ALU25XXX@{form.cpf.replace(/\D/g,"").substring(0,3) || "???"}</strong>
+                    🔑 Senha gerada: <strong>ALU{String(new Date().getFullYear()).slice(-2)}XXX@{form.cpf.replace(/\D/g,"").substring(0,3) || "???"}</strong>
                     <br /><span style={{ color: "rgba(255,255,255,0.35)" }}>Formato: Código@3primeirosDigitosCPF · vale só para o primeiro acesso, quando o aluno cria uma senha própria</span>
                   </div>
                 </div>
@@ -992,7 +1082,7 @@ export default function AlunosAdminPage() {
                                   color: sel ? "#60a5fa" : "rgba(255,255,255,0.55)",
                                   border: `1px solid ${sel ? "rgba(96,165,250,0.4)" : "rgba(255,255,255,0.1)"}`,
                                 }}>
-                                🚀 {turmaName}
+                                🚀 {turmaName} · {shiftLabel(t.shift)}
                                 {sel && <span className="ml-1.5">✓</span>}
                               </button>
                             );
@@ -1001,7 +1091,7 @@ export default function AlunosAdminPage() {
                       )}
                       {form.class_id && (
                         <p className="text-xs mt-2" style={{ color: "#60a5fa" }}>
-                          ✓ {(turmas ?? []).find(t => t.id === form.class_id)?.full_name}
+                          ✓ {(turmas ?? []).filter(t => t.id === form.class_id).map(turmaLabel)[0]}
                         </p>
                       )}
                     </div>
@@ -1009,7 +1099,7 @@ export default function AlunosAdminPage() {
 
                   {!gradeFilter && form.class_id && (
                     <p className="text-xs" style={{ color: "#60a5fa" }}>
-                      ✓ Turma selecionada: {(turmas ?? []).find(t => t.id === form.class_id)?.full_name}
+                      ✓ Turma selecionada: {(turmas ?? []).filter(t => t.id === form.class_id).map(turmaLabel)[0]}
                     </p>
                   )}
                 </div>
@@ -1071,7 +1161,8 @@ export default function AlunosAdminPage() {
                           {g}
                         </button>
                       ))}
-                      {gradeNames.length === 0 && (
+                      {gradeNames.length === 0 && turmasError && <LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} />}
+                      {gradeNames.length === 0 && !turmasError && (
                         <p className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>Nenhuma turma cadastrada ainda.</p>
                       )}
                     </div>
@@ -1092,7 +1183,7 @@ export default function AlunosAdminPage() {
                               disabled={linkingClass}
                               className="px-4 py-2.5 rounded-xl text-sm font-semibold disabled:opacity-50"
                               style={{ background: "rgba(96,165,250,0.12)", color: "#60a5fa", border: "1px solid rgba(96,165,250,0.3)" }}>
-                              {linkingClass ? "…" : `🚀 ${turmaName}`}
+                              {linkingClass ? "…" : `🚀 ${turmaName} · ${shiftLabel(t.shift)}`}
                             </button>
                           );
                         })}

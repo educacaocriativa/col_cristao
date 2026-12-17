@@ -2,9 +2,11 @@ import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest, forgetUserStatus } from '../middleware/auth';
-import { initialPassword, PROFILE_PREFIX, uniqueViolationMessage, withProfileCode } from '../utils/profileCode';
-import { randomInt } from 'crypto';
-import { canViewStudent, parentChildIds } from '../utils/access';
+import { duplicateUserMessage, initialPassword, PROFILE_PREFIX, withProfileCode } from '../utils/profileCode';
+import { generateTempPassword } from '../utils/passwords';
+import { contactProblem } from '../utils/contact';
+import { canViewStudent, currentClassesSql, parentChildIds } from '../utils/access';
+import { pickStudentYear, studentGradesSql, studentYears } from '../utils/studentYear';
 
 const router = Router();
 router.use(authenticate);
@@ -32,6 +34,76 @@ function parseBirthDate(raw: unknown): { value: string | null } | { error: strin
   }
   if (y < 1900 || dt.getTime() > Date.now()) return { error: `data_nascimento inválida: ${v}` };
   return { value: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` };
+}
+
+const digitsOf = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+/** Vazio passa: quem chama decide se é obrigatório. */
+function cpfProblem(v: unknown): string | null {
+  if (!String(v ?? '').trim() || digitsOf(v).length === 11) return null;
+  return 'CPF inválido: use os 11 números (se começa com zero, a planilha pode ter apagado o zero).';
+}
+
+// Campos da ficha: nome na tela e tamanho da coluna em schema.sql
+const PROFILE_FIELDS: Record<string, [string, number]> = {
+  rg: ['RG', 20], address: ['endereço', 500], address_number: ['número do endereço', 20], address_complement: ['complemento', 100],
+  neighborhood: ['bairro', 100], city: ['cidade', 100], state: ['UF', 2], zip_code: ['CEP', 10],
+  internal_enrollment: ['matrícula interna', 50], sere_enrollment: ['matrícula SERE', 50],
+  mother_name: ['nome da mãe', 255], mother_email: ['e-mail da mãe', 255], mother_whatsapp: ['WhatsApp da mãe', 20],
+  father_name: ['nome do pai', 255], father_email: ['e-mail do pai', 255], father_whatsapp: ['WhatsApp do pai', 20],
+  student_email: ['e-mail pessoal do aluno', 255], student_whatsapp: ['WhatsApp do aluno', 20],
+};
+/** CPF e tamanho dos campos da ficha: mensagem clara em vez de erro 500. */
+function profileProblem(b: Record<string, unknown>): string | null {
+  for (const [field, [label, max]] of Object.entries(PROFILE_FIELDS)) {
+    if (String(b[field] ?? '').trim().length > max) return `Campo muito longo: ${label} (máximo de ${max} caracteres).`;
+  }
+  return cpfProblem(b.cpf);
+}
+
+const normEmail = (v: unknown) => String(v ?? '').trim().toLowerCase();
+
+interface GuardianMove {
+  accountId: string; account: string; from: string; to: string;
+  siblings: string[];      // outros alunos da unidade com o e-mail antigo
+  blocked: string | null;  // por que a conta não pode passar para o e-mail novo
+}
+/**
+ * O responsável enxerga os filhos pelo e-mail da ficha. Trocado o e-mail, a conta dele
+ * precisa acompanhar: devolve as contas que perderiam este aluno com a mudança pedida.
+ */
+async function guardianMoves(studentId: string, schoolId: string, current: Record<string, unknown>, body: Record<string, unknown>): Promise<GuardianMove[]> {
+  const after = (['mother_email', 'father_email'] as const).map((c) => normEmail(body[c] !== undefined ? body[c] : current[c]));
+  const before = [normEmail(current.mother_email), normEmail(current.father_email)];
+  const moves: GuardianMove[] = [];
+  for (const [i, from] of before.entries()) {
+    if (!from || after.includes(from) || moves.some((m) => m.from === from)) continue;
+    const acc = await query(
+      `SELECT id, name FROM users WHERE LOWER(email) = $1 AND role = 'pais' AND deleted_at IS NULL AND school_id = $2`,
+      [from, schoolId]
+    );
+    if (!acc.rows.length) continue;
+    const to = after[i];
+    const siblings = await query(
+      `SELECT u.name FROM student_profiles sp JOIN users u ON u.id = sp.user_id AND u.deleted_at IS NULL
+       WHERE u.school_id = $1 AND u.id <> $2 AND $3 IN (LOWER(TRIM(sp.mother_email)), LOWER(TRIM(sp.father_email)))
+       ORDER BY u.name`,
+      [schoolId, studentId, from]
+    );
+    const account = `${acc.rows[0].name} (${from})`;
+    let blocked: string | null = null;
+    if (!to) blocked = `Sem o e-mail, a conta de ${account} deixa de ver este aluno.`;
+    else {
+      const taken = await query(`SELECT role, school_id, deleted_at FROM users WHERE LOWER(email) = $1`, [to]);
+      const t = taken.rows[0];
+      if (t) {
+        blocked = t.role === 'pais' && !t.deleted_at && t.school_id === schoolId
+          ? `O e-mail ${to} já tem conta de responsável: este aluno passa a aparecer nela e sai da conta de ${account}.`
+          : `O e-mail ${to} já é de outra conta do sistema: a conta de ${account} deixa de ver este aluno.`;
+      }
+    }
+    moves.push({ accountId: acc.rows[0].id, account, from, to, siblings: siblings.rows.map((r) => r.name as string), blocked });
+  }
+  return moves;
 }
 
 /** A turma existe, está ativa e é desta unidade? */
@@ -97,11 +169,18 @@ router.get('/', authorize('admin', 'pedagogico', 'super_admin'), async (req: Aut
               to_char(sp.birth_date, 'YYYY-MM-DD') AS birth_date,
               sp.mother_name, sp.mother_email, sp.mother_whatsapp,
               sp.father_name, sp.father_email, sp.father_whatsapp,
-              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL
+              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL AND pu.school_id = u.school_id
                      AND LOWER(pu.email) = LOWER(TRIM(sp.mother_email))) AS mother_has_access,
-              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL
+              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL AND pu.school_id IS DISTINCT FROM u.school_id
+                     AND LOWER(pu.email) = LOWER(TRIM(sp.mother_email))) AS mother_other_unit,
+              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL AND pu.school_id = u.school_id
                      AND LOWER(pu.email) = LOWER(TRIM(sp.father_email))) AS father_has_access,
-              string_agg(DISTINCT c.full_name, ', ') AS classes
+              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL AND pu.school_id IS DISTINCT FROM u.school_id
+                     AND LOWER(pu.email) = LOWER(TRIM(sp.father_email))) AS father_other_unit,
+              ${role === 'pedagogico' ? '' : `sp.rg, sp.sere_enrollment, sp.address, sp.address_number, sp.address_complement,
+              sp.neighborhood, sp.city, sp.state, sp.zip_code, sp.student_email, sp.student_whatsapp,`}
+              string_agg(DISTINCT c.full_name, ', ') AS classes,
+              COALESCE(array_agg(DISTINCT c.id) FILTER (WHERE c.id IS NOT NULL), '{}') AS class_ids
        FROM users u
        LEFT JOIN student_profiles sp ON sp.user_id = u.id
        ${classJoin}
@@ -109,8 +188,7 @@ router.get('/', authorize('admin', 'pedagogico', 'super_admin'), async (req: Aut
        LEFT JOIN classes c ON c.id = cs2.class_id AND c.active = true
        WHERE u.role = 'aluno' AND u.deleted_at IS NULL
          ${whereSchool} ${searchFilter}
-       GROUP BY u.id, sp.internal_enrollment, sp.birth_date, sp.mother_name, sp.mother_email, sp.mother_whatsapp,
-                sp.father_name, sp.father_email, sp.father_whatsapp
+       GROUP BY u.id, sp.id
        ORDER BY u.name`,
       params
     );
@@ -141,8 +219,11 @@ router.post('/matricular', authorize('admin', 'super_admin'), async (req: AuthRe
       return;
     }
 
+    const problem = contactProblem({ name, email, whatsapp }) ?? profileProblem(req.body);
+    if (problem) return res.status(400).json({ message: problem });
+
     const targetSchool = authRole === 'super_admin' ? (school_id || schoolId) : schoolId;
-    const cpfDigits = String(cpf).replace(/\D/g, '');
+    const cpfDigits = digitsOf(cpf);
     const birth = parseBirthDate(birth_date);
     if ('error' in birth) return res.status(400).json({ message: birth.error });
     if (class_id && !(await classBelongsTo(class_id, targetSchool))) {
@@ -194,7 +275,7 @@ router.post('/matricular', authorize('admin', 'super_admin'), async (req: AuthRe
     res.status(201).json({ id: userId, profileCode, password, message: 'Aluno matriculado com sucesso.' });
   } catch (err: unknown) {
     if ((err as { code?: string }).code === '23505') {
-      res.status(409).json({ message: uniqueViolationMessage(err) });
+      res.status(409).json({ message: await duplicateUserMessage(err) });
       return;
     }
     console.error('POST /alunos/matricular:', err);
@@ -226,6 +307,11 @@ router.post('/import-bulk', authorize('admin', 'super_admin'), async (req: AuthR
         results.push({ row: rowNum, name: s.name || `Linha ${rowNum}`, success: false, error: 'nome é obrigatório.' });
         continue;
       }
+      const problem = contactProblem(s) ?? profileProblem(s);
+      if (problem) {
+        results.push({ row: rowNum, name: s.name.trim().slice(0, 80), success: false, error: problem });
+        continue;
+      }
       const birth = parseBirthDate(s.birth_date);
       if ('error' in birth) {
         results.push({ row: rowNum, name: s.name.trim(), success: false, error: birth.error });
@@ -238,7 +324,7 @@ router.post('/import-bulk', authorize('admin', 'super_admin'), async (req: AuthR
       }
 
       const targetSchool = authRole === 'super_admin' ? (s.school_id || schoolId) : schoolId;
-      const cpfDigits = s.cpf ? String(s.cpf).replace(/\D/g, '') : '';
+      const cpfDigits = digitsOf(s.cpf);
       const warnings: string[] = [];
       let classId: string | null = s.class_id || null;
       if (classId && !(await classBelongsTo(classId, targetSchool))) {
@@ -295,7 +381,7 @@ router.post('/import-bulk', authorize('admin', 'super_admin'), async (req: AuthR
         });
       } catch (err: any) {
         if (err.code !== '23505') console.error(`POST /alunos/import-bulk linha ${rowNum}:`, err);
-        const msg = err.code === '23505' ? uniqueViolationMessage(err) : 'Erro ao matricular aluno.';
+        const msg = err.code === '23505' ? await duplicateUserMessage(err) : 'Erro ao matricular aluno.';
         results.push({ row: rowNum, name: s.name || `Linha ${rowNum}`, success: false, error: msg });
       }
     }
@@ -325,17 +411,40 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
     if (b.name !== undefined && !String(b.name ?? '').trim()) {
       return res.status(400).json({ message: 'O nome não pode ficar vazio.' });
     }
+    const cur = (await query(
+      `SELECT internal_enrollment, cpf, mother_email, father_email FROM student_profiles WHERE user_id = $1`, [aluno.id]
+    )).rows[0] ?? {};
+    const changed = (col: string) => b[col] !== undefined && normEmail(b[col]) !== normEmail(cur[col]);
+    const cpfChanged = b.cpf !== undefined && (digitsOf(b.cpf) !== digitsOf(cur.cpf) || !!cpfProblem(b.cpf));
+    const problem = contactProblem(b) ?? profileProblem({ ...b, cpf: cpfChanged ? b.cpf : undefined })
+      ?? (changed('mother_email') ? contactProblem({ email: b.mother_email }, ' da mãe') : null)
+      ?? (changed('father_email') ? contactProblem({ email: b.father_email }, ' do pai') : null);
+    if (problem) return res.status(400).json({ message: problem });
     const birth = b.birth_date !== undefined ? parseBirthDate(b.birth_date) : null;
     if (birth && 'error' in birth) return res.status(400).json({ message: birth.error });
     if (b.internal_enrollment !== undefined) {
       // Só confere se mudou (repetidas antigas continuam editáveis)
-      const cur = await query(`SELECT internal_enrollment FROM student_profiles WHERE user_id = $1`, [aluno.id]);
-      const before = String(cur.rows[0]?.internal_enrollment ?? '').trim().toUpperCase();
+      const before = String(cur.internal_enrollment ?? '').trim().toUpperCase();
       const after = String(b.internal_enrollment ?? '').trim().toUpperCase();
       if (after && after !== before && (await enrollmentTaken(b.internal_enrollment, aluno.id))) {
         return res.status(409).json({ message: ENROLLMENT_TAKEN_MESSAGE });
       }
     }
+
+    // A conta do responsável acompanha o e-mail novo. Com irmãos ou e-mail já em uso, quem
+    // edita escolhe antes: guardian_scope = 'all' (todos os filhos) ou 'only' (só este aluno).
+    const moves = await guardianMoves(aluno.id, aluno.school_id, cur, b);
+    const scope = b.guardian_scope === 'all' || b.guardian_scope === 'only' ? b.guardian_scope : null;
+    const pending = moves.filter((m) => m.blocked || m.siblings.length);
+    if (pending.length && !scope) {
+      return res.status(409).json({
+        code: 'GUARDIAN_EMAIL',
+        can_update_all: pending.some((m) => !m.blocked),
+        message: pending.map((m) => m.blocked
+          ?? `A conta de ${m.account} também é usada por: ${m.siblings.join(', ')}. Trocando só neste aluno, ela deixa de vê-lo.`).join('\n'),
+      });
+    }
+    const moving = moves.filter((m) => !m.blocked && (!m.siblings.length || scope === 'all'));
 
     const opt = (v: unknown) => (v == null || String(v).trim() === '' ? null : String(v).trim());
 
@@ -345,6 +454,7 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
       if (b.name !== undefined)     { uVals.push(String(b.name).trim()); uSets.push(`name = $${uVals.length}`); }
       if (b.email !== undefined)    { uVals.push(opt(b.email)?.toLowerCase() ?? null); uSets.push(`email = $${uVals.length}`); }
       if (b.whatsapp !== undefined) { uVals.push(opt(b.whatsapp)); uSets.push(`whatsapp = $${uVals.length}`); }
+      if (cpfChanged) { uVals.push(digitsOf(b.cpf) || null); uSets.push(`cpf = $${uVals.length}`); }
       if (uSets.length) {
         uVals.push(aluno.id);
         await client.query(`UPDATE users SET ${uSets.join(', ')}, updated_at = NOW() WHERE id = $${uVals.length}`, uVals);
@@ -354,20 +464,39 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
       const pSets: string[] = []; const pVals: unknown[] = [];
       if (b.name !== undefined) { pVals.push(String(b.name).trim()); pSets.push(`full_name = $${pVals.length}`); }
       if (birth && 'value' in birth) { pVals.push(birth.value); pSets.push(`birth_date = $${pVals.length}`); }
-      for (const col of ['internal_enrollment', 'mother_name', 'mother_email', 'mother_whatsapp',
-                         'father_name', 'father_email', 'father_whatsapp'] as const) {
+      if (cpfChanged) { pVals.push(digitsOf(b.cpf) || null); pSets.push(`cpf = $${pVals.length}`); }
+      for (const col of Object.keys(PROFILE_FIELDS)) {
         if (b[col] !== undefined) { pVals.push(opt(b[col])); pSets.push(`${col} = $${pVals.length}`); }
       }
       if (pSets.length) {
         pVals.push(aluno.id);
         await client.query(`UPDATE student_profiles SET ${pSets.join(', ')} WHERE user_id = $${pVals.length}`, pVals);
       }
+
+      // Conta do responsável: mesma senha, e-mail novo. A sessão aberta cai, porque o login leva o e-mail.
+      for (const m of moving) {
+        await client.query(
+          `UPDATE users SET email = $1, session_version = session_version + 1, updated_at = NOW() WHERE id = $2`,
+          [m.to, m.accountId]
+        );
+        for (const col of ['mother_email', 'father_email']) {
+          await client.query(
+            `UPDATE student_profiles SET ${col} = $1 WHERE school_id = $2 AND LOWER(TRIM(${col})) = $3`,
+            [m.to, aluno.school_id, m.from]
+          );
+        }
+      }
     });
     forgetUserStatus(aluno.id);
-    res.json({ message: 'Aluno atualizado.' });
+    moving.forEach((m) => forgetUserStatus(m.accountId));
+    res.json({
+      message: ['Aluno atualizado.', ...moving.map((m) =>
+        `A conta de ${m.account} agora entra com ${m.to}, com a mesma senha.`)].join(' '),
+      accounts_moved: moving.length,
+    });
   } catch (err) {
     if ((err as { code?: string }).code === '23505') {
-      res.status(409).json({ message: uniqueViolationMessage(err) });
+      res.status(409).json({ message: await duplicateUserMessage(err) });
       return;
     }
     console.error('PUT /alunos/:id:', err);
@@ -379,7 +508,7 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
 // Para responsáveis: todos os alunos cujo e-mail da mãe/pai é o e-mail da conta
 router.get('/filhos', authorize('pais'), async (req: AuthRequest, res) => {
   try {
-    const ids = await parentChildIds(req.user!.email);
+    const ids = await parentChildIds(req.user!.email, req.user!.schoolId);
     if (!ids.length) { res.json([]); return; }
     const result = await query(
       `SELECT u.id, u.name, u.email, u.profile_code,
@@ -412,7 +541,21 @@ async function studentTarget(req: AuthRequest, res: import('express').Response):
   return targetId;
 }
 
-// ── GET /api/alunos/:id/notas ────────────────────────────────
+// ── GET /api/alunos/:id/anos ─────────────────────────────────
+// Anos letivos com notas ou chamadas (mais recente primeiro), para escolher no boletim.
+router.get('/:id/anos', async (req: AuthRequest, res) => {
+  try {
+    const targetId = await studentTarget(req, res);
+    if (!targetId) return;
+    res.json(await studentYears(targetId));
+  } catch (err) {
+    console.error('GET /alunos/:id/anos:', err);
+    res.status(500).json({ message: 'Erro ao buscar os anos letivos.' });
+  }
+});
+
+// ── GET /api/alunos/:id/notas?year= ──────────────────────────
+// De um ano letivo só: o pedido ou o mais recente com dados.
 router.get('/:id/notas', async (req: AuthRequest, res) => {
   try {
     const targetId = await studentTarget(req, res);
@@ -422,12 +565,11 @@ router.get('/:id/notas', async (req: AuthRequest, res) => {
       `SELECT g.bimester, g.score, g.recovery_score, g.final_score,
               sub.id AS subject_id, sub.name AS subject_name, sub.color AS subject_color,
               c.full_name AS class_name
-       FROM grades g
+       FROM (${studentGradesSql('$1', '$2')}) g
        JOIN subjects sub ON sub.id = g.subject_id
        JOIN classes c ON c.id = g.class_id
-       WHERE g.student_id = $1
        ORDER BY sub.name, g.bimester`,
-      [targetId]
+      [targetId, await pickStudentYear(targetId, req.query.year)]
     );
     res.json(result.rows);
   } catch (err) {
@@ -447,7 +589,7 @@ router.get('/:id/disciplinas', async (req: AuthRequest, res) => {
       `SELECT DISTINCT sub.id AS subject_id, sub.name AS subject_name, sub.color AS subject_color
        FROM class_subjects cs
        JOIN subjects sub ON sub.id = cs.subject_id AND sub.active = true
-       WHERE cs.class_id IN (SELECT class_id FROM class_students WHERE student_id = $1 AND active = true)
+       WHERE cs.class_id IN (${currentClassesSql('$1')})
        ORDER BY sub.name`,
       [targetId]
     );
@@ -458,7 +600,8 @@ router.get('/:id/disciplinas', async (req: AuthRequest, res) => {
   }
 });
 
-// ── GET /api/alunos/:id/frequencia ───────────────────────────
+// ── GET /api/alunos/:id/frequencia?year= ─────────────────────
+// De um ano letivo só: o pedido ou o mais recente com dados.
 router.get('/:id/frequencia', async (req: AuthRequest, res) => {
   try {
     const targetId = await studentTarget(req, res);
@@ -475,10 +618,12 @@ router.get('/:id/frequencia', async (req: AuthRequest, res) => {
        FROM attendance_records ar
        JOIN attendance a ON a.id = ar.attendance_id
        JOIN subjects sub ON sub.id = a.subject_id
-       WHERE ar.student_id = $1
+       JOIN classes c ON c.id = a.class_id
+       JOIN academic_years ay ON ay.id = c.academic_year_id
+       WHERE ar.student_id = $1 AND ay.year = $2::int
        GROUP BY sub.id, sub.name, sub.color
        ORDER BY sub.name`,
-      [targetId]
+      [targetId, await pickStudentYear(targetId, req.query.year)]
     );
     res.json(result.rows);
   } catch (err) {
@@ -500,9 +645,8 @@ router.get('/:id/atividades', async (req: AuthRequest, res) => {
        FROM activities a
        JOIN subjects sub ON sub.id = a.subject_id
        LEFT JOIN activity_results ar ON ar.activity_id = a.id AND ar.student_id = $1
-       WHERE a.class_id IN (
-         SELECT class_id FROM class_students WHERE student_id = $1 AND active = true
-       ) AND a.published = true
+       WHERE a.class_id IN (${currentClassesSql('$1')}) AND a.published = true
+         AND (a.available_from IS NULL OR a.available_from <= NOW())
        ORDER BY a.available_from DESC NULLS LAST, a.created_at DESC`,
       [targetId]
     );
@@ -512,6 +656,10 @@ router.get('/:id/atividades', async (req: AuthRequest, res) => {
     res.status(500).json({ message: 'Erro ao buscar atividades.' });
   }
 });
+
+/** A conta do responsável só enxerga os alunos da unidade dela. */
+const otherUnitMessage = (email: string, label: string) =>
+  `O e-mail ${email} já é da conta de um responsável em outra unidade, que não enxerga este aluno. Cadastre outro e-mail ${label} no aluno (botão Editar) e crie o acesso com ele.`;
 
 /** Carrega o aluno (no escopo do admin) e o e-mail/nome do responsável escolhido. */
 async function loadGuardian(req: AuthRequest): Promise<
@@ -539,8 +687,6 @@ async function loadGuardian(req: AuthRequest): Promise<
   return { which, label, email, name, whatsapp, schoolId: s.school_id };
 }
 
-const newGuardianPassword = () => `Resp${randomInt(1000, 10000)}@CC`;
-
 // ── POST /api/alunos/:id/responsavel/nova-senha ──────────────
 router.post('/:id/responsavel/nova-senha', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
@@ -552,11 +698,15 @@ router.post('/:id/responsavel/nova-senha', authorize('admin', 'super_admin'), as
     );
     const parent = acc.rows[0];
     if (!parent) { res.status(404).json({ message: `Ainda não existe acesso para ${g.email}. Use "Criar acesso".` }); return; }
-    if (req.user!.role !== 'super_admin' && parent.school_id !== req.user!.schoolId) {
-      res.status(403).json({ message: 'Este acesso pertence a outra unidade.' }); return;
+    if (parent.school_id !== g.schoolId) {
+      res.status(409).json({ message: otherUnitMessage(g.email, g.label) }); return;
     }
-    const password = newGuardianPassword();
-    await query(`UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`, [await bcrypt.hash(password, 10), parent.id]);
+    const password = generateTempPassword();
+    await query(
+      `UPDATE users SET password_hash = $1, session_version = session_version + 1, updated_at = NOW() WHERE id = $2`,
+      [await bcrypt.hash(password, 10), parent.id]
+    );
+    forgetUserStatus(parent.id);
     res.json({ name: parent.name, email: g.email, password, message: 'Nova senha gerada.' });
   } catch (err) {
     console.error('POST /alunos/:id/responsavel/nova-senha:', err);
@@ -594,15 +744,20 @@ router.post('/:id/responsavel', authorize('admin', 'super_admin'), async (req: A
       || `${which === 'mae' ? 'Mãe' : 'Pai'} de ${s.name}`;
     const whatsapp = (which === 'mae' ? s.mother_whatsapp : s.father_whatsapp) || null;
 
-    const existing = await query(`SELECT role FROM users WHERE LOWER(email) = $1 AND deleted_at IS NULL`, [email]);
+    const problem = contactProblem({ name, email, whatsapp }, ` ${label}`);
+    if (problem) { res.status(400).json({ message: `${problem} Corrija no aluno (botão Editar).` }); return; }
+
+    const existing = await query(`SELECT role, school_id FROM users WHERE LOWER(email) = $1 AND deleted_at IS NULL`, [email]);
     if (existing.rows.length) {
-      const msg = existing.rows[0].role === 'pais'
+      const msg = existing.rows[0].role === 'pais' && existing.rows[0].school_id !== s.school_id
+        ? otherUnitMessage(email, label)
+        : existing.rows[0].role === 'pais'
         ? `Já existe um acesso de responsável com o e-mail ${email}. Ele já enxerga este aluno.`
         : `O e-mail ${email} já é usado por outra conta do sistema. Use outro e-mail ${label}.`;
       res.status(409).json({ message: msg }); return;
     }
 
-    const password = `Resp${randomInt(1000, 10000)}@CC`;
+    const password = generateTempPassword();
     const hash = await bcrypt.hash(password, 10);
     await query(
       `INSERT INTO users (school_id, name, email, password_hash, role, whatsapp)
@@ -612,7 +767,7 @@ router.post('/:id/responsavel', authorize('admin', 'super_admin'), async (req: A
     res.status(201).json({ name, email, password, message: 'Acesso do responsável criado.' });
   } catch (err) {
     if ((err as { code?: string }).code === '23505') {
-      res.status(409).json({ message: uniqueViolationMessage(err) }); return;
+      res.status(409).json({ message: await duplicateUserMessage(err) }); return;
     }
     console.error('POST /alunos/:id/responsavel:', err);
     res.status(500).json({ message: 'Erro ao criar acesso do responsável.' });

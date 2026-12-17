@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { painelApi } from "../../_lib/api";
 import { useQuery } from "../../_lib/useQuery";
+import UpcomingEvents from "../_components/UpcomingEvents";
 
 interface PainelSubject { subject_id: string; name: string; color: string | null; icon: string | null; chamada_hoje: boolean }
 interface PainelTurma { class_id: string; full_name: string; student_count: number; subjects: PainelSubject[] }
@@ -61,6 +62,8 @@ export default function RealHome({ fullName }: { fullName: string }) {
         </h2>
         <p className="text-sm mt-1" style={{ color: "rgba(255,255,255,0.5)" }}>{hojeLabel}</p>
       </div>
+
+      <UpcomingEvents wide />
 
       {turmas.length === 0 ? (
         <div className="flex flex-col items-center gap-3 py-16 text-center rounded-2xl" style={card}>

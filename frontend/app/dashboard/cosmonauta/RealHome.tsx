@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { painelApi } from "../../_lib/api";
 import { useQuery } from "../../_lib/useQuery";
+import UpcomingEvents from "../_components/UpcomingEvents";
 import { getGreeting, getScoreColor } from "../_lib/dashboardUtils";
 
 interface Painel {
@@ -76,10 +77,11 @@ function SectionTitle({ icon, title, href, linkLabel = "Ver todas →", badge }:
 
 export default function RealHome({ fullName }: { fullName: string }) {
   const { data, loading, error } = useQuery<Painel>(() => painelApi.aluno() as Promise<Painel>);
-  const [now, setNow] = useState<Date | null>(null);
+  // Só é montado no navegador (a página espera a hidratação), então a data
+  // inicial pode vir direto daqui sem diferença com o servidor.
+  const [now, setNow] = useState<Date | null>(() => new Date());
 
   useEffect(() => {
-    setNow(new Date());
     const t = setInterval(() => setNow(new Date()), 60000);
     return () => clearInterval(t);
   }, []);
@@ -289,6 +291,8 @@ export default function RealHome({ fullName }: { fullName: string }) {
                 </div>
               </section>
             )}
+
+            <UpcomingEvents />
 
             {/* Comunicados */}
             <section>

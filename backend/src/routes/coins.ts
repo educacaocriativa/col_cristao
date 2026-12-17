@@ -41,7 +41,7 @@ router.get('/ranking', async (req: AuthRequest, res) => {
       `SELECT u.id, u.name, sc.balance, sc.total_earned
        FROM student_coins sc
        JOIN users u ON u.id = sc.user_id
-       WHERE u.school_id = $1 AND u.role = 'aluno'
+       WHERE u.school_id = $1 AND u.role = 'aluno' AND u.deleted_at IS NULL AND u.active = true
        ORDER BY sc.total_earned DESC LIMIT 20`,
       [schoolId]
     );

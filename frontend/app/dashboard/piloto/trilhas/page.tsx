@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { trilhasApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 interface Trail {
@@ -18,6 +19,9 @@ interface Trail {
   subject_icon: string;
   class_name: string | null;
   step_count: number;
+  creator_name?: string;
+  /** Falso quando o professor deixou a disciplina: só consulta. */
+  can_edit?: boolean;
 }
 
 interface Opcao {
@@ -35,13 +39,13 @@ export default function TrilhasPage() {
     title: "", description: "", subject_id: "", class_id: "", bimester: "",
   });
 
-  const { data: trails, loading, refetch } = useQuery<Trail[]>(
+  const { data: trails, loading, refetch, error: trailsError } = useQuery<Trail[]>(
     () => trilhasApi.list() as Promise<Trail[]>,
     []
   );
 
   // Só turma + disciplina que o professor leciona
-  const { data: opcoesData } = useQuery<Opcao[]>(
+  const { data: opcoesData, refetch: retryOpcoesData, error: opcoesDataError } = useQuery<Opcao[]>(
     () => trilhasApi.opcoes() as Promise<Opcao[]>,
     []
   );
@@ -90,6 +94,8 @@ export default function TrilhasPage() {
     }
     refetch();
   }
+
+  if (trailsError ?? opcoesDataError) return <LoadError error={trailsError ?? opcoesDataError} onRetry={() => { if (trailsError) refetch(); if (opcoesDataError) retryOpcoesData(); }} />;
 
   return (
     <div className="p-6 space-y-5">
@@ -173,14 +179,16 @@ export default function TrilhasPage() {
                 <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>
                   {trail.subject_name} · {trail.class_name ?? "—"} · {trail.step_count ?? 0} etapas
                   {trail.bimester ? ` · ${trail.bimester}º Bim.` : ""}
+                  {trail.creator_name ? ` · por ${trail.creator_name}` : ""}
                 </p>
               </div>
               <div className="flex gap-2 shrink-0">
                 <Link href={`/dashboard/piloto/trilhas/${trail.id}`}
                   className="px-3 py-2 rounded-xl text-xs font-semibold"
                   style={{ background: `${trail.subject_color}15`, color: trail.subject_color }}>
-                  ✏️ Editar
+                  {trail.can_edit === false ? "👁 Ver" : "✏️ Editar"}
                 </Link>
+                {trail.can_edit !== false && <>
                 <button onClick={() => togglePublish(trail)}
                   className="px-3 py-2 rounded-xl text-xs font-semibold"
                   style={{
@@ -194,6 +202,7 @@ export default function TrilhasPage() {
                   style={{ background: "rgba(248,113,113,0.08)", color: "#f87171" }}>
                   🗑
                 </button>
+                </>}
               </div>
             </div>
           ))}
@@ -202,8 +211,7 @@ export default function TrilhasPage() {
 
       {/* New Trail Modal */}
       {showNew && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.7)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setShowNew(false); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-5"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>

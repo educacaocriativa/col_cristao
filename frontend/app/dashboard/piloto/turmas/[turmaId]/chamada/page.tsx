@@ -1,9 +1,10 @@
 "use client";
 
-import { use, useEffect, useMemo, useState } from "react";
+import { use, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { turmasApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
+import LoadError from "../../../../_components/LoadError";
 import { getInitials, turmaAreaBase } from "../../../../_lib/dashboardUtils";
 import { notify } from "@/app/_lib/notify";
 
@@ -38,24 +39,26 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   const [notes, setNotes]             = useState<Record<string, string>>({});
   const [saving, setSaving]           = useState(false);
   const [saved, setSaved]             = useState(false);
+  const [dirty, setDirty]             = useState(false); // marcações ainda não salvas
   const [filterStatus, setFilterStatus]   = useState<AttendanceStatus | "all">("all");
   const [showDiaryPrompt, setShowDiaryPrompt] = useState(false);
+  const [deleting, setDeleting]       = useState(false);
+  const [savedKey, setSavedKey]       = useState(""); // data|disciplina salva nesta visita
 
   // Load turma (for subjects list and name)
-  const { data: turma } = useQuery<TurmaBase>(
+  const { data: turma, refetch: retryTurma, error: turmaError } = useQuery<TurmaBase>(
     () => turmasApi.get(turmaId) as Promise<TurmaBase>,
     [turmaId]
   );
 
   // Auto-select first subject
-  useEffect(() => {
-    if (turma?.subjects.length && !subjectId) {
-      setSubjectId(turma.subjects[0].subject_id);
-    }
-  }, [turma, subjectId]);
+  // (ajuste durante o render: a condição deixa de valer logo após a escolha)
+  if (turma?.subjects.length && !subjectId) {
+    setSubjectId(turma.subjects[0].subject_id);
+  }
 
   // Load chamada whenever date or subjectId changes
-  const { data: chamada, loading: chamadaLoading } = useQuery<AttendanceData>(
+  const { data: chamada, loading: chamadaLoading, refetch: retryChamada, error: chamadaError } = useQuery<AttendanceData>(
     subjectId
       ? () => turmasApi.getChamada(turmaId, { date, subject_id: subjectId }) as Promise<AttendanceData>
       : null,
@@ -63,20 +66,29 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   );
 
   // Sync records from API response
-  useEffect(() => {
-    if (!chamada?.records) return;
+  const [seenChamada, setSeenChamada] = useState(chamada);
+  if (seenChamada !== chamada) {
+    setSeenChamada(chamada);
+    if (chamada?.records) syncFrom(chamada.records);
+  }
+  function syncFrom(rows: AttendanceData["records"]) {
     const init: Record<string, AttendanceStatus> = {};
     const initNotes: Record<string, string> = {};
-    chamada.records.forEach((r) => {
+    rows.forEach((r) => {
       init[r.student_id] = (r.status as AttendanceStatus) || "presente";
       if (r.note) initNotes[r.student_id] = r.note;
     });
     setRecords(init);
     setNotes(initNotes);
     setSaved(false);
-  }, [chamada]);
+    setDirty(false);
+  }
 
-  const students = chamada?.records ?? [];
+  const students = useMemo(() => chamada?.records ?? [], [chamada]);
+  // Enquanto a lista do dia/disciplina escolhidos não chega, o que está na memória é da anterior
+  const ready = !!subjectId && !!chamada && !chamadaLoading;
+  const key = `${date}|${subjectId}`;
+  const hasSaved = ready && (!!chamada?.attendanceId || savedKey === key);
 
   const counts = useMemo(() => ({
     presente:    Object.values(records).filter((v) => v === "presente").length,
@@ -91,8 +103,10 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
     [students, records, filterStatus]);
 
   function setStatus(studentId: string, status: AttendanceStatus) {
+    if ((records[studentId] || "presente") === status) return;
     setRecords((prev) => ({ ...prev, [studentId]: status }));
     setSaved(false);
+    setDirty(true);
   }
 
   function markAll(status: AttendanceStatus) {
@@ -100,10 +114,20 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
     students.forEach((s) => { next[s.student_id] = status; });
     setRecords(next);
     setSaved(false);
+    if (students.some((s) => (records[s.student_id] || "presente") !== status)) setDirty(true);
+  }
+
+  /** Trocar de dia ou de disciplina descarta o que não foi salvo: confirma antes. */
+  function leaveList(): boolean {
+    if (dirty && !confirm("Há marcações não salvas nesta chamada. Se continuar, elas serão perdidas.\n\nContinuar sem salvar?")) return false;
+    setDirty(false);
+    setSaved(false);
+    setShowDiaryPrompt(false); // o convite para o diário era da aula anterior
+    return true;
   }
 
   async function handleSave() {
-    if (!subjectId) return;
+    if (!ready) return;
     setSaving(true);
     try {
       const payload = {
@@ -117,6 +141,8 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
       };
       await turmasApi.saveChamada(turmaId, payload);
       setSaved(true);
+      setDirty(false);
+      setSavedKey(key);
       setShowDiaryPrompt(true);
       setTimeout(() => setSaved(false), 4000);
     } catch (err) {
@@ -126,8 +152,28 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
     }
   }
 
+  async function handleDelete() {
+    const dia = date.split("-").reverse().join("/");
+    const nome = turma?.subjects.find((s) => s.subject_id === subjectId)?.name ?? "";
+    if (!confirm(`Apagar a chamada de ${nome} do dia ${dia}?\n\nAs presenças e faltas deste dia deixam de contar na frequência. Não dá para desfazer.`)) return;
+    setDeleting(true);
+    try {
+      await turmasApi.deleteChamada(turmaId, { date, subject_id: subjectId });
+      setSavedKey("");
+      setShowDiaryPrompt(false);
+      notify("Chamada apagada.");
+      retryChamada();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao apagar chamada.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const activeSubject = turma?.subjects.find((s) => s.subject_id === subjectId);
   const subjectColor = activeSubject?.color || "#f0c040";
+
+  if (turmaError ?? chamadaError) return <LoadError error={turmaError ?? chamadaError} onRetry={() => { if (turmaError) retryTurma(); if (chamadaError) retryChamada(); }} />;
 
   return (
     <div className="p-6 space-y-5">
@@ -154,9 +200,10 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
             type="date"
             value={date}
             max={today}
+            disabled={saving || deleting}
             onChange={(e) => {
               if (e.target.value > today) { notify("Não é possível lançar chamada em data futura."); return; }
-              setDate(e.target.value); setSaved(false);
+              if (leaveList()) setDate(e.target.value);
             }}
             className="px-4 py-2 rounded-xl text-sm text-white outline-none"
             style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)" }}
@@ -169,7 +216,8 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
         <div className="flex gap-2 overflow-x-auto pb-1">
           {turma.subjects.map((sub) => (
             <button key={sub.subject_id}
-              onClick={() => { setSubjectId(sub.subject_id); setSaved(false); }}
+              disabled={saving || deleting}
+              onClick={() => { if (sub.subject_id !== subjectId && leaveList()) setSubjectId(sub.subject_id); }}
               className="px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all duration-150 shrink-0"
               style={{
                 background: subjectId === sub.subject_id ? `${sub.color}25` : "rgba(255,255,255,0.05)",
@@ -264,7 +312,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
                       type="text"
                       placeholder="Observação (opcional)…"
                       value={notes[st.student_id] ?? ""}
-                      onChange={(e) => { setNotes((prev) => ({ ...prev, [st.student_id]: e.target.value })); setSaved(false); }}
+                      onChange={(e) => { setNotes((prev) => ({ ...prev, [st.student_id]: e.target.value })); setSaved(false); setDirty(true); }}
                       className="w-full px-3 py-2 rounded-lg text-xs text-white placeholder-white/30 outline-none"
                       style={{ background: "rgba(255,255,255,0.06)", border: `1px solid ${cfg.color}25` }}
                     />
@@ -306,8 +354,15 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
       )}
 
       {/* Save */}
-      <div className="sticky bottom-4 flex justify-end pt-2">
-        <button onClick={handleSave} disabled={saving || !subjectId}
+      <div className="sticky bottom-4 flex flex-wrap justify-end gap-3 pt-2">
+        {hasSaved && (
+          <button onClick={handleDelete} disabled={saving || deleting}
+            className="px-5 py-3.5 rounded-2xl font-bold text-sm disabled:opacity-50"
+            style={{ background: "#2a1526", color: "#f87171", border: "1px solid rgba(248,113,113,0.35)" }}>
+            {deleting ? "Apagando…" : "🗑 Apagar chamada"}
+          </button>
+        )}
+        <button onClick={handleSave} disabled={saving || deleting || !ready}
           className="px-8 py-3.5 rounded-2xl font-bold text-sm transition-all duration-200 disabled:opacity-50"
           style={{
             background: saved

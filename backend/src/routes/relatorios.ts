@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { query } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
+import { inDefaultYearSql, schoolYears } from '../utils/schoolYear';
 
 const router = Router();
 router.use(authenticate);
@@ -26,12 +27,13 @@ const SCORE = 'COALESCE(g.final_score, g.score)';
 
 /**
  * Filtros comuns: escola do usuário (super_admin pode passar ?school_id=),
- * turma opcional (?class_id=) e bimestre opcional (?bimester=).
+ * turma opcional (?class_id=), bimestre opcional (?bimester=) e ano letivo (?year=).
+ * Cada ano é um relatório: sem turma nem ano escolhidos, vale o ano letivo atual da unidade.
  */
-function scope(req: AuthRequest) {
+async function scope(req: AuthRequest) {
   const user = req.user!;
   const params: unknown[] = [];
-  const classWhere: string[] = ['c.active = true'];
+  const classWhere: string[] = [];
 
   let schoolId: string | null = user.schoolId ?? null;
   if (user.role === 'super_admin') {
@@ -49,6 +51,24 @@ function scope(req: AuthRequest) {
     classWhere.push(`c.id = $${params.length}`);
   }
 
+  const { years, current } = schoolId ? await schoolYears(schoolId) : { years: [], current: null };
+  let year: number | null = null;
+  let onlyActive = true;
+  if (!classId) { // a turma já é de um ano só
+    const asked = Number(req.query.year);
+    year = years.includes(asked) ? asked : current ?? years[0] ?? null;
+    // Ano que já passou: entram também as turmas desativadas no fim dele
+    if (year !== null && (current === null || year < current)) onlyActive = false;
+    if (year !== null) {
+      params.push(year);
+      classWhere.push(`c.academic_year_id IN (SELECT id FROM academic_years WHERE year = $${params.length})`);
+    } else {
+      classWhere.push(inDefaultYearSql('c'));
+    }
+  }
+
+  if (onlyActive) classWhere.push('c.active = true');
+
   // Parâmetros sem o bimestre (para consultas de frequência, que não filtram por bimestre)
   const baseParams = [...params];
 
@@ -61,19 +81,20 @@ function scope(req: AuthRequest) {
     bimesterWhere = `AND g.bimester = $${params.length}`;
   }
 
-  return { params, baseParams, classWhere: classWhere.join(' AND '), bimesterWhere };
+  return { params, baseParams, classWhere: classWhere.join(' AND '), bimesterWhere, years, year };
 }
 
 // ── GET /api/relatorios/desempenho ───────────────────────────
 // Resumo da unidade: médias por bimestre, turma e disciplina, frequência e alunos em atenção.
 router.get('/desempenho', async (req: AuthRequest, res) => {
   try {
-    const { params, baseParams, classWhere, bimesterWhere } = scope(req);
+    const { params, baseParams, classWhere, bimesterWhere, years, year } = await scope(req);
 
     const gradesCte = `
       WITH g AS (
         SELECT g.student_id, g.class_id, g.subject_id, g.bimester, ${SCORE} AS nota
         FROM grades g
+        JOIN users su ON su.id = g.student_id AND su.deleted_at IS NULL
         JOIN classes c ON c.id = g.class_id
         WHERE ${classWhere} ${bimesterWhere} AND ${SCORE} IS NOT NULL
       )`;
@@ -81,6 +102,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
       WITH f AS (
         SELECT a.class_id, ar.student_id, ar.status
         FROM attendance_records ar
+        JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
         JOIN attendance a ON a.id = ar.attendance_id
         JOIN classes c ON c.id = a.class_id
         WHERE ${classWhere}
@@ -98,6 +120,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
                 (SELECT ROUND(COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric
                           / NULLIF(COUNT(*), 0) * 100, 1)::float
                    FROM attendance_records ar JOIN attendance a ON a.id = ar.attendance_id
+                   JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
                    JOIN classes c ON c.id = a.class_id WHERE ${classWhere}) AS frequencia
          FROM g`,
         params
@@ -118,6 +141,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
          LEFT JOIN LATERAL (
            SELECT ROUND(AVG(m)::numeric, 1)::float AS media, COUNT(*) FILTER (WHERE m < ${PASSING})::int AS abaixo
            FROM (SELECT g.student_id, AVG(${SCORE}) AS m FROM grades g
+                 JOIN users su ON su.id = g.student_id AND su.deleted_at IS NULL
                  WHERE g.class_id = c.id ${bimesterWhere} AND ${SCORE} IS NOT NULL
                  GROUP BY g.student_id) x
          ) gs ON true
@@ -125,6 +149,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
            SELECT ROUND(COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric
                         / NULLIF(COUNT(*), 0) * 100, 1)::float AS frequencia
            FROM attendance_records ar JOIN attendance a ON a.id = ar.attendance_id
+           JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
            WHERE a.class_id = c.id
          ) fs ON true
          WHERE ${classWhere}
@@ -181,6 +206,7 @@ router.get('/desempenho', async (req: AuthRequest, res) => {
     ]);
 
     res.json({
+      years, year,
       passing: PASSING,
       minAttendance: MIN_ATTENDANCE,
       resumo: resumo.rows[0],
@@ -222,7 +248,7 @@ router.get('/bncc', async (req: AuthRequest, res) => {
        FROM bncc_skills bs
        LEFT JOIN questions q ON q.bncc_skill_id = bs.id
        LEFT JOIN activity_questions aq ON aq.question_id = q.id
-       LEFT JOIN activities a ON a.id = aq.activity_id ${schoolCond}
+       LEFT JOIN activities a ON a.id = aq.activity_id AND a.published = true ${schoolCond}
        LEFT JOIN classes c ON c.id = a.class_id
        GROUP BY bs.id, bs.code, bs.description, bs.subject_area, bs.grade_level
        ORDER BY bs.grade_level NULLS LAST, bs.subject_area NULLS LAST, bs.code`,
@@ -238,7 +264,7 @@ router.get('/bncc', async (req: AuthRequest, res) => {
 // Frequência por turma (falta justificada conta como presença).
 router.get('/frequencia', async (req: AuthRequest, res) => {
   try {
-    const { baseParams, classWhere } = scope(req);
+    const { baseParams, classWhere } = await scope(req);
     const result = await query(
       `SELECT c.id AS class_id, c.full_name AS class_name,
               COUNT(*) FILTER (WHERE ar.status = 'presente')::int AS presencas,
@@ -248,6 +274,7 @@ router.get('/frequencia', async (req: AuthRequest, res) => {
               ROUND(COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric
                     / NULLIF(COUNT(*), 0) * 100, 1)::float AS percentual
        FROM attendance_records ar
+       JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
        JOIN attendance a ON a.id = ar.attendance_id
        JOIN classes c ON c.id = a.class_id
        WHERE ${classWhere}

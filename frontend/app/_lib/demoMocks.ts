@@ -4,6 +4,8 @@
 // Reuses existing demo data from dashboard/_components/*.
 // ──────────────────────────────────────────────────────────────
 
+import type { PeiDetail } from "./pei";
+import type { AdaptedCatalog } from "./materiaisAdaptados";
 import {
   MOCK_SUBJECTS,
   MOCK_ACTIVITIES,
@@ -164,6 +166,7 @@ const DEMO_ALUNOS = Object.entries(CLASS_STUDENTS).flatMap(([classId, students])
       sere_enrollment: "",
       classes: turma?.full_name ?? "",
       class_id: classId,
+      class_ids: [classId],
       active: true,
       profile_code: `ALU25${s.enrollment.slice(-3)}`,
     };
@@ -193,6 +196,37 @@ const DEMO_BNCC = [
   { id: "b4", code: "EF04HI04", description: "Brasil Colonial e suas dinâmicas",    discipline: "História",   segment: "Fundamental I", year: 4, coverage: 90 },
   { id: "b5", code: "EF04GE02", description: "Elementos naturais e transformados",  discipline: "Geografia",  segment: "Fundamental I", year: 4, coverage: 78 },
 ];
+
+// ── Construtor de provas ─────────────────────────────────────
+const DEMO_EXAM_QUESTIONS = [
+  { id: "dq1", kind: "multiple_choice", prompt: "Qual é o resultado de 7 × 8?", support_text: "", value: 2,
+    alternatives: [{ text: "54", correct: false }, { text: "56", correct: true }, { text: "58", correct: false }, { text: "64", correct: false }],
+    true_false_items: [], sub_questions: [], complete_text: "", hidden_words: [], expected_answer: "", response_lines: 3, response_lines_blank: false,
+    justification: "7 × 8 = 56: sete grupos de oito.", skill_references: ["EF04MA06"] },
+  { id: "dq2", kind: "true_false", prompt: "Julgue as afirmações sobre frações.", support_text: "", value: 2,
+    alternatives: [], true_false_items: [{ text: "1/2 é maior que 1/4.", value: "V" }, { text: "2/4 é diferente de 1/2.", value: "F" }],
+    sub_questions: [], complete_text: "", hidden_words: [], expected_answer: "", response_lines: 3, response_lines_blank: false, justification: "", skill_references: [] },
+  { id: "dq3", kind: "complete", prompt: "Complete a frase.", support_text: "", value: 1, alternatives: [], true_false_items: [], sub_questions: [],
+    complete_text: "Em uma fração, o número de cima é o numerador e o de baixo é o denominador.", hidden_words: ["numerador", "denominador"],
+    expected_answer: "", response_lines: 3, response_lines_blank: false, justification: "", skill_references: [] },
+  { id: "dq4", kind: "discursive", prompt: "Explique, com suas palavras, como você resolveria 125 + 78.", support_text: "", value: 3,
+    alternatives: [], true_false_items: [], sub_questions: [], complete_text: "", hidden_words: [],
+    expected_answer: "Somar unidades, dezenas e centenas, com reagrupamento: 203.", response_lines: 5, response_lines_blank: false, justification: "", skill_references: [] },
+  { id: "dq5", kind: "multiple_questions", prompt: "Observe a tabela de preços da cantina e responda.", support_text: "Suco: R$ 4,00 · Pão de queijo: R$ 3,50 · Fruta: R$ 2,00", value: 2,
+    alternatives: [], true_false_items: [], sub_questions: [{ text: "Quanto custam um suco e uma fruta?", answer: "R$ 6,00" }, { text: "Qual o item mais barato?", answer: "A fruta" }],
+    complete_text: "", hidden_words: [], expected_answer: "", response_lines: 3, response_lines_blank: false, justification: "", skill_references: [] },
+];
+const DEMO_EXAM = {
+  id: "demo-prova-1", school_id: "sch1", title: "Avaliação de Matemática — 4º bimestre", subject_id: "s1", grade_level_id: "gl4",
+  class_id: null, exam_date: "2026-12-15", instructions: "Leia cada questão com atenção.\nUse caneta azul ou preta.",
+  questions: DEMO_EXAM_QUESTIONS, version: 1, creator_id: null, created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-10T12:00:00Z",
+  subject_name: "Matemática", grade_name: "4º Ano", max_alternatives: 4, class_name: null, school_name: "Unidade Centro",
+  creator_name: "Professor(a) demo", updated_by_name: "Professor(a) demo", can_delete: true,
+  base_exam_id: null, adapted_for_student_id: null, adaptation: null, reviewed_version: null, reviewed_at: null, reviewed_by_name: null,
+  is_adapted: false, review_ok: false, student_name: null, base_title: null,
+  status: "draft", approved_version: null, status_at: null, status_comment: null, status_by_name: null, approved_ok: false,
+  approval_required: false, base_status: null, base_approved_ok: null, can_approve: false, can_flow: false, can_manage: false, print_block: null, approval_block: null, events: [],
+};
 
 // ── Subjects ─────────────────────────────────────────────────
 const DEMO_SUBJECTS = MOCK_SUBJECTS.map((s, i) => ({
@@ -345,6 +379,90 @@ const DEMO_PROVAS = [
 // ── Matcher de endpoints ─────────────────────────────────────
 // Retorna o mock apropriado para o path, ou array/objeto vazio
 // para endpoints não mapeados (evita quebrar a UI).
+// ── PEI ──────────────────────────────────────────────────────
+// Dois alunos com PEI (um vigente, um em elaboração); o resto aparece em "Sem PEI".
+const DEMO_PEI_DETAILS: Record<string, PeiDetail> = {};
+function demoPeiFor(idx: number): PeiDetail | null {
+  const a = DEMO_ALUNOS[idx];
+  if (!a) return null;
+  const vigente = idx === 0;
+  return {
+    student: { id: a.id, name: a.name, school_name: "Unidade Centro", classes: a.classes, internal_enrollment: a.internal_enrollment },
+    pei: {
+      condition: vigente ? "tea1" : "adhd",
+      extra_conditions: vigente ? ["adhd"] : [],
+      condition_other: null,
+      vigencia_inicio: vigente ? `${new Date().getFullYear()}-02-10` : null,
+      proxima_revisao: vigente ? `${new Date().getFullYear() + 1}-04-30` : null,
+      status: vigente ? "vigente" : "elaboracao",
+      created_at: "2026-02-10T12:00:00Z",
+      updated_at: "2026-03-02T12:00:00Z",
+      updated_by_name: "Ana Paula Oliveira",
+      content: vigente ? {
+        revisao_periodo: "bimestre",
+        historico: "Acompanhamento com fonoaudióloga desde os 5 anos. Frequenta a sala de recursos duas vezes por semana.",
+        avaliacao_areas: [
+          { chave: "cognitiva", nivel: "apoio_pontual", descricao: "Lê frases curtas; perde o foco em textos longos." },
+          { chave: "comunicacao", nivel: "apoio_pontual", descricao: "Comunica-se bem com adultos; evita falar em grupo." },
+          { chave: "socioemocional", nivel: "apoio_continuo", descricao: "Desorganiza-se com mudanças de rotina sem aviso." },
+          { chave: "motora", nivel: "autonomia", descricao: "" },
+        ],
+        potencias: ["Memória visual muito boa", "Interesse por astronomia"],
+        barreiras: ["Ruído alto dispersa", "Transições sem aviso prévio"],
+        objetivos: [
+          { texto: "Ler e compreender textos curtos com apoio de imagens", bncc: ["EF04LP01"], prazo: "curto", nivel_apoio: "pontual", situacao: "alcancado" },
+          { texto: "Resolver problemas de adição com material concreto", bncc: ["EF04MA03"], prazo: "medio", nivel_apoio: "continuo", situacao: "em_progresso" },
+          { texto: "Participar de atividades em dupla por 15 minutos", bncc: [], prazo: "medio", nivel_apoio: "pontual", situacao: "nao_iniciado" },
+        ],
+        adaptacoes_acesso: ["enunciado_literal", "tempo_ampliado", "menos_estimulos"],
+        adaptacoes_significativas: [],
+        criterios_avaliacao: "Por evidência de progresso frente aos objetivos do PEI.",
+        recursos_assistivos: "Quadro de rotina visual, timer, fones abafadores.",
+        estrategias_sala: "Antecipar mudanças e dividir a tarefa em etapas visíveis.",
+        orientacoes_familia: "Manter a rotina visual em casa e reforçar a leitura diária.",
+        equipe: [
+          { nome: "Mariana Costa", funcao: "Professora regente", assinado: true, assinado_em: "2026-02-12" },
+          { nome: "Ana Paula Oliveira", funcao: "Coordenação pedagógica", assinado: true, assinado_em: "2026-02-12" },
+          { nome: "Responsável", funcao: "Família", assinado: false },
+        ],
+        ciclos: [
+          { rotulo: "1º bimestre", descricao: "Avançou na leitura com apoio de imagens.", status: "concluido", obj_alcancados: 1, obj_total: 3, data: "2026-04-28T12:00:00Z", encaminhamento: "manter" },
+        ],
+      } : { revisao_periodo: "bimestre", objetivos: [] },
+    },
+  };
+}
+[0, 1].forEach((i) => { const d = demoPeiFor(i); if (d) DEMO_PEI_DETAILS[d.student.id] = d; });
+
+function demoPeiList() {
+  const peis = Object.values(DEMO_PEI_DETAILS).map((d) => {
+    const pei = d.pei!;
+    const objs = pei.content.objetivos ?? [];
+    return {
+      id: d.student.id, name: d.student.name, school_name: d.student.school_name, classes: d.student.classes,
+      condition: pei.condition, extra_conditions: pei.extra_conditions, proxima_revisao: pei.proxima_revisao,
+      revisao_periodo: pei.content.revisao_periodo ?? null, objetivos_total: objs.length,
+      objetivos_alcancados: objs.filter((o) => o.situacao === "alcancado").length,
+      status: pei.status, updated_at: pei.updated_at,
+    };
+  });
+  const sem_pei = DEMO_ALUNOS.filter((a) => !DEMO_PEI_DETAILS[a.id])
+    .map((a) => ({ id: a.id, name: a.name, school_name: "Unidade Centro", classes: a.classes }));
+  return { peis, sem_pei };
+}
+
+// ── Materiais adaptados ──────────────────────────────────────
+const DEMO_ADAPTED: AdaptedCatalog = {
+  items: [
+    ["l1", "Lição 1 — A célula", "tea1"], ["l1", "Lição 1 — A célula", "tdah"], ["l1", "Lição 1 — A célula", "dislexia"],
+    ["l2", "Lição 2 — Os seres vivos", "tdah"], ["l2", "Lição 2 — Os seres vivos", "baixa_visao"],
+  ].map(([lesson_id, lesson, profile], i) => ({
+    id: `demo-mat-${i}`, collection_id: "demo-colecao", book_id: "demo-livro", title: "Livro 1 — Ciências", grade: "6º ano", subject: "Ciências",
+    book_active: true, lesson_id, lesson, lesson_active: true, profile, filename: `${lesson}.pdf`, size_bytes: 2_400_000 + i * 310_000,
+  })),
+  collections: [{ id: "demo-colecao", name: "Coleção Exploradores", active: true, cover: null, count: 5 }],
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getDemoMockFor(path: string): any {
   const pathOnly = path.split("?")[0];
@@ -371,6 +489,7 @@ export function getDemoMockFor(path: string): any {
     return { ...turma, grade_level_name: turma.grade_name, academic_year: new Date().getFullYear(),
              students, studentCount: students.length };
   }
+  if (/^\/api\/turmas\/[^/]+\/disciplinas$/.test(pathOnly)) return { subjects: [], teachers: [], available: [] };
   if (/^\/api\/turmas\/[^/]+\/alunos$/.test(pathOnly)) {
     const id = pathOnly.split("/")[3];
     return CLASS_STUDENTS[id] ?? [];
@@ -383,6 +502,7 @@ export function getDemoMockFor(path: string): any {
   // Alunos
   if (pathOnly === "/api/alunos")          return DEMO_ALUNOS;
   if (pathOnly === "/api/alunos/filhos")   return [DEMO_ALUNOS[0]];
+  if (/^\/api\/alunos\/[^/]+\/anos$/.test(pathOnly)) return [new Date().getFullYear()];
   if (/^\/api\/alunos\/[^/]+\/notas$/.test(pathOnly))      return DEMO_STUDENT_GRADES;
   if (/^\/api\/alunos\/[^/]+\/frequencia$/.test(pathOnly)) return [];
   if (/^\/api\/alunos\/[^/]+\/disciplinas$/.test(pathOnly)) return [];
@@ -390,6 +510,7 @@ export function getDemoMockFor(path: string): any {
 
   // Usuários
   if (pathOnly === "/api/usuarios") {
+    if (path.includes("removidos=1")) return [];
     return [...DEMO_PROFESSORES, ...DEMO_PEDAGOGICOS];
   }
 
@@ -422,7 +543,7 @@ export function getDemoMockFor(path: string): any {
 
   // Schedule
   if (pathOnly === "/api/schedule/week") return DEMO_WEEK_SLOTS;
-  if (pathOnly === "/api/schedule") return { slots: [], academic_year_id: null };
+  if (pathOnly === "/api/schedule") return [];
   if (pathOnly === "/api/schedule/frequencia") return [];
 
   // Relatórios
@@ -467,6 +588,56 @@ export function getDemoMockFor(path: string): any {
 
   // Provas
   if (pathOnly === "/api/provas") return DEMO_PROVAS;
+
+  // Materiais adaptados
+  if (pathOnly === "/api/materiais-adaptados") return DEMO_ADAPTED;
+  if (/^\/api\/materiais-adaptados\/colecoes\/[^/]+\/acessos$/.test(pathOnly)) {
+    return DEMO_SCHOOLS.map((s, i) => ({ id: s.id, name: s.name, city: s.city, state: s.state, active: true, granted: i === 0 }));
+  }
+
+  // Construtor de provas
+  if (pathOnly === "/api/construtor-provas") {
+    return [{ id: DEMO_EXAM.id, title: DEMO_EXAM.title, exam_date: DEMO_EXAM.exam_date, updated_at: DEMO_EXAM.updated_at,
+      subject_name: DEMO_EXAM.subject_name, grade_name: DEMO_EXAM.grade_name, class_name: null, creator_name: DEMO_EXAM.creator_name,
+      school_name: DEMO_EXAM.school_name, question_count: DEMO_EXAM_QUESTIONS.length, total_value: 10, can_delete: true,
+      base_exam_id: null, student_name: null, is_adapted: false, review_ok: false, adapted_count: 1, status: "draft", approved_ok: false }];
+  }
+  if (pathOnly === "/api/construtor-provas/opcoes") {
+    return { subjects: DEMO_SUBJECTS.map((s) => ({ id: s.id, name: s.name })),
+      grades: DEMO_GRADE_LEVELS.map((g) => ({ id: g.id, name: g.name, max_alternatives: 4 })),
+      classes: DEMO_TURMAS.map((t) => ({ id: t.id, name: t.full_name, grade_level_id: t.grade_level_id })) };
+  }
+  if (pathOnly === "/api/construtor-provas/config") return { approval_required: false, can_edit: false };
+  if (/^\/api\/construtor-provas\/[^/]+\/pacote$/.test(pathOnly)) {
+    return { exam: DEMO_EXAM, adapted: [], students: [
+      { id: "demo-aluno-1", name: "Aluno(a) demo 1", adapted_id: null, warning: null },
+      { id: "demo-aluno-2", name: "Aluno(a) demo 2", adapted_id: null, warning: null },
+    ] };
+  }
+  if (/^\/api\/construtor-provas\/[^/]+$/.test(pathOnly)) return DEMO_EXAM;
+  if (/^\/api\/construtor-provas\/[^/]+\/impressao$/.test(pathOnly)) return DEMO_EXAM;
+  if (/^\/api\/construtor-provas\/[^/]+\/adaptacoes$/.test(pathOnly)) {
+    return { students: [
+      { id: "demo-aluno-pei-1", name: "Aluno(a) demo com PEI", classes: "4º Ano A", adapted_id: null, review_ok: false, conditions: ["TDAH"], perfil: "TDAH", adaptations: 2 },
+      { id: "demo-aluno-pei-2", name: "Outro(a) aluno(a) demo", classes: "4º Ano A", adapted_id: null, review_ok: false, conditions: ["Dislexia"], perfil: "Dislexia", adaptations: 1 },
+    ] };
+  }
+  if (pathOnly === "/api/banco-questoes") {
+    const items = DEMO_EXAM_QUESTIONS.slice(0, 3).map((q, i) => ({ id: `demo-banco-${i + 1}`, subject_id: "s1", subject_name: "Matemática", grade_level_id: "gl4", grade_name: "4º Ano",
+      question: { ...q, bloom: "" }, usage_count: i, creator_name: "Professor(a) demo", school_name: "Unidade Centro", created_at: DEMO_EXAM.created_at,
+      updated_at: DEMO_EXAM.updated_at, source_exam_id: null, can_edit: true, mine: i === 0 }));
+    return { total: items.length, all: items.length, page_size: 30, items };
+  }
+
+  // PEI
+  if (pathOnly === "/api/pei") return demoPeiList();
+  if (pathOnly === "/api/pei/bncc") return DEMO_BNCC.map((b) => ({ code: b.code, description: b.description }));
+  if (/^\/api\/pei\/[^/]+$/.test(pathOnly)) {
+    const id = pathOnly.split("/")[3];
+    if (DEMO_PEI_DETAILS[id]) return DEMO_PEI_DETAILS[id];
+    const a = DEMO_ALUNOS.find((x) => x.id === id) ?? DEMO_ALUNOS[0];
+    return { student: { id: a.id, name: a.name, school_name: "Unidade Centro", classes: a.classes, internal_enrollment: a.internal_enrollment }, pei: null };
+  }
 
   // Fallback: array vazio para GETs desconhecidos
   return [];

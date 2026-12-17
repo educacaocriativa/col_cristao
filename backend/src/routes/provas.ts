@@ -1,3 +1,5 @@
+import { attachmentHeader, originalName } from '../utils/uploadNames';
+import { isPdfFile, NOT_PDF_MESSAGE } from '../utils/pdf';
 import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -83,7 +85,15 @@ router.post(
 
       if (!name || !file) {
         await removeUpload('provas', file?.filename);
-        res.status(400).json({ message: 'Campos obrigatorios: nome do arquivo e PDF.' });
+        res.status(400).json({ message: 'Campos obrigatórios: nome do arquivo e PDF.' });
+        return;
+      }
+
+      const problem = name.length > 255 ? 'O nome pode ter no máximo 255 caracteres.'
+        : !(await isPdfFile(file.path)) ? NOT_PDF_MESSAGE : null;
+      if (problem) {
+        await removeUpload('provas', file.filename);
+        res.status(400).json({ message: problem });
         return;
       }
 
@@ -94,7 +104,7 @@ router.post(
          RETURNING id, name, original_filename, file_size, mime_type, created_at`,
         [
           name,
-          file.originalname,
+          originalName(file, 'prova.pdf'),
           file.filename,
           file.size,
           file.mimetype,
@@ -121,7 +131,7 @@ router.get('/:id/download', authenticateFile, authorize('super_admin', 'admin'),
     );
 
     if (result.rows.length === 0) {
-      res.status(404).json({ message: 'Prova nao encontrada.' });
+      res.status(404).json({ message: 'Prova não encontrada.' });
       return;
     }
 
@@ -129,7 +139,7 @@ router.get('/:id/download', authenticateFile, authorize('super_admin', 'admin'),
     const file = await openUpload('provas', file_path);
 
     if (!file) {
-      res.status(404).json({ message: 'Arquivo da prova nao encontrado.' });
+      res.status(404).json({ message: 'Arquivo da prova não encontrado.' });
       return;
     }
 
@@ -138,12 +148,28 @@ router.get('/:id/download', authenticateFile, authorize('super_admin', 'admin'),
       .replace(/[\\/:*?"<>|]/g, '-');
     const downloadName = `${safeName}.pdf`;
     res.setHeader('Content-Type', mime_type || 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+    res.setHeader('Content-Disposition', attachmentHeader(downloadName));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     await sendUpload(res, file);
   } catch (err) {
     console.error('GET /provas/:id/download:', err);
     res.status(500).json({ message: 'Erro ao baixar prova.' });
+  }
+});
+
+// Remove a prova da lista e apaga o arquivo (não tem volta)
+router.delete('/:id', authenticate, authorize('super_admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const r = await query(
+      `UPDATE exam_pdfs SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL RETURNING file_path`,
+      [req.params.id]
+    );
+    if (!r.rows.length) { res.status(404).json({ message: 'Prova não encontrada.' }); return; }
+    await removeUpload('provas', r.rows[0].file_path);
+    res.json({ message: 'Prova removida.' });
+  } catch (err) {
+    console.error('DELETE /provas/:id:', err);
+    res.status(500).json({ message: 'Erro ao remover prova.' });
   }
 });
 

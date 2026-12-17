@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import ColCristLogo from "../_components/ColCristLogo";
 import StarField from "../_components/StarField";
 import {
+  getEndReason,
   loginRequest,
   saveSession,
   ROLE_DASHBOARD,
@@ -36,16 +37,16 @@ export default function LoginPage() {
   const [showForgot, setShowForgot] = useState(false);
 
   // Chegou aqui porque a unidade ou a conta foi desativada durante o uso (ver
-  // _lib/api.ts). Lido da URL só no navegador; no servidor fica vazio.
-  const search = useSyncExternalStore(
+  // _lib/api.ts). Lido da URL (ou da aba) só no navegador; no servidor fica vazio.
+  const motivo = useSyncExternalStore(
     () => () => {},
-    () => window.location.search,
+    () => new URLSearchParams(window.location.search).get("motivo") ?? getEndReason(),
     () => "",
   );
-  const motivo = new URLSearchParams(search).get("motivo");
   const motivoMessage =
     motivo === "unidade-inativa" ? "Sua unidade está desativada. Entre em contato com a direção da rede." :
     motivo === "conta-inativa"   ? "Sua conta está desativada. Entre em contato com a secretaria da sua unidade." :
+    motivo === "sessao-expirada" ? "Sua sessão expirou. Entre de novo." :
     null;
   const [motivoDismissed, setMotivoDismissed] = useState(false);
   const shownError = error ?? (motivoDismissed ? null : motivoMessage);

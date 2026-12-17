@@ -62,7 +62,7 @@ export default function RealHome({ fullName }: { fullName: string }) {
   const p = data?.pendencias;
   const pendencias = p ? [
     { n: p.alunos_sem_turma, text: (n: number) => `${n} aluno${n > 1 ? "s" : ""} sem turma`, href: `${BASE}/vincular-alunos` },
-    { n: p.disciplinas_sem_professor, text: (n: number) => `${n} disciplina${n > 1 ? "s" : ""} de turma sem professor`, href: `${BASE}/turmas` },
+    { n: p.disciplinas_sem_professor, text: (n: number) => `${n} disciplina${n > 1 ? "s" : ""} de turma sem professor ativo`, href: `${BASE}/turmas` },
     { n: p.turmas_sem_disciplina, text: (n: number) => `${n} turma${n > 1 ? "s" : ""} sem disciplinas`, href: `${BASE}/turmas` },
     { n: p.professores_sem_turma, text: (n: number) => `${n} professor${n > 1 ? "es" : ""} sem turma`, href: `${BASE}/professores` },
     { n: p.turmas_sem_cronograma, text: (n: number) => `${n} turma${n > 1 ? "s" : ""} sem cronograma`, href: `${BASE}/cronograma` },
@@ -74,7 +74,7 @@ export default function RealHome({ fullName }: { fullName: string }) {
 
   return (
     <div className="p-6 space-y-6">
-      {sup.isSuper && <SuperSchoolPicker schools={sup.schools} value={sup.schoolId} onChange={sup.setSchoolId} />}
+      {sup.isSuper && <SuperSchoolPicker schools={sup.schools} value={sup.schoolId} onChange={sup.setSchoolId} error={sup.error} onRetry={sup.retry} />}
       {/* Boas-vindas */}
       <div className="relative rounded-2xl px-6 py-5 overflow-hidden"
         style={{ background: "linear-gradient(135deg,#1b3a8f,#0a1638)", border: "1px solid rgba(240,192,64,0.2)" }}>

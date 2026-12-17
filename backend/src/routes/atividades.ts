@@ -3,10 +3,18 @@ import { PoolClient } from 'pg';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { syncGradesForActivity } from '../utils/gradebook';
-import { familyClassIds } from '../utils/access';
+import { currentClassesSql, familyClassIds, teachesNow, teachesRowSql } from '../utils/access';
 import { generateQuestions, GenerationError } from '../utils/questionGenerator';
 
 const router = Router();
+
+/** Data e hora no horário de Brasília (ex.: "10/03/2026 às 08:00"). */
+function fmtDateTimeBR(d: string | Date): string {
+  const dt = new Date(d);
+  const date = dt.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const time = dt.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+  return `${date} às ${time}`;
+}
 router.use(authenticate);
 
 const ACTIVITY_TYPES = ['atividade', 'prova', 'simulado', 'tarefa', 'leitura'];
@@ -44,7 +52,7 @@ async function awardCoins(db: PoolClient, userId: string, amount: number, reason
 async function studentInActivityClass(studentId: string, classId: string | null): Promise<boolean> {
   if (!classId) return false;
   const r = await query(
-    `SELECT 1 FROM class_students WHERE class_id = $1 AND student_id = $2 AND active = true`,
+    `SELECT 1 FROM (${currentClassesSql('$2')}) x WHERE x.class_id = $1`,
     [classId, studentId]
   );
   return r.rows.length > 0;
@@ -56,10 +64,13 @@ router.get('/', async (req: AuthRequest, res) => {
     const { role, id: userId, schoolId } = req.user!;
     const { class_id, subject_id, bimester, published } = req.query;
 
+    // Professor mexe nas disciplinas que leciona hoje; nas que deixou, só consulta o que criou
+    const canEdit = role === 'professor' ? `(a.class_id IS NULL OR ${teachesRowSql('a', '$1')})`
+      : String(role === 'admin' || role === 'super_admin');
     let sql = `
       SELECT a.id, a.title, a.activity_type, a.bimester, a.published, a.class_id, a.subject_id,
              a.time_limit_minutes, a.available_from, a.available_until,
-             a.max_score, a.created_at,
+             a.max_score, a.created_at, ${canEdit} AS can_edit,
              sub.name AS subject_name, sub.color AS subject_color,
              c.full_name AS class_name,
              u.name AS creator_name,
@@ -79,18 +90,19 @@ router.get('/', async (req: AuthRequest, res) => {
     }
 
     if (role === 'professor') {
-      sql = sql.replace('WHERE a.school_id = $1', `WHERE a.creator_id = $1`);
+      // Expedições de turma desativada saem da lista do professor
+      sql = sql.replace('WHERE a.school_id = $1', `WHERE (a.creator_id = $1 OR ${teachesRowSql('a', '$1')}) AND (a.class_id IS NULL OR c.active = true)`);
       params[0] = userId;
     }
     if (role === 'aluno') {
       sql = sql.replace('WHERE a.school_id = $1', `
-        WHERE a.class_id IN (SELECT class_id FROM class_students WHERE student_id = $1 AND active = true)
-        AND a.published = true`);
+        WHERE a.class_id IN (${currentClassesSql('$1')})
+        AND a.published = true AND (a.available_from IS NULL OR a.available_from <= NOW())`);
       params[0] = userId;
     }
     // Responsável: só as expedições publicadas das turmas dos filhos
     if (role === 'pais') {
-      sql = sql.replace('WHERE a.school_id = $1', 'WHERE a.class_id = ANY($1::uuid[]) AND a.published = true');
+      sql = sql.replace('WHERE a.school_id = $1', 'WHERE a.class_id = ANY($1::uuid[]) AND a.published = true AND (a.available_from IS NULL OR a.available_from <= NOW())');
       params[0] = await familyClassIds(req.user!);
     }
 
@@ -169,6 +181,29 @@ router.get('/:id', async (req: AuthRequest, res) => {
       }
     }
 
+    // Aluno e responsável: antes da data de início a expedição não abre
+    if (isFamily && ativ.rows[0].available_from && new Date(ativ.rows[0].available_from) > new Date()) {
+      res.status(403).json({ message: `Esta expedição abre em ${fmtDateTimeBR(ativ.rows[0].available_from)}.` });
+      return;
+    }
+
+    // Aluno: resultado anterior (e, com tempo limite, quando começou)
+    let studentResult: { status: string; final_score: number | null; finished_at: string | null; started_at: string | null } | null = null;
+    if (isStudent) {
+      const sr = await query(
+        `SELECT status, final_score, finished_at, started_at FROM activity_results
+         WHERE activity_id = $1 AND student_id = $2`,
+        [id, userId]
+      );
+      if (sr.rows.length) studentResult = sr.rows[0];
+    }
+    const limitMin = Number(ativ.rows[0].time_limit_minutes) || 0;
+    // Com tempo limite, as questões só saem depois de "Iniciar" (o servidor marca a hora)
+    const hideQuestions = isStudent && limitMin > 0 && !studentResult;
+    const timeLeft = isStudent && limitMin > 0 && studentResult?.status === 'in_progress' && studentResult.started_at
+      ? Math.max(0, Math.round(limitMin * 60 - (Date.now() - new Date(studentResult.started_at).getTime()) / 1000))
+      : null;
+
     // Para o aluno, o gabarito (is_correct e partial_score) nunca sai do servidor
     const questions = await query(
       `SELECT q.id, q.question_type, q.difficulty, q.bloom_level, q.command, q.context,
@@ -194,25 +229,22 @@ router.get('/:id', async (req: AuthRequest, res) => {
       [id, isFamily]
     );
 
-    // For student: get their previous result if any
-    let studentResult = null;
-    if (isStudent) {
-      const sr = await query(
-        `SELECT status, final_score, finished_at FROM activity_results
-         WHERE activity_id = $1 AND student_id = $2`,
-        [id, userId]
-      );
-      if (sr.rows.length) studentResult = sr.rows[0];
-    }
-
     // Para a equipe: quantos alunos já responderam (com respostas, as questões ficam travadas)
     let resultsCount: number | undefined;
     if (!isFamily) {
-      const rc = await query(`SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1`, [id]);
+      const rc = await query(`SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1 AND status IN ('completed', 'late')`, [id]);
       resultsCount = rc.rows[0].n;
     }
 
-    res.json({ ...ativ.rows[0], questions: questions.rows, studentResult, results_count: resultsCount });
+    res.json({
+      ...ativ.rows[0],
+      questions: hideQuestions ? [] : questions.rows,
+      question_count: questions.rows.length,
+      needs_start: hideQuestions,
+      time_left_seconds: timeLeft,
+      studentResult,
+      results_count: resultsCount,
+    });
   } catch (err) {
     console.error('GET /atividades/:id:', err);
     res.status(500).json({ message: 'Erro ao buscar atividade.' });
@@ -238,6 +270,26 @@ interface CleanActivity {
   bimester: number | null; coins: number; timeLimit: number | null;
   availableFrom: string | null; availableUntil: string | null;
   instructions: string | null; useTri: boolean; published: boolean; maxScore: number | null;
+}
+
+/** Data e hora enviadas pela tela (ISO). Vazio → null. */
+function parseDateTime(raw: unknown, label: string): string | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const d = new Date(String(raw));
+  const year = d.getUTCFullYear();
+  if (Number.isNaN(d.getTime()) || year < 2000 || year > 2100) throw new HttpError(400, `${label}: data inválida. Confira o ano.`);
+  return d.toISOString();
+}
+
+/**
+ * Prazo que já passou deixaria toda entrega atrasada (e sem moedas). Só confere quando muda:
+ * uma expedição antiga continua editável com o prazo dela. A tela trabalha sem os segundos.
+ */
+function checkDeadline(until: string | null, current?: Date | string | null): void {
+  if (!until || new Date(until).getTime() > Date.now()) return;
+  const minute = (d: Date | string) => Math.floor(new Date(d).getTime() / 60_000);
+  if (current && minute(current) === minute(until)) return;
+  throw new HttpError(400, `O prazo (${fmtDateTimeBR(until)}) já passou. Escolha uma data futura ou deixe em branco.`);
 }
 
 /** Valida os dados gerais da expedição. Lança HttpError(400) se algo estiver errado. */
@@ -276,8 +328,8 @@ function parseActivity(body: Record<string, unknown>): CleanActivity {
     bimester: bim,
     coins,
     timeLimit,
-    availableFrom: available_from || null,
-    availableUntil: available_until || null,
+    availableFrom: parseDateTime(available_from, 'Início'),
+    availableUntil: parseDateTime(available_until, 'Prazo'),
     instructions: typeof instructions === 'string' && instructions.trim() ? instructions : null,
     useTri: use_tri ?? true,
     published: published ?? false,
@@ -379,26 +431,59 @@ async function insertQuestions(
   }
 }
 
-/** Quem pode alterar/excluir: professor autor, admin da unidade ou super_admin. */
+/**
+ * As questões recebidas são as mesmas já gravadas (ordem, tipo, textos, gabarito e pontos)?
+ * Se sim, só atualiza a classificação (dificuldade, Bloom e BNCC), que não muda nada para
+ * o aluno, e devolve true. Se não, não altera nada e devolve false.
+ */
+async function keepSameQuestions(db: PoolClient, activityId: string, incoming: CleanQuestion[]): Promise<boolean> {
+  const r = await db.query(
+    `SELECT q.id, q.question_type AS type, q.command, q.context, aq.score::float8 AS score,
+            COALESCE((SELECT json_agg(json_build_array(qa.text, qa.is_correct, COALESCE(qa.partial_score, 0)::float8) ORDER BY qa.order_index)
+                      FROM question_alternatives qa WHERE qa.question_id = q.id), '[]') AS alts
+     FROM activity_questions aq JOIN questions q ON q.id = aq.question_id
+     WHERE aq.activity_id = $1 ORDER BY aq.order_index`,
+    [activityId]
+  );
+  const same = r.rows.length === incoming.length && incoming.every((q, i) => {
+    const old = r.rows[i];
+    return JSON.stringify([old.type, old.command, old.context ?? null, Number(old.score), old.alts])
+      === JSON.stringify([q.type, q.command, q.context, q.score, q.alternatives.map((x) => [x.text, x.is_correct, x.partial_score])]);
+  });
+  if (!same) return false;
+  for (let i = 0; i < incoming.length; i++) {
+    const q = incoming[i];
+    await db.query(
+      `UPDATE questions SET difficulty = $2, bloom_level = $3,
+              bncc_skill_id = (SELECT id FROM bncc_skills WHERE UPPER(code) = $4 ORDER BY created_at LIMIT 1)
+       WHERE id = $1`,
+      [r.rows[i].id, q.difficulty, q.bloom, q.bncc]
+    );
+  }
+  return true;
+}
+
+/** Quem pode alterar/excluir: professor que leciona a disciplina hoje, admin da unidade ou super_admin. */
 async function loadEditableActivity(id: string, user: { role: string; schoolId?: string | null; id: string }, verb: string) {
   if (!UUID_RE.test(id)) throw new HttpError(404, 'Atividade não encontrada.');
   const found = await query(
-    `SELECT a.id, a.creator_id, a.school_id, a.class_id, a.subject_id, a.max_score,
-            (SELECT COUNT(*) FROM activity_results r WHERE r.activity_id = a.id)::int AS results
+    `SELECT a.id, a.creator_id, a.school_id, a.class_id, a.subject_id, a.max_score, a.available_until,
+            (SELECT COUNT(*) FROM activity_results r WHERE r.activity_id = a.id AND r.status IN ('completed', 'late'))::int AS results
      FROM activities a WHERE a.id = $1`,
     [id]
   );
   const act = found.rows[0];
   if (!act) throw new HttpError(404, 'Atividade não encontrada.');
-  if (user.role === 'professor' && act.creator_id !== user.id) {
-    throw new HttpError(403, `Você só pode ${verb} expedições criadas por você.`);
+  if (user.role === 'professor'
+    && !(act.class_id ? await teachesNow(user.id, act.class_id, act.subject_id) : act.creator_id === user.id)) {
+    throw new HttpError(403, `Você só pode ${verb} expedições das disciplinas que leciona.`);
   }
   if (user.role === 'admin' && act.school_id !== user.schoolId) {
     throw new HttpError(403, 'Esta expedição é de outra unidade.');
   }
   return act as {
     id: string; creator_id: string; school_id: string; class_id: string | null;
-    subject_id: string; max_score: number; results: number;
+    subject_id: string; max_score: number; available_until: Date | null; results: number;
   };
 }
 
@@ -407,6 +492,7 @@ router.post('/', authorize('professor', 'admin', 'pedagogico', 'super_admin'), a
   try {
     const user = req.user!;
     const act = parseActivity(req.body);
+    checkDeadline(act.availableUntil);
     const cleanQuestions = parseQuestions(req.body.questions);
     const classSchoolId = await checkClassSubject(user, act.classId, act.subjectId);
 
@@ -521,12 +607,27 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
       // Com respostas, turma e disciplina não mudam
       ...(locked ? { class_id: current.class_id, subject_id: current.subject_id } : {}),
     });
+    checkDeadline(act.availableUntil, current.available_until);
     if (locked && req.body.questions !== undefined) {
       throw new HttpError(409, `${current.results} aluno(s) já responderam esta expedição: as questões não podem mais ser alteradas.`);
     }
     const cleanQuestions = locked ? null : parseQuestions(req.body.questions);
 
     const changedTarget = act.classId !== current.class_id || act.subjectId !== current.subject_id;
+    if (changedTarget) {
+      // Nota e etapa ficariam na turma antiga, com a expedição na nova
+      const links = await query(
+        `SELECT EXISTS (SELECT 1 FROM grade_items WHERE activity_id = $1) AS graded,
+                EXISTS (SELECT 1 FROM trail_steps WHERE activity_id = $1) AS in_trail`,
+        [current.id]
+      );
+      const { graded, in_trail } = links.rows[0];
+      if (graded || in_trail) {
+        throw new HttpError(409, 'Não dá para trocar a turma ou a disciplina: esta expedição '
+          + (graded ? 'vale nota em uma avaliação do boletim. Remova a avaliação em Notas primeiro.'
+            : 'faz parte de uma trilha. Tire a etapa da trilha primeiro.'));
+      }
+    }
     const classSchoolId = locked || !changedTarget
       ? current.school_id
       : await checkClassSubject(user, act.classId, act.subjectId);
@@ -536,10 +637,12 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
       : act.maxScore ?? cleanQuestions!.reduce((s, q) => s + q.score, 0);
 
     await withTransaction(async (db) => {
+      // Segura os envios dos alunos até a edição terminar
+      await db.query(`SELECT 1 FROM activities WHERE id = $1 FOR UPDATE`, [current.id]);
       // Confere de novo dentro da transação: um aluno pode ter respondido agora há pouco
       if (!locked) {
         const r = await db.query(
-          `SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1`, [current.id]
+          `SELECT COUNT(*)::int AS n FROM activity_results WHERE activity_id = $1 AND status IN ('completed', 'late')`, [current.id]
         );
         if (r.rows[0].n > 0) {
           throw new HttpError(409, 'Um aluno acabou de responder esta expedição. Recarregue a página e tente de novo.');
@@ -556,7 +659,10 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
          act.availableFrom, act.availableUntil, act.useTri, act.published]
       );
 
-      if (cleanQuestions) {
+      // Questões iguais ficam como estão: quem está respondendo agora não é afetado
+      if (cleanQuestions && !(await keepSameQuestions(db, current.id, cleanQuestions))) {
+        // Quem já tinha iniciado (tempo limite) começa de novo, com as questões novas e o tempo todo
+        await db.query(`DELETE FROM activity_results WHERE activity_id = $1 AND status = 'in_progress'`, [current.id]);
         // Troca as questões: remove as antigas (que só esta expedição usava) e grava as novas
         const old = await db.query(
           `DELETE FROM activity_questions WHERE activity_id = $1 RETURNING question_id`, [current.id]
@@ -583,16 +689,61 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
   }
 });
 
+// ── POST /api/atividades/:id/iniciar ─────────────────────────
+// Expedição com tempo limite: marca no servidor a hora em que o aluno começou.
+router.post('/:id/iniciar', authorize('aluno'), async (req: AuthRequest, res) => {
+  try {
+    const activityId = String(req.params.id);
+    const { id: studentId } = req.user!;
+    const act = await query(
+      `SELECT id, class_id, available_from, time_limit_minutes FROM activities WHERE id = $1 AND published = true`,
+      [activityId]
+    );
+    const a = act.rows[0];
+    if (!a || !(await studentInActivityClass(studentId, a.class_id))) {
+      res.status(404).json({ message: 'Atividade não disponível.' });
+      return;
+    }
+    if (a.available_from && new Date(a.available_from) > new Date()) {
+      res.status(403).json({ message: `Esta expedição abre em ${fmtDateTimeBR(a.available_from)}.` });
+      return;
+    }
+    await query(
+      `INSERT INTO activity_results (activity_id, student_id, started_at, status)
+       VALUES ($1,$2,NOW(),'in_progress')
+       ON CONFLICT (activity_id, student_id) DO NOTHING`,
+      [activityId, studentId]
+    );
+    const r = await query(`SELECT status, started_at FROM activity_results WHERE activity_id = $1 AND student_id = $2`, [activityId, studentId]);
+    if (r.rows[0].status !== 'in_progress') {
+      res.status(409).json({ message: 'Você já entregou esta expedição.' });
+      return;
+    }
+    const limitMin = Number(a.time_limit_minutes) || 0;
+    const left = limitMin > 0
+      ? Math.max(0, Math.round(limitMin * 60 - (Date.now() - new Date(r.rows[0].started_at).getTime()) / 1000))
+      : null;
+    res.json({ started_at: r.rows[0].started_at, time_left_seconds: left });
+  } catch (err) {
+    console.error('POST /atividades/:id/iniciar:', err);
+    res.status(500).json({ message: 'Erro ao iniciar a expedição.' });
+  }
+});
+
 // ── POST /api/atividades/:id/submeter ────────────────────────
+// Depois do prazo (ou do tempo limite, com 2 min de tolerância) a entrega vale,
+// fica "Atrasada" e não ganha moedas.
+const TIME_LIMIT_GRACE_MS = 2 * 60 * 1000;
 router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) => {
   try {
     const activityId = String(req.params.id);
     const { id: studentId } = req.user!;
-    const { responses, started_at } = req.body;
+    const { responses } = req.body;
     // responses: [{ question_id, alternative_id? }]
 
     const actCheck = await query(
-      `SELECT id, class_id, max_score, coins_reward, title FROM activities WHERE id = $1 AND published = true`,
+      `SELECT id, class_id, max_score, coins_reward, title, available_from, available_until, time_limit_minutes
+       FROM activities WHERE id = $1 AND published = true`,
       [activityId]
     );
     const activity = actCheck.rows[0];
@@ -600,34 +751,51 @@ router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) =
       res.status(404).json({ message: 'Atividade não disponível.' });
       return;
     }
+    if (activity.available_from && new Date(activity.available_from) > new Date()) {
+      res.status(403).json({ message: `Esta expedição abre em ${fmtDateTimeBR(activity.available_from)}.` });
+      return;
+    }
 
-    // Respostas indexadas por questão (ignora questões que não são desta atividade)
+    // Respostas indexadas por questão
     const answerByQuestion = new Map<string, string | null>();
     for (const r of (Array.isArray(responses) ? responses : []) as { question_id?: string; alternative_id?: string }[]) {
       if (r?.question_id) answerByQuestion.set(String(r.question_id), r.alternative_id ? String(r.alternative_id) : null);
     }
 
     const outcome = await withTransaction(async (db) => {
+      // Espera uma edição do professor em andamento e impede outra até o envio terminar
+      await db.query(`SELECT 1 FROM activities WHERE id = $1 FOR SHARE`, [activityId]);
       // Trava o resultado do aluno: um envio só, mesmo com cliques simultâneos
       await db.query(
         `INSERT INTO activity_results (activity_id, student_id, started_at, status)
-         VALUES ($1,$2,$3,'in_progress')
+         VALUES ($1,$2,NOW(),'in_progress')
          ON CONFLICT (activity_id, student_id) DO NOTHING`,
-        [activityId, studentId, started_at || new Date()]
-      );
-      const current = await db.query(
-        `SELECT status FROM activity_results WHERE activity_id = $1 AND student_id = $2 FOR UPDATE`,
         [activityId, studentId]
       );
-      if (current.rows[0]?.status === 'completed') {
+      const current = await db.query(
+        `SELECT status, started_at FROM activity_results WHERE activity_id = $1 AND student_id = $2 FOR UPDATE`,
+        [activityId, studentId]
+      );
+      if (current.rows[0]?.status === 'completed' || current.rows[0]?.status === 'late') {
         throw new HttpError(409, 'Você já entregou esta expedição.');
       }
+      const now = Date.now();
+      const limitMin = Number(activity.time_limit_minutes) || 0;
+      const late = (activity.available_until && now > new Date(activity.available_until).getTime())
+        || (limitMin > 0 && now > new Date(current.rows[0].started_at).getTime() + limitMin * 60_000 + TIME_LIMIT_GRACE_MS);
 
       // Todas as questões da atividade contam para o total (as não respondidas valem 0)
       const qs = await db.query(
         `SELECT question_id, score FROM activity_questions WHERE activity_id = $1 ORDER BY order_index`,
         [activityId]
       );
+
+      // Respostas de questões que não existem mais: a expedição foi editada enquanto o aluno
+      // respondia. Não vale nota 0 — ele recarrega e responde de novo.
+      const currentIds = new Set(qs.rows.map((q) => q.question_id as string));
+      if ([...answerByQuestion.keys()].some((qid) => !currentIds.has(qid))) {
+        throw new HttpError(409, 'Esta expedição foi alterada. Recarregue a página e responda de novo.');
+      }
 
       let totalScore = 0;
       let maxPossible = 0;
@@ -671,15 +839,16 @@ router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) =
         : 0;
 
       await db.query(
-        `UPDATE activity_results SET status='completed', finished_at=NOW(), final_score=$1, raw_score=$2
+        `UPDATE activity_results SET status=$5, finished_at=NOW(), final_score=$1, raw_score=$2
          WHERE activity_id=$3 AND student_id=$4`,
-        [finalScore, totalScore, activityId, studentId]
+        [finalScore, totalScore, activityId, studentId, late ? 'late' : 'completed']
       );
 
-      const coinsReward = Number(activity.coins_reward) || 0;
+      // Atrasada: a nota vale, mas sem moedas
+      const coinsReward = late ? 0 : Number(activity.coins_reward) || 0;
       await awardCoins(db, studentId, coinsReward, 'activity', activityId, `Expedição concluída: ${activity.title}`);
 
-      return { finalScore, coinsReward, correctCount, totalQuestions: qs.rows.length };
+      return { finalScore, coinsReward, correctCount, totalQuestions: qs.rows.length, late: !!late };
     });
 
     // Boletim: avaliações ligadas a esta expedição recebem a nota na hora
@@ -691,7 +860,8 @@ router.post('/:id/submeter', authorize('aluno'), async (req: AuthRequest, res) =
       coinsAwarded: outcome.coinsReward,
       correctCount: outcome.correctCount,
       totalQuestions: outcome.totalQuestions,
-      message: 'Atividade enviada com sucesso!',
+      late: outcome.late,
+      message: outcome.late ? 'Entregue com atraso: a nota vale, mas sem moedas.' : 'Atividade enviada com sucesso!',
     });
   } catch (err) {
     if (err instanceof HttpError) { res.status(err.status).json({ message: err.message }); return; }
@@ -708,7 +878,7 @@ router.delete('/:id', authorize('professor', 'admin', 'super_admin'), async (req
 
     const usage = await query(
       `SELECT
-         (SELECT COUNT(*) FROM activity_results WHERE activity_id = $1)::int AS results,
+         (SELECT COUNT(*) FROM activity_results WHERE activity_id = $1 AND status IN ('completed', 'late'))::int AS results,
          (SELECT COUNT(*) FROM grade_items WHERE activity_id = $1)::int AS grade_items,
          (SELECT COUNT(*) FROM trail_steps WHERE activity_id = $1)::int AS trail_steps`,
       [id]

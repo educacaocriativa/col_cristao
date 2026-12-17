@@ -12,9 +12,9 @@ export const mustChangeOnFirstAccess = (role: string) => isStaffRole(role) || ro
 
 /** Regra da senha escolhida pelo usuário. Devolve a mensagem de erro, ou null se estiver ok. */
 export function passwordProblem(pw: unknown): string | null {
-  if (typeof pw !== 'string' || pw.length < 8) return 'A nova senha precisa ter pelo menos 8 caracteres.';
-  if (pw.length > 72) return 'A nova senha pode ter no máximo 72 caracteres.';
-  if (!/[A-Za-zÀ-ÿ]/.test(pw) || !/\d/.test(pw)) return 'A nova senha precisa ter letras e números.';
+  if (typeof pw !== 'string' || pw.length < 8) return 'A senha precisa ter pelo menos 8 caracteres.';
+  if (pw.length > 72) return 'A senha pode ter no máximo 72 caracteres.';
+  if (!/[A-Za-zÀ-ÿ]/.test(pw) || !/\d/.test(pw)) return 'A senha precisa ter letras e números.';
   return null;
 }
 

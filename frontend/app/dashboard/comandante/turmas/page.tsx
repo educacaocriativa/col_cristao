@@ -3,8 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { alunosApi, turmasApi, schoolsApi, subjectsApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
+import DisciplinasModal from "./DisciplinasModal";
 
 const SHIFT_LABEL: Record<string, string> = {
   manha: "Manhã", tarde: "Tarde", noturno: "Noturno", integral: "Integral",
@@ -21,7 +23,7 @@ const SEGMENT_COLOR: Record<string, string> = {
 
 interface Turma {
   id: string; name: string; full_name: string; shift: string;
-  grade_level_name: string; segment: string; student_count: number; school_name: string;
+  grade_level_name: string; segment: string; student_count: number; school_name: string; academic_year?: number | null;
 }
 interface GradeLevel { id: string; name: string; segment: string; order_index: number; }
 interface Subject { id: string; name: string; color: string; icon: string; }
@@ -66,11 +68,40 @@ function formatLines(lines: number[]): string {
   return `${lines.length > 1 ? 'Linhas' : 'Linha'} ${lines.join(', ')}`;
 }
 
+/** Ano letivo da turma nova: o atual ou o próximo. */
+function YearPicker({ value, onChange }: { value: number; onChange: (year: number) => void }) {
+  const current = new Date().getFullYear();
+  return (
+    <div>
+      <span className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>Ano letivo *</span>
+      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Ano letivo">
+        {[current, current + 1].map((y) => (
+          <button key={y} type="button" onClick={() => onChange(y)} aria-pressed={value === y}
+            className="py-2.5 rounded-xl text-xs font-semibold"
+            style={{
+              background: value === y ? "rgba(240,192,64,0.15)" : "rgba(255,255,255,0.05)",
+              color: value === y ? "#f0c040" : "rgba(255,255,255,0.45)",
+              border: `1px solid ${value === y ? "rgba(240,192,64,0.4)" : "rgba(255,255,255,0.08)"}`,
+            }}>
+            {y}
+          </button>
+        ))}
+      </div>
+      {value > current && (
+        <p className="text-xs mt-1.5" style={{ color: "rgba(255,255,255,0.4)" }}>
+          A turma aparece com o ano no nome, como &quot;Alfa ({value})&quot;, e entra na agenda e na chamada do dia quando {value} começar.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function TurmasAdminPage() {
   const [search, setSearch]       = useState("");
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing]     = useState<Turma | null>(null);
   const [form, setForm]           = useState({ ...EMPTY_FORM });
+  const [year, setYear]           = useState(() => new Date().getFullYear()); // ano letivo das turmas novas
   const [saving, setSaving]       = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -80,26 +111,28 @@ export default function TurmasAdminPage() {
   const [newTurmaName,     setNewTurmaName]     = useState("");
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
   const [linkingSubs,      setLinkingSubs]      = useState(false);
+  const [linkError,        setLinkError]        = useState<string | null>(null);
 
   // CSV import
   const [csvModal,     setCsvModal]     = useState(false);
   const [csvRows,      setCsvRows]      = useState<CsvRow[]>([]);
   const [csvImporting, setCsvImporting] = useState(false);
-  const [csvResults,   setCsvResults]   = useState<{ lines: number[]; name: string; success: boolean; error?: string }[] | null>(null);
+  const [csvResults,   setCsvResults]   = useState<{ lines: number[]; name: string; success: boolean; error?: string; warnings?: string[] }[] | null>(null);
 
-  const { data: turmas, loading, refetch } = useQuery<Turma[]>(
+  const { data: turmas, loading, error: turmasError, refetch } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
   );
   // Turmas desativadas (arquivadas): ficam fora da lista principal
   const [showInactive, setShowInactive] = useState(false);
   const [statusId, setStatusId] = useState<string | null>(null);
-  const { data: inactiveTurmas, refetch: refetchInactive } = useQuery<Turma[]>(
+  const [subjectsOf, setSubjectsOf] = useState<Turma | null>(null); // janela "Disciplinas e professores"
+  const { data: inactiveTurmas, error: inactiveError, refetch: refetchInactive } = useQuery<Turma[]>(
     () => turmasApi.list({ inativas: "1" }) as Promise<Turma[]>, []
   );
-  const { data: gradeLevels } = useQuery<GradeLevel[]>(
+  const { data: gradeLevels, error: gradesError, refetch: retryGrades } = useQuery<GradeLevel[]>(
     () => schoolsApi.gradeLevels() as Promise<GradeLevel[]>, []
   );
-  const { data: subjects } = useQuery<Subject[]>(
+  const { data: subjects, error: subjectsError, refetch: retrySubjects } = useQuery<Subject[]>(
     () => subjectsApi.list() as Promise<Subject[]>, []
   );
 
@@ -109,10 +142,12 @@ export default function TurmasAdminPage() {
   );
 
   // Alunos distintos em alguma turma (quem está em duas turmas conta uma vez)
-  const { data: alunosEscola } = useQuery<{ id: string; classes: string | null }[]>(
+  const { data: alunosEscola, error: alunosError, refetch: retryAlunos } = useQuery<{ id: string; classes: string | null }[]>(
     () => alunosApi.list() as Promise<{ id: string; classes: string | null }[]>, []
   );
-  const totalStudents = (alunosEscola ?? []).filter(a => a.classes).length;
+  const totalStudents = alunosError ? "—" : (alunosEscola ?? []).filter(a => a.classes).length;
+  const totalTurmas = turmasError ? "—" : (turmas ?? []).length;
+  const listError = showInactive ? inactiveError : turmasError;
 
   // ── CSV handlers ─────────────────────────────────────────────
 
@@ -213,12 +248,12 @@ export default function TurmasAdminPage() {
       const ignoredResults = ignored.map(x => ({ lines: [x.line], name: '—', success: false, error: x.reason }));
       if (payload.length === 0) { setCsvResults(ignoredResults); return; }
 
-      const res = await turmasApi.importBulk(payload) as {
-        results: { row: number; name: string; success: boolean; error?: string }[]; successCount: number;
+      const res = await turmasApi.importBulk(payload, year) as {
+        results: { row: number; name: string; success: boolean; error?: string; warnings?: string[] }[]; successCount: number;
       };
       // "row" do backend é a posição da turma no envio → traduz para as linhas da planilha
       const results = res.results.map(r => ({
-        lines: grouped[r.row - 1]?.lines ?? [], name: r.name, success: r.success, error: r.error,
+        lines: grouped[r.row - 1]?.lines ?? [], name: r.name, success: r.success, error: r.error, warnings: r.warnings,
       }));
       setCsvResults([...results, ...ignoredResults].sort((a, b) => (a.lines[0] ?? 0) - (b.lines[0] ?? 0)));
       if (res.successCount > 0) refetch();
@@ -269,6 +304,7 @@ export default function TurmasAdminPage() {
   function openCreate() {
     setEditing(null);
     setForm({ ...EMPTY_FORM });
+    setYear(new Date().getFullYear());
     setSelectedSubjects([]);
     setNewTurmaId("");
     setNewTurmaName("");
@@ -289,6 +325,7 @@ export default function TurmasAdminPage() {
     setModalStep(0);
     setNewTurmaId("");
     setSelectedSubjects([]);
+    setLinkError(null);
   }
 
   async function handleSave() {
@@ -305,10 +342,10 @@ export default function TurmasAdminPage() {
         refetch();
       } else {
         if (!form.grade_level_id) return;
-        const res = await turmasApi.create({ name: form.name, shift: form.shift, grade_level_id: form.grade_level_id }) as { id: string };
+        const res = await turmasApi.create({ name: form.name, shift: form.shift, grade_level_id: form.grade_level_id, academic_year: year }) as { id: string; full_name?: string };
         setNewTurmaId(res.id);
         const glName = (gradeLevels ?? []).find(g => g.id === form.grade_level_id)?.name ?? '';
-        setNewTurmaName(`${glName} | ${form.name}`);
+        setNewTurmaName(res.full_name ?? `${glName} | ${form.name}`);
         setModalStep(2); // avança para seleção de disciplinas
         refetch();
       }
@@ -322,12 +359,16 @@ export default function TurmasAdminPage() {
   async function handleLinkSubjects() {
     if (selectedSubjects.length === 0) { closeModal(); return; }
     setLinkingSubs(true);
+    setLinkError(null);
     try {
       await turmasApi.addSubjects(newTurmaId, selectedSubjects);
-    } catch { /* silencioso */ } finally {
+      closeModal();
+    } catch (err) {
+      // A turma já existe: a janela fica aberta, com as escolhas, para tentar de novo
+      setLinkError(err instanceof Error && !/^HTTP \d+$|failed to fetch/i.test(err.message) ? err.message : "Verifique a internet e tente de novo.");
+    } finally {
       setLinkingSubs(false);
     }
-    closeModal();
   }
 
   function toggleSubject(id: string) {
@@ -343,11 +384,11 @@ export default function TurmasAdminPage() {
             Turmas
           </h1>
           <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.45)" }}>
-            {loading ? "Carregando…" : `${(turmas ?? []).length} turmas · ${totalStudents} alunos`}
+            {loading ? "Carregando…" : `${totalTurmas} turmas · ${totalStudents} alunos`}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => { setCsvModal(true); setCsvRows([]); setCsvResults(null); }}
+          <button onClick={() => { setYear(new Date().getFullYear()); setCsvModal(true); setCsvRows([]); setCsvResults(null); }}
             className="px-4 py-3 rounded-xl font-bold text-sm"
             style={{ background: "rgba(240,192,64,0.1)", color: "#f0c040", border: "1px solid rgba(240,192,64,0.3)", fontFamily: "'Space Grotesk',sans-serif" }}>
             📥 Importar CSV
@@ -363,7 +404,7 @@ export default function TurmasAdminPage() {
       {/* Stats */}
       <div className="grid grid-cols-2 gap-4">
         {[
-          { icon: "🚀", label: "Turmas",      value: (turmas ?? []).length, color: "#60a5fa" },
+          { icon: "🚀", label: "Turmas",      value: totalTurmas, color: "#60a5fa" },
           { icon: "👨‍🚀", label: "Cosmonautas", value: totalStudents,         color: "#f0c040" },
         ].map((s) => (
           <div key={s.label} className="flex items-center gap-3 px-4 py-4 rounded-2xl"
@@ -376,6 +417,9 @@ export default function TurmasAdminPage() {
           </div>
         ))}
       </div>
+
+      {alunosError && !turmasError && <LoadError compact what="o total de alunos" error={alunosError} onRetry={retryAlunos} />}
+      {inactiveError && !turmasError && !showInactive && <LoadError compact what="as turmas desativadas" error={inactiveError} onRetry={refetchInactive} />}
 
       {/* Search */}
       <div className="relative">
@@ -409,6 +453,8 @@ export default function TurmasAdminPage() {
           <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin"
             style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
         </div>
+      ) : listError ? (
+        <LoadError compact error={listError} onRetry={() => { if (turmasError) refetch(); if (inactiveError) refetchInactive(); if (alunosError) retryAlunos(); }} />
       ) : list.length === 0 ? (
         <div className="text-center py-12 rounded-2xl"
           style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
@@ -436,7 +482,7 @@ export default function TurmasAdminPage() {
                   <div className="flex-1 min-w-0 basis-40">
                     <h3 className="font-bold text-white">{tc.full_name}</h3>
                     <p className="text-xs" style={{ color: segColor }}>
-                      {SHIFT_LABEL[tc.shift] ?? tc.shift} · {tc.student_count ?? 0} alunos
+                      {SHIFT_LABEL[tc.shift] ?? tc.shift} · {tc.student_count ?? 0} alunos{tc.academic_year ? ` · Ano letivo ${tc.academic_year}` : ""}
                     </p>
                   </div>
                   <span className="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
@@ -492,6 +538,11 @@ export default function TurmasAdminPage() {
                       </Link>
                     ))}
                   </div>
+                  <button onClick={() => setSubjectsOf(tc)}
+                    className="w-full mt-2 py-2.5 rounded-xl text-xs font-semibold"
+                    style={{ background: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.75)", border: "1px solid rgba(255,255,255,0.1)" }}>
+                    📚 Disciplinas e professores
+                  </button>
                 </div>}
               </div>
             );
@@ -499,10 +550,11 @@ export default function TurmasAdminPage() {
         </div>
       )}
 
+      {subjectsOf && <DisciplinasModal turma={subjectsOf} onClose={() => setSubjectsOf(null)} onChanged={refetch} />}
+
       {/* ── CSV IMPORT MODAL ── */}
       {csvModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={e => { if (e.target === e.currentTarget) closeCsvModal(); }}>
           <div className="w-full max-w-xl rounded-3xl p-6 space-y-5 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>
@@ -534,6 +586,8 @@ export default function TurmasAdminPage() {
                 ⬇️ Baixar Modelo .CSV
               </button>
             </div>
+
+            {!csvResults && <YearPicker value={year} onChange={setYear} />}
 
             {/* Upload */}
             {!csvResults && (
@@ -627,6 +681,19 @@ export default function TurmasAdminPage() {
                     ))}
                   </div>
                 )}
+                {csvResults.some(r => r.warnings?.length) && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold" style={{ color: "#fbbf24" }}>Importadas, mas com aviso:</p>
+                    {csvResults.filter(r => r.warnings?.length).map(r => (
+                      <div key={r.lines.join(",") || r.name} className="px-3 py-2 rounded-xl text-xs"
+                        style={{ background: "rgba(251,191,36,0.06)", border: "1px solid rgba(251,191,36,0.2)" }}>
+                        <span style={{ color: "rgba(255,255,255,0.4)" }}>{formatLines(r.lines)}</span>{" "}
+                        <span className="font-semibold text-white">{r.name}</span>
+                        {r.warnings!.map((w, i) => <p key={i} style={{ color: "#fbbf24" }}>• {w}</p>)}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <button onClick={closeCsvModal} className="w-full py-3 rounded-2xl font-bold text-sm"
                   style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" }}>
                   Concluir ✓
@@ -639,8 +706,7 @@ export default function TurmasAdminPage() {
 
       {/* Modal criar / editar */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-4 overflow-y-auto"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)", maxHeight: "92vh" }}>
@@ -670,7 +736,7 @@ export default function TurmasAdminPage() {
                   <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>
                     Nome da Turma *
                   </label>
-                  <input type="text" value={form.name}
+                  <input type="text" value={form.name} maxLength={100}
                     onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
                     placeholder="Ex: Cativante, Turma A, 101…"
                     className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-white/30 outline-none"
@@ -716,6 +782,9 @@ export default function TurmasAdminPage() {
                     ))}
                   </select>
                 </div>
+                {gradesError && <LoadError compact what="os anos" error={gradesError} onRetry={retryGrades} />}
+
+                {!editing && <YearPicker value={year} onChange={setYear} />}
 
                 {/* Actions */}
                 <div className="flex gap-3 pt-1">
@@ -738,10 +807,12 @@ export default function TurmasAdminPage() {
             {modalStep === 2 && (
               <div className="space-y-4">
                 <p className="text-xs" style={{ color: "rgba(255,255,255,0.45)" }}>
-                  Selecione as disciplinas que esta turma irá oferecer. Você pode alterar isso depois.
+                  Selecione as disciplinas que esta turma irá oferecer. Você pode alterar isso depois, em &quot;Disciplinas e professores&quot;.
                 </p>
 
-                {(subjects ?? []).length === 0 ? (
+                {subjectsError ? (
+                  <LoadError compact what="as disciplinas" error={subjectsError} onRetry={retrySubjects} />
+                ) : (subjects ?? []).length === 0 ? (
                   <div className="text-center py-6 rounded-2xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                     <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Nenhuma disciplina cadastrada ainda.</p>
                   </div>
@@ -771,6 +842,14 @@ export default function TurmasAdminPage() {
                   </p>
                 )}
 
+                {linkError && (
+                  <div role="alert" className="rounded-xl px-4 py-3 text-xs"
+                    style={{ background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", color: "#f87171" }}>
+                    <p className="font-semibold">A turma foi criada, mas as disciplinas não foram vinculadas.</p>
+                    <p className="mt-1">{linkError}</p>
+                  </div>
+                )}
+
                 <div className="flex gap-3 pt-1">
                   <button onClick={closeModal} disabled={linkingSubs}
                     className="flex-1 py-3.5 rounded-2xl font-semibold text-sm disabled:opacity-50"
@@ -780,7 +859,7 @@ export default function TurmasAdminPage() {
                   <button onClick={handleLinkSubjects} disabled={linkingSubs || selectedSubjects.length === 0}
                     className="flex-1 py-3.5 rounded-2xl font-bold text-sm disabled:opacity-50"
                     style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" }}>
-                    {linkingSubs ? "Salvando…" : `Finalizar →`}
+                    {linkingSubs ? "Salvando…" : linkError ? "Tentar de novo →" : "Finalizar →"}
                   </button>
                 </div>
               </div>

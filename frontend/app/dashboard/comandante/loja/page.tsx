@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { lojaApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 interface Product {
@@ -35,12 +36,12 @@ export default function AdminLojaPage() {
   const [form, setForm]         = useState({ ...EMPTY_FORM });
   const [busyId, setBusyId]     = useState<string | null>(null);
 
-  const { data: products, loading, refetch } = useQuery<Product[]>(
+  const { data: products, loading, refetch, error: productsError } = useQuery<Product[]>(
     () => lojaApi.list() as Promise<Product[]>,
     []
   );
 
-  const { data: purchases, loading: purchasesLoading, refetch: refetchPurchases } = useQuery<Purchase[]>(
+  const { data: purchases, loading: purchasesLoading, refetch: refetchPurchases, error: purchasesError } = useQuery<Purchase[]>(
     tab === "pedidos" ? () => lojaApi.getAdminCompras() as Promise<Purchase[]> : null,
     [tab]
   );
@@ -130,6 +131,8 @@ ${pur.coins_spent} Estelares voltam para o aluno e o item volta ao estoque.`)) r
   }
 
   const pendingCount = purchases?.filter((p) => p.status === "pending").length ?? 0;
+
+  if (productsError ?? purchasesError) return <LoadError error={productsError ?? purchasesError} onRetry={() => { if (productsError) refetch(); if (purchasesError) refetchPurchases(); }} />;
 
   return (
     <div className="p-6 space-y-6">
@@ -318,8 +321,7 @@ ${pur.coins_spent} Estelares voltam para o aluno e o item volta ao estoque.`)) r
 
       {/* Modal */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.7)", backdropFilter: "blur(8px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setShowModal(false); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-5"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>

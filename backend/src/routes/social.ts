@@ -11,6 +11,8 @@ type User = NonNullable<AuthRequest['user']>;
 const STAFF_ROLES = ['professor', 'admin', 'pedagogico', 'super_admin'];
 const READ_ONLY_MESSAGE = 'Responsáveis podem acompanhar o canal, mas não publicar, curtir ou comentar.';
 const MAX_CONTENT = 2000;
+const PAGE_POSTS = 50;
+const MAX_POSTS = 1000;
 
 const isStaff = (u: User) => STAFF_ROLES.includes(u.role);
 
@@ -67,12 +69,16 @@ router.get('/turmas', async (req: AuthRequest, res) => {
   }
 });
 
-// ── GET /api/social/posts?class_id= ─────────────────────────
+// ── GET /api/social/posts?class_id=&limit= ──────────────────
+// limit = quantas publicações trazer, das mais novas às mais antigas ("Carregar mais" pede mais)
 // Feed: publicações aprovadas + as do próprio usuário (pendentes/recusadas aparecem só para o autor)
 router.get('/posts', async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
     const classId = req.query.class_id ? String(req.query.class_id) : null;
+
+    const asked = Number(req.query.limit);
+    const limit = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), MAX_POSTS) : PAGE_POSTS;
 
     let classIds: string[];
     if (classId) {
@@ -103,9 +109,9 @@ router.get('/posts', async (req: AuthRequest, res) => {
        JOIN classes c ON c.id = sp.class_id
        WHERE sp.class_id = ANY($1::uuid[])
          AND (sp.status = 'approved' OR sp.author_id = $2)
-       ORDER BY sp.created_at DESC
-       LIMIT 50`,
-      [classIds, user.id]
+       ORDER BY sp.created_at DESC, sp.id
+       LIMIT $3`,
+      [classIds, user.id, limit]
     );
     res.json(result.rows);
   } catch (err) {
@@ -210,6 +216,29 @@ router.delete('/posts/:id', async (req: AuthRequest, res) => {
   } catch (err) {
     console.error('DELETE /social/posts/:id:', err);
     res.status(500).json({ message: 'Erro ao remover post.' });
+  }
+});
+
+// ── DELETE /api/social/comentarios/:id ───────────────────────
+// Mesma regra da publicação: quem escreveu, ou a equipe nas turmas que modera
+router.delete('/comentarios/:id', async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const r = await query(
+      `SELECT sc.id, sc.author_id, sp.class_id FROM social_comments sc JOIN social_posts sp ON sp.id = sc.post_id WHERE sc.id = $1`,
+      [String(req.params.id)]
+    );
+    const comment = r.rows[0];
+    if (!comment) { res.status(404).json({ message: 'Comentário não encontrado.' }); return; }
+    const isAuthor = comment.author_id === user.id && user.role !== 'pais';
+    if (!isAuthor && !(await canModerate(user, comment.class_id))) {
+      res.status(403).json({ message: 'Você não pode excluir este comentário.' }); return;
+    }
+    await query(`DELETE FROM social_comments WHERE id = $1`, [comment.id]);
+    res.json({ message: 'Comentário removido.' });
+  } catch (err) {
+    console.error('DELETE /social/comentarios/:id:', err);
+    res.status(500).json({ message: 'Erro ao remover comentário.' });
   }
 });
 

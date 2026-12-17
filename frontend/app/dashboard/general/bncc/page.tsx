@@ -3,9 +3,10 @@
 import { useState, useRef, useCallback } from "react";
 import { bnccApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
-interface Skill {
+interface Skill { total?: number;
   id: string; code: string; description: string;
   subject_area: string | null; grade_level: string | null; component: string | null;
   created_at: string;
@@ -64,15 +65,15 @@ export default function BNCCPage() {
   const [form, setForm]                   = useState({ ...EMPTY_FORM });
   const [editId, setEditId]               = useState<string | null>(null);
   const [saving, setSaving]               = useState(false);
-  const [importResult, setImportResult]   = useState<{ inserted: number; skipped: number } | null>(null);
+  const [importResult, setImportResult]   = useState<{ inserted: number; skipped: number; repeated?: number } | null>(null);
   const [importing, setImporting]         = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const { data: skills, loading, refetch } = useQuery<Skill[]>(
+  const { data: skills, loading, refetch, error: skillsError } = useQuery<Skill[]>(
     () => bnccApi.list({ search, subject_area: filterArea, grade_level: filterLevel }) as Promise<Skill[]>,
     [search, filterArea, filterLevel]
   );
-  const { data: meta } = useQuery<Meta>(() => bnccApi.meta() as Promise<Meta>, []);
+  const { data: meta, refetch: retryMeta, error: metaError } = useQuery<Meta>(() => bnccApi.meta() as Promise<Meta>, []);
 
   const openAdd  = () => { setForm({ ...EMPTY_FORM }); setEditId(null); setModal("add"); };
   const openEdit = (s: Skill) => {
@@ -97,8 +98,12 @@ export default function BNCCPage() {
 
   async function handleDelete(id: string, code: string) {
     if (!confirm(`Remover habilidade ${code}?`)) return;
-    await bnccApi.delete(id);
-    refetch();
+    try {
+      await bnccApi.delete(id);
+      refetch();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao remover habilidade.");
+    }
   }
 
   const handleFile = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -111,7 +116,7 @@ export default function BNCCPage() {
       if (!skills.length) { notify("Nenhuma habilidade válida encontrada no CSV."); return; }
       setImporting(true);
       try {
-        const res = await bnccApi.bulk(skills) as { inserted: number; skipped: number };
+        const res = await bnccApi.bulk(skills) as { inserted: number; skipped: number; repeated?: number };
         setImportResult(res);
         refetch();
       } catch (err) {
@@ -131,6 +136,15 @@ export default function BNCCPage() {
     acc[k] = (acc[k] ?? 0) + 1;
     return acc;
   }, {});
+  // O servidor manda no máximo 500 por vez; `total` é quantas existem com os filtros atuais
+  const total = skills?.[0]?.total ?? skills?.length ?? 0;
+  const truncated = (skills?.length ?? 0) < total;
+  // Com uma área escolhida (ou lista cortada), as áreas vêm do cadastro, sem a contagem.
+  const areas = filterArea || truncated
+    ? [...new Set([...(meta?.subject_areas ?? []), ...(filterArea ? [filterArea] : [])])].sort((a, b) => a.localeCompare(b, "pt-BR"))
+    : Object.keys(totalByArea);
+
+  if (skillsError ?? metaError) return <LoadError error={skillsError ?? metaError} onRetry={() => { if (skillsError) refetch(); if (metaError) retryMeta(); }} />;
 
   return (
     <div className="p-6 space-y-5">
@@ -141,7 +155,7 @@ export default function BNCCPage() {
             BNCC / Currículo
           </h1>
           <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>
-            {loading ? "Carregando…" : `${skills?.length ?? 0} habilidades carregadas`}
+            {loading ? "Carregando…" : `${total} ${total === 1 ? "habilidade" : "habilidades"}${search || filterArea || filterLevel ? " com estes filtros" : ""}`}
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
@@ -167,7 +181,7 @@ export default function BNCCPage() {
         <div className="flex items-center justify-between px-4 py-3 rounded-xl"
           style={{ background: "rgba(52,211,153,0.1)", border: "1px solid rgba(52,211,153,0.2)" }}>
           <p className="text-sm" style={{ color: "#34d399" }}>
-            ✅ Importação concluída: <strong>{importResult.inserted}</strong> inseridas, <strong>{importResult.skipped}</strong> ignoradas
+            ✅ Importação concluída: <strong>{importResult.inserted}</strong> inseridas, <strong>{importResult.repeated ?? 0}</strong> já existiam, <strong>{importResult.skipped}</strong> com erro
           </p>
           <button onClick={() => setImportResult(null)} style={{ color: "rgba(255,255,255,0.4)" }}>✕</button>
         </div>
@@ -181,14 +195,14 @@ export default function BNCCPage() {
           code,description,subject_area,grade_level,component
         </p>
         <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.3)" }}>
-          Exemplo: EF04MA01,"Resolver problemas de adição…",Matemática,4º Ano,Números e Operações
+          Exemplo: EF04MA01,&quot;Resolver problemas de adição…&quot;,Matemática,4º Ano,Números e Operações
         </p>
       </div>
 
       {/* Stats by area */}
-      {Object.keys(totalByArea).length > 0 && (
+      {areas.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {Object.entries(totalByArea).slice(0, 8).map(([area, cnt]) => (
+          {areas.map((area) => (
             <button key={area}
               onClick={() => setFilterArea(filterArea === area ? "" : area)}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold"
@@ -197,7 +211,7 @@ export default function BNCCPage() {
                 color: filterArea === area ? "#f0c040" : "rgba(255,255,255,0.5)",
                 border: `1px solid ${filterArea === area ? "rgba(240,192,64,0.3)" : "rgba(255,255,255,0.08)"}`,
               }}>
-              {area} ({cnt})
+              {area}{!truncated && totalByArea[area] !== undefined ? ` (${totalByArea[area]})` : ""}
             </button>
           ))}
         </div>
@@ -235,6 +249,13 @@ export default function BNCCPage() {
             Importe um CSV ou cadastre manualmente.
           </p>
         </div>
+      )}
+
+      {!loading && truncated && (
+        <p role="status" className="text-sm px-4 py-3 rounded-xl"
+          style={{ background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.2)", color: "#fbbf24" }}>
+          Mostrando as primeiras {skills?.length} de {total} habilidades. Use a busca ou os filtros para achar as outras.
+        </p>
       )}
 
       {!loading && skills && skills.length > 0 && (
@@ -280,8 +301,7 @@ export default function BNCCPage() {
 
       {/* Modal */}
       {modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setModal(null); }}>
           <div className="w-full max-w-lg rounded-3xl p-6 space-y-4"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>

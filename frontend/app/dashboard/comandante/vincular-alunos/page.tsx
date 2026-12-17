@@ -2,9 +2,10 @@
 
 import { useState, useEffect } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { alunosApi, turmasApi } from "../../../_lib/api";
 
-interface Aluno { id: string; name: string; email: string; internal_enrollment: string | null; active: boolean; }
+interface Aluno { id: string; name: string; email: string; internal_enrollment: string | null; active: boolean; classes?: string | null; class_ids?: string[]; }
 interface Turma { id: string; full_name: string; shift: string; }
 interface AlunoTurma { id: string; name: string; }
 
@@ -15,6 +16,8 @@ function getInitials(name: string) {
 export default function VincularAlunosPage() {
   const [selectedTurma, setSelectedTurma] = useState("");
   const [search,        setSearch]        = useState("");
+  // Turma em que os alunos estão hoje: "" = todos, "none" = sem turma
+  const [origin,        setOrigin]        = useState("");
   const [checked,       setChecked]       = useState<Set<string>>(new Set());
   const [saving,        setSaving]        = useState(false);
   const [savedMsg,      setSavedMsg]      = useState("");
@@ -22,30 +25,45 @@ export default function VincularAlunosPage() {
   // alunos já na turma (carregados quando uma turma é selecionada)
   const [alunosNaTurma, setAlunosNaTurma] = useState<Set<string>>(new Set());
   const [loadingTurma,  setLoadingTurma]  = useState(false);
+  // Se a lista da turma não carregar, não dá para saber quem já está nela: nada de salvar.
+  const [turmaFailed,   setTurmaFailed]   = useState(false);
+  const [turmaReload,   setTurmaReload]   = useState(0);
 
-  const { data: turmas }  = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>, []);
-  const { data: alunos, loading } = useQuery<Aluno[]>(() => alunosApi.list() as Promise<Aluno[]>, []);
+  const { data: turmas, refetch: retryTurmas, error: turmasError }  = useQuery<Turma[]>(() => turmasApi.list() as Promise<Turma[]>, []);
+  const { data: alunos, loading, refetch: retryAlunos, error: alunosError } = useQuery<Aluno[]>(() => alunosApi.list() as Promise<Aluno[]>, []);
 
   // Quando muda a turma, carrega quem já está nela e pré-marca
-  useEffect(() => {
+  // (limpa a seleção já no render da troca; o efeito só busca a lista)
+  const [seenTurma, setSeenTurma] = useState(selectedTurma);
+  if (seenTurma !== selectedTurma) {
+    setSeenTurma(selectedTurma);
     setChecked(new Set());
     setSavedMsg("");
-    if (!selectedTurma) { setAlunosNaTurma(new Set()); return; }
-    setLoadingTurma(true);
+    if (!selectedTurma) setAlunosNaTurma(new Set());
+    else setLoadingTurma(true);
+    setTurmaFailed(false);
+  }
+  useEffect(() => {
+    if (!selectedTurma) return;
+    let stale = false; // trocou de turma antes da resposta: ela não vale mais
     (turmasApi.getAlunos(selectedTurma) as Promise<AlunoTurma[]>)
       .then(lista => {
+        if (stale) return;
         const ids = new Set(lista.map(a => a.id));
         setAlunosNaTurma(ids);
         setChecked(new Set(ids)); // pré-marca quem já está
       })
-      .catch(() => {})
-      .finally(() => setLoadingTurma(false));
-  }, [selectedTurma]);
+      .catch(() => { if (!stale) setTurmaFailed(true); })
+      .finally(() => { if (!stale) setLoadingTurma(false); });
+    return () => { stale = true; };
+  }, [selectedTurma, turmaReload]);
 
   const filtered = (alunos ?? []).filter(a =>
-    a.name.toLowerCase().includes(search.toLowerCase()) ||
-    (a.email ?? "").toLowerCase().includes(search.toLowerCase()) ||
-    (a.internal_enrollment ?? "").includes(search)
+    (!origin || (origin === "none" ? !a.class_ids?.length : a.class_ids?.includes(origin))) && (
+      a.name.toLowerCase().includes(search.toLowerCase()) ||
+      (a.email ?? "").toLowerCase().includes(search.toLowerCase()) ||
+      (a.internal_enrollment ?? "").includes(search)
+    )
   );
 
   function toggle(id: string) {
@@ -59,7 +77,7 @@ export default function VincularAlunosPage() {
   function toggleAll() {
     setChecked(prev => {
       const n = new Set(prev);
-      if (filtered.every(a => prev.has(a.id))) filtered.forEach(a => n.delete(a.id));
+      if (filtered.length > 0 && filtered.every(a => prev.has(a.id))) filtered.forEach(a => n.delete(a.id));
       else filtered.forEach(a => n.add(a.id));
       return n;
     });
@@ -96,6 +114,7 @@ export default function VincularAlunosPage() {
         setAlunosNaTurma(ids);
         setChecked(new Set(ids));
       }
+      retryAlunos(); // a turma atual de cada aluno mudou
       const parts = [];
       if (added)   parts.push(`${added} vinculado${added !== 1 ? "s" : ""}`);
       if (removed) parts.push(`${removed} retirado${removed !== 1 ? "s" : ""} da turma`);
@@ -109,6 +128,10 @@ export default function VincularAlunosPage() {
   }
 
   const turmaAtual = (turmas ?? []).find(t => t.id === selectedTurma);
+
+  if (turmasError ?? alunosError) return <LoadError error={turmasError ?? alunosError} onRetry={() => { if (turmasError) retryTurmas(); if (alunosError) retryAlunos(); }} />;
+
+  if (turmaFailed) return <LoadError error={null} onRetry={() => { setTurmaFailed(false); setLoadingTurma(true); setTurmaReload((n) => n + 1); }} />;
 
   return (
     <div className="p-6 space-y-6">
@@ -145,8 +168,17 @@ export default function VincularAlunosPage() {
 
       {/* Busca + selecionar todos */}
       {selectedTurma && (
-        <div className="flex gap-3">
-          <div className="relative flex-1">
+        <div className="flex flex-wrap gap-3">
+          <select aria-label="Turma atual dos alunos" value={origin} onChange={e => setOrigin(e.target.value)}
+            className="flex-1 min-w-44 px-4 py-3 rounded-xl text-sm text-white outline-none"
+            style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)" }}>
+            <option value="" style={{ background: "#0a1638" }}>Alunos de todas as turmas</option>
+            <option value="none" style={{ background: "#0a1638" }}>Alunos sem turma</option>
+            {(turmas ?? []).map(t => (
+              <option key={t.id} value={t.id} style={{ background: "#0a1638" }}>Estão em {t.full_name}</option>
+            ))}
+          </select>
+          <div className="relative flex-1 min-w-44">
             <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm" style={{ color: "rgba(255,255,255,0.3)" }}>🔍</span>
             <input type="text" placeholder="Buscar aluno…" value={search}
               onChange={e => setSearch(e.target.value)}
@@ -157,9 +189,15 @@ export default function VincularAlunosPage() {
           <button onClick={toggleAll}
             className="px-4 py-3 rounded-xl text-xs font-bold whitespace-nowrap"
             style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.5)", border: "1px solid rgba(255,255,255,0.1)" }}>
-            {filtered.every(a => checked.has(a.id)) ? "Desmarcar todos" : "Marcar todos"}
+            {filtered.length > 0 && filtered.every(a => checked.has(a.id)) ? "Desmarcar todos" : "Marcar todos"}
           </button>
         </div>
+      )}
+
+      {selectedTurma && origin && origin !== "none" && origin !== selectedTurma && (
+        <p className="text-xs" style={{ color: "rgba(255,255,255,0.45)" }}>
+          Quem for vinculado continua também na turma em que já está, até você retirar ou desativar aquela turma.
+        </p>
       )}
 
       {/* Mensagem de sucesso */}
@@ -224,6 +262,7 @@ export default function VincularAlunosPage() {
                   <p className="text-xs truncate" style={{ color: "rgba(255,255,255,0.35)" }}>
                     {a.email}{a.internal_enrollment ? ` · Mat. ${a.internal_enrollment}` : ""}
                   </p>
+                  <p className="text-xs truncate" style={{ color: "rgba(96,165,250,0.8)" }}>{a.classes || "Sem turma"}</p>
                 </div>
                 {jaEsta && !sai && (
                   <span className="text-xs px-2 py-0.5 rounded-full font-semibold shrink-0"

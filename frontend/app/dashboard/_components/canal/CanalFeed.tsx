@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { getStoredUser, isDemoUser } from "../../../_lib/auth";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isDemoUser } from "../../../_lib/auth";
+import { useStoredUser } from "../../../_lib/useStoredUser";
 import { socialApi } from "../../../_lib/api";
+import LoadError from "../LoadError";
 import { notify } from "@/app/_lib/notify";
 
 /* ── Paleta de perfis ─────────────────────────────────────── */
@@ -27,6 +29,7 @@ function timeAgo(d: string) {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 }
+const PAGE = 50; // publicações por vez ("Carregar mais")
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 /* ── Tipos ───────────────────────────────────────────────── */
@@ -77,8 +80,7 @@ function NewPostModal({ me, classes, defaultClassId, onClose, onPost }: {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(6px)" }}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
       <div className="w-full max-w-lg rounded-3xl overflow-hidden"
         style={{ background: "#0d1f4a", border: "1px solid rgba(255,255,255,0.1)" }}>
         <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid rgba(255,255,255,0.07)" }}>
@@ -151,15 +153,17 @@ function NewPostModal({ me, classes, defaultClassId, onClose, onPost }: {
 }
 
 /* ── Card de publicação ───────────────────────────────────── */
-function PostCard({ post, meId, readOnly, canDelete, showClass, onLike, onComment, onDelete }: {
+function PostCard({ post, meId, readOnly, canDelete, isStaff, showClass, onLike, onComment, onDelete, onDeleteComment }: {
   post: ApiPost;
   meId: string;
   readOnly: boolean;
   canDelete: boolean;
+  isStaff: boolean;
   showClass: boolean;
   onLike: (id: string) => void;
   onComment: (id: string, text: string) => Promise<boolean>;
   onDelete: (id: string) => void;
+  onDeleteComment: (postId: string, id: string) => void;
 }) {
   const [commentText, setCommentText] = useState("");
   const [showComments, setShowComments] = useState(false);
@@ -265,6 +269,13 @@ function PostCard({ post, meId, readOnly, canDelete, showClass, onLike, onCommen
                       {c.status === "rejected" && c.author_id === meId && <span style={{ color: "#f87171" }}> · ✖ recusado</span>}
                     </p>
                   </div>
+                  {!readOnly && (isStaff || c.author_id === meId) && (
+                    <button onClick={() => onDeleteComment(post.id, c.id)} title="Excluir comentário" aria-label={`Excluir comentário de ${c.author_name}`}
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-xs shrink-0"
+                      style={{ color: "rgba(248,113,113,0.6)" }}>
+                      🗑️
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -345,12 +356,19 @@ function ModerationQueue({ queue, onDecide }: {
 
 /* ── Página ───────────────────────────────────────────────── */
 export default function CanalFeed() {
-  const [me, setMe] = useState<{ id: string; name: string; role: string } | null>(null);
-  const [demo, setDemo] = useState(false);
+  const { user: storedUser } = useStoredUser();
+  const me = useMemo(
+    () => (storedUser ? { id: storedUser.id, name: storedUser.name, role: storedUser.role } : null),
+    [storedUser],
+  );
+  const demo = isDemoUser(storedUser);
   const [info, setInfo] = useState<CanalInfo>({ classes: [], canModerate: false, readOnly: false });
   const [classFilter, setClassFilter] = useState("");
   const [posts, setPosts] = useState<ApiPost[]>([]);
   const [loading, setLoading] = useState(true);
+  const [postsError, setPostsError] = useState<string | null>(null);
+  const [infoError, setInfoError] = useState<string | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
   const [tab, setTab] = useState<"feed" | "moderacao">("feed");
   const [queue, setQueue] = useState<Queue>({ posts: [], comments: [] });
   const [showNewPost, setShowNewPost] = useState(false);
@@ -359,30 +377,73 @@ export default function CanalFeed() {
   const readOnly = info.readOnly || me?.role === "pais";
   const isStaff = ["professor", "pedagogico", "admin", "super_admin"].includes(me?.role ?? "");
 
-  useEffect(() => {
-    const u = getStoredUser();
-    if (u) setMe({ id: u.id, name: u.name, role: u.role });
-    setDemo(isDemoUser(u));
-    socialApi.turmas().then((d) => setInfo(d as CanalInfo)).catch(() => {});
+  const loadInfo = useCallback(() => {
+    socialApi.turmas()
+      .then((d) => { setInfo(d as CanalInfo); setInfoError(null); })
+      .catch((e) => setInfoError(errMsg(e, "Erro desconhecido.")));
   }, []);
+  useEffect(() => { loadInfo(); }, [loadInfo]);
 
+  const filterParams = useMemo(() => (classFilter ? { class_id: classFilter } : undefined), [classFilter]);
+
+  const [limit, setLimit] = useState(PAGE);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const request = useRef(0); // só a busca mais recente vale (o filtro pode mudar no meio)
+
+  /** Busca de novo a lista, com as publicações antigas que já tinham sido carregadas. */
   const loadPosts = useCallback(async () => {
-    setLoading(true);
+    const n = ++request.current;
     try {
-      const d = await socialApi.getPosts(classFilter ? { class_id: classFilter } : undefined);
-      setPosts(d as ApiPost[]);
-    } catch { setPosts([]); }
-    finally { setLoading(false); }
-  }, [classFilter]);
+      const d = await socialApi.getPosts({ ...filterParams, limit: String(limit) });
+      if (n === request.current) { setPosts(d as ApiPost[]); setPostsError(null); }
+    } catch (e) { if (n === request.current) setPostsError(errMsg(e, "Erro desconhecido.")); }
+    finally { if (n === request.current) setLoading(false); }
+  }, [filterParams, limit]);
+
+  async function loadMore() {
+    const n = ++request.current;
+    const next = limit + PAGE;
+    setLoadingMore(true);
+    try {
+      const d = await socialApi.getPosts({ ...filterParams, limit: String(next) });
+      if (n === request.current) { setPosts(d as ApiPost[]); setLimit(next); }
+    } catch (e) {
+      if (n === request.current) notify(errMsg(e, "Não foi possível carregar mais publicações."));
+    } finally { setLoadingMore(false); }
+  }
 
   const loadQueue = useCallback(async () => {
     if (!info.canModerate) return;
-    try { setQueue(await socialApi.moderacao(classFilter ? { class_id: classFilter } : undefined) as Queue); }
-    catch { /* fila indisponível: mantém a anterior */ }
-  }, [classFilter, info.canModerate]);
+    try {
+      const q = await socialApi.moderacao(filterParams);
+      setQueue(q as Queue);
+      setQueueError(null);
+    } catch (e) { setQueueError(errMsg(e, "Erro desconhecido.")); }
+  }, [filterParams, info.canModerate]);
 
-  useEffect(() => { loadPosts(); }, [loadPosts]);
-  useEffect(() => { loadQueue(); }, [loadQueue]);
+  // Trocou a turma do filtro: mostra "carregando" até a nova lista chegar.
+  const [loadedFilter, setLoadedFilter] = useState(classFilter);
+  if (loadedFilter !== classFilter) { setLoadedFilter(classFilter); setLoading(true); setLimit(PAGE); }
+
+  // Carga inicial e ao trocar o filtro (o estado só muda quando a resposta chega).
+  useEffect(() => {
+    let alive = true;
+    const n = ++request.current;
+    const current = () => alive && n === request.current;
+    socialApi.getPosts(filterParams)
+      .then((d) => { if (current()) { setPosts(d as ApiPost[]); setPostsError(null); } })
+      .catch((e) => { if (current()) setPostsError(errMsg(e, "Erro desconhecido.")); })
+      .finally(() => { if (current()) setLoading(false); });
+    return () => { alive = false; };
+  }, [filterParams]);
+  useEffect(() => {
+    if (!info.canModerate) return;
+    let alive = true;
+    socialApi.moderacao(filterParams)
+      .then((q) => { if (alive) { setQueue(q as Queue); setQueueError(null); } })
+      .catch((e) => { if (alive) setQueueError(errMsg(e, "Erro desconhecido.")); });
+    return () => { alive = false; };
+  }, [filterParams, info.canModerate]);
 
   function flash(msg: string) {
     setToast(msg);
@@ -432,15 +493,27 @@ export default function CanalFeed() {
     }
   }
 
+  async function handleDeleteComment(postId: string, id: string) {
+    if (!confirm("Excluir este comentário?")) return;
+    try {
+      await socialApi.deleteComment(id);
+      setPosts((p) => p.map((x) => (x.id === postId ? { ...x, comments: x.comments.filter((c) => c.id !== id) } : x)));
+    } catch (e) {
+      if (!(e instanceof Error && e.message === "DEMO_READONLY")) notify(errMsg(e, "Erro ao excluir."));
+    }
+  }
+
   async function decide(kind: "post" | "comment", id: string, status: "approved" | "rejected") {
     let reason: string | null = null;
-    if (status === "rejected") {
+    if (status === "rejected" && kind === "comment") {
+      if (!confirm("Recusar este comentário? Ele não aparece para a turma.")) return;
+    } else if (status === "rejected") {
       reason = prompt("Motivo da recusa (opcional — o aluno verá):", "");
       if (reason === null) return; // cancelou
     }
     try {
       if (kind === "post") await socialApi.moderar(id, { status, reason });
-      else await socialApi.moderarComentario(id, { status, reason });
+      else await socialApi.moderarComentario(id, { status });
       await Promise.all([loadQueue(), loadPosts()]);
     } catch (e) {
       notify(errMsg(e, "Erro ao moderar."));
@@ -514,7 +587,9 @@ export default function CanalFeed() {
 
       <div className="flex-1 overflow-y-auto">
         {tab === "moderacao" && info.canModerate ? (
-          <ModerationQueue queue={queue} onDecide={decide} />
+          queueError
+            ? <div className="p-4"><LoadError compact what="a fila de aprovação" error={queueError} onRetry={loadQueue} /></div>
+            : <ModerationQueue queue={queue} onDecide={decide} />
         ) : (
           <>
             {readOnly && (
@@ -534,7 +609,8 @@ export default function CanalFeed() {
                 </button>
               </div>
             )}
-            {!readOnly && !loading && info.classes.length === 0 && !demo && (
+            {infoError && !postsError && <div className="p-4"><LoadError compact what="as suas turmas" error={infoError} onRetry={loadInfo} /></div>}
+            {!readOnly && !loading && !infoError && info.classes.length === 0 && !demo && (
               <p className="px-4 py-3 text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>
                 Você ainda não está em nenhuma turma, então não há canal para acompanhar.
               </p>
@@ -544,6 +620,10 @@ export default function CanalFeed() {
               <div className="flex flex-col items-center justify-center py-16 gap-3">
                 <div className="text-3xl animate-spin">🔄</div>
                 <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Carregando canal...</p>
+              </div>
+            ) : postsError ? (
+              <div className="p-4">
+                <LoadError compact error={postsError} onRetry={() => { setLoading(true); loadPosts(); if (infoError) loadInfo(); }} />
               </div>
             ) : posts.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 gap-3 text-center px-8">
@@ -563,10 +643,16 @@ export default function CanalFeed() {
               <div className="p-4 space-y-3">
                 {posts.map((p) => (
                   <PostCard key={p.id} post={p} meId={me?.id ?? ""} readOnly={readOnly}
-                    canDelete={!readOnly && (p.author_id === me?.id || isStaff)}
+                    canDelete={!readOnly && (p.author_id === me?.id || isStaff)} isStaff={isStaff}
                     showClass={info.classes.length > 1 && !classFilter}
-                    onLike={toggleLike} onComment={handleComment} onDelete={handleDelete} />
+                    onLike={toggleLike} onComment={handleComment} onDelete={handleDelete} onDeleteComment={handleDeleteComment} />
                 ))}
+                {posts.length >= limit && (
+                  <button onClick={loadMore} disabled={loadingMore} className="w-full py-3 rounded-2xl text-sm font-semibold"
+                    style={{ background: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.6)", border: "1px solid rgba(255,255,255,0.1)" }}>
+                    {loadingMore ? "Carregando…" : "Carregar mais"}
+                  </button>
+                )}
               </div>
             )}
           </>

@@ -3,10 +3,13 @@
 import { useState } from "react";
 import { subjectsApi, schoolsApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { subjectStyle } from "../../_lib/subjectStyle";
 import { notify } from "@/app/_lib/notify";
+import { deactivateSubjectText } from "../../_lib/dashboardUtils";
 
 interface Subject {
+  used_in?: string[];
   id: string; name: string; code: string | null; color: string | null;
   icon: string | null; active: boolean; school_name: string; school_id: string;
 }
@@ -48,10 +51,10 @@ export default function ConfigPage() {
   // Na criação, ícone e cor acompanham o nome até a pessoa escolher outros
   const [styleTouched,   setStyleTouched]   = useState(false);
 
-  const { data: schools } = useQuery<School[]>(
+  const { data: schools, refetch: retrySchools, error: schoolsError } = useQuery<School[]>(
     () => schoolsApi.list() as Promise<School[]>, []
   );
-  const { data: subjects, loading: loadSub, refetch: refetchSub } = useQuery<Subject[]>(
+  const { data: subjects, loading: loadSub, refetch: refetchSub, error: subjectsError } = useQuery<Subject[]>(
     () => subjectsApi.list(selectedSchool ? { school_id: selectedSchool } : undefined) as Promise<Subject[]>,
     [selectedSchool]
   );
@@ -98,11 +101,17 @@ export default function ConfigPage() {
   })();
 
   async function handleDeleteSubject(s: Subject) {
-    if (!confirm(`Desativar "${s.name}"?`)) return;
-    await subjectsApi.delete(s.id);
-    refetchSub();
+    if (!confirm(deactivateSubjectText(s.name, s.used_in))) return;
+    try {
+      await subjectsApi.delete(s.id);
+      refetchSub();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao desativar disciplina.");
+    }
   }
 
+
+  if (schoolsError ?? subjectsError) return <LoadError error={schoolsError ?? subjectsError} onRetry={() => { if (schoolsError) retrySchools(); if (subjectsError) refetchSub(); }} />;
 
   return (
     <div className="p-6 space-y-6 max-w-5xl">
@@ -205,8 +214,7 @@ export default function ConfigPage() {
 
       {/* ── Subject Modal ── */}
       {subjectModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.8)", backdropFilter: "blur(10px)" }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop"
           onClick={(e) => { if (e.target === e.currentTarget) setSubjectModal(null); }}>
           <div className="w-full max-w-md rounded-3xl p-6 space-y-4"
             style={{ background: "#0d1a3a", border: "1px solid rgba(240,192,64,0.2)" }}>

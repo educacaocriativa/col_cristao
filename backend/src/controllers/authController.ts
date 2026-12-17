@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcrypt';
 import { query } from '../config/database';
-import { generateToken, UserRole } from '../config/jwt';
+import { generateToken, JWTPayload, renewToken, UserRole } from '../config/jwt';
 import { SCHOOL_INACTIVE_CODE, SCHOOL_INACTIVE_MESSAGE, forgetUserStatus } from '../middleware/auth';
 import { clearLoginFailures, loginBlockedFor, passwordProblem, registerLoginFailure } from '../utils/passwords';
 
@@ -26,7 +26,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     }
 
     const result = await query(
-      `SELECT u.id, u.name, u.email, u.password_hash, u.role, u.school_id, u.active, u.must_change_password,
+      `SELECT u.id, u.name, u.email, u.password_hash, u.role, u.school_id, u.active, u.must_change_password, u.session_version,
               s.name AS school_name,
               (s.active AND s.deleted_at IS NULL) AS school_usable,
               sp.internal_enrollment
@@ -34,7 +34,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
          LEFT JOIN schools s ON u.school_id = s.id
          LEFT JOIN student_profiles sp ON sp.user_id = u.id
         WHERE LOWER(u.email) = $1
-           OR (u.role = 'aluno' AND sp.internal_enrollment = $2)`,
+           OR (u.role = 'aluno' AND UPPER(TRIM(sp.internal_enrollment)) = UPPER(TRIM($2)))`,
       [emailIdentifier, identifier]
     );
 
@@ -79,6 +79,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       role: user.role as UserRole,
       schoolId: user.school_id,
       name: user.name,
+      sv: user.session_version,
     });
 
     await query(
@@ -128,7 +129,7 @@ export const me = async (req: Request & { user?: { id: string } }, res: Response
 };
 
 // ── POST /api/auth/change-password — o próprio usuário troca a senha ──
-export const changePassword = async (req: Request & { user?: { id: string; impersonatedBy?: string } }, res: Response): Promise<void> => {
+export const changePassword = async (req: Request & { user?: JWTPayload }, res: Response): Promise<void> => {
   try {
     if (req.user?.impersonatedBy) {
       res.status(403).json({ message: 'Ao acessar como outro usuário não é possível trocar a senha dele.' });
@@ -154,13 +155,18 @@ export const changePassword = async (req: Request & { user?: { id: string; imper
     }
 
     const hash = await bcrypt.hash(String(new_password), 10);
-    await query(
-      `UPDATE users SET password_hash = $1, must_change_password = false, password_changed_at = NOW(), updated_at = NOW()
-       WHERE id = $2`,
+    const updated = await query(
+      `UPDATE users SET password_hash = $1, must_change_password = false, password_changed_at = NOW(), updated_at = NOW(),
+              session_version = session_version + 1
+       WHERE id = $2 RETURNING session_version`,
       [hash, req.user!.id]
     );
     forgetUserStatus(req.user!.id);
-    res.json({ message: 'Senha alterada com sucesso.' });
+    // As outras sessões caem; esta continua com o token novo
+    res.json({
+      message: 'Senha alterada com sucesso.',
+      token: renewToken(req.user!, updated.rows[0].session_version),
+    });
   } catch (error) {
     console.error('Change password error:', error);
     res.status(500).json({ message: 'Erro ao trocar a senha.' });

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { painelApi, relatoriosApi } from "../../_lib/api";
 import { useQuery } from "../../_lib/useQuery";
+import LoadError from "../_components/LoadError";
 import { getGreeting, getScoreColor } from "../_lib/dashboardUtils";
 import { SuperSchoolPicker, useSuperSchool } from "../_components/SuperSchoolPicker";
 
@@ -53,7 +54,7 @@ export default function RealHome({ fullName }: { fullName: string }) {
   const sup = useSuperSchool();
   const { data, loading, error } = useQuery<Painel>(
     sup.params === null ? null : () => painelApi.admin(sup.params ?? undefined) as Promise<Painel>, [sup.schoolId]);
-  const { data: desemp } = useQuery<Desempenho>(
+  const { data: desemp, error: desempError, refetch: retryDesemp } = useQuery<Desempenho>(
     sup.params === null ? null : () => relatoriosApi.desempenho(sup.params ?? undefined) as Promise<Desempenho>, [sup.schoolId]);
 
   const firstName = fullName.split(" ")[0] || fullName;
@@ -80,7 +81,7 @@ export default function RealHome({ fullName }: { fullName: string }) {
 
   return (
     <div className="p-6 space-y-6">
-      {sup.isSuper && <SuperSchoolPicker schools={sup.schools} value={sup.schoolId} onChange={sup.setSchoolId} />}
+      {sup.isSuper && <SuperSchoolPicker schools={sup.schools} value={sup.schoolId} onChange={sup.setSchoolId} error={sup.error} onRetry={sup.retry} />}
       <div className="relative rounded-2xl px-6 py-5 overflow-hidden"
         style={{ background: "linear-gradient(135deg,#1b3a8f,#0a1638)", border: "1px solid rgba(240,192,64,0.2)" }}>
         <div className="absolute right-6 top-1/2 -translate-y-1/2 opacity-10 text-9xl pointer-events-none select-none" aria-hidden="true">🧭</div>
@@ -108,6 +109,7 @@ export default function RealHome({ fullName }: { fullName: string }) {
       </div>
 
       {error && <div className="rounded-xl px-4 py-3 text-sm" style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>{error}</div>}
+      {desempError && !desemp && <LoadError compact what="o desempenho dos alunos" error={desempError} onRetry={retryDesemp} />}
       {loading && !data && <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Carregando o painel...</p>}
 
       {data && (
@@ -119,7 +121,7 @@ export default function RealHome({ fullName }: { fullName: string }) {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="rounded-2xl p-4 space-y-2" style={{ background: "rgba(248,113,113,0.05)", border: "1px solid rgba(248,113,113,0.18)" }}>
                   <p className="text-xs font-bold uppercase tracking-widest" style={{ color: "#f87171" }}>Média abaixo de {passing}</p>
-                  {!desemp ? <p className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>Carregando…</p>
+                  {!desemp ? <p className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>{desempError ? "—" : "Carregando…"}</p>
                     : desemp.atRiskStudents.length === 0 ? <p className="text-xs" style={{ color: "#34d399" }}>✅ Nenhum aluno</p>
                     : desemp.atRiskStudents.slice(0, 5).map((s) => (
                       <div key={s.student_id} className="flex items-center justify-between gap-2">
@@ -133,7 +135,7 @@ export default function RealHome({ fullName }: { fullName: string }) {
                 </div>
                 <div className="rounded-2xl p-4 space-y-2" style={{ background: "rgba(251,191,36,0.05)", border: "1px solid rgba(251,191,36,0.18)" }}>
                   <p className="text-xs font-bold uppercase tracking-widest" style={{ color: "#fbbf24" }}>Frequência abaixo de {minAtt}%</p>
-                  {!desemp ? <p className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>Carregando…</p>
+                  {!desemp ? <p className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>{desempError ? "—" : "Carregando…"}</p>
                     : desemp.lowAttendance.length === 0 ? <p className="text-xs" style={{ color: "#34d399" }}>✅ Nenhum aluno</p>
                     : desemp.lowAttendance.slice(0, 5).map((s) => (
                       <div key={s.student_id} className="flex items-center justify-between gap-2">

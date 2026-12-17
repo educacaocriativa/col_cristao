@@ -4,8 +4,10 @@ import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { turmasApi, atividadesApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import type { QuestionType, Alternative, MatchPair } from "../../_components/activityMockData";
 import { notify } from "@/app/_lib/notify";
+import { LEAVE_MESSAGE, useLeaveWarning } from "../../_lib/useLeaveWarning";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -17,17 +19,6 @@ const DIFFICULTIES = [
   { key: "facil"   as const, label: "Fácil",   color: "#34d399" },
   { key: "medio"   as const, label: "Médio",   color: "#fbbf24" },
   { key: "dificil" as const, label: "Difícil", color: "#f87171" },
-];
-
-const SUBJECTS = [
-  { id: "mat",  name: "Matemática",        color: "#3b82f6", icon: "🔢" },
-  { id: "por",  name: "Língua Portuguesa", color: "#8b5cf6", icon: "📖" },
-  { id: "cien", name: "Ciências",          color: "#10b981", icon: "🔬" },
-  { id: "hist", name: "História",          color: "#f59e0b", icon: "🏛" },
-  { id: "geo",  name: "Geografia",         color: "#ef4444", icon: "🌍" },
-  { id: "ing",  name: "Inglês",            color: "#6366f1", icon: "🌐" },
-  { id: "art",  name: "Arte",              color: "#ec4899", icon: "🎨" },
-  { id: "ef",   name: "Ed. Física",        color: "#14b8a6", icon: "⚽" },
 ];
 
 const ACTIVITY_TYPES = [
@@ -258,7 +249,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
   const [publishing, setPublishing] = useState(false);
 
   // Real turmas/subjects
-  const { data: turmas } = useQuery<TurmaOption[]>(
+  const { data: turmas, error: turmasError, refetch: retryTurmas } = useQuery<TurmaOption[]>(
     () => turmasApi.list() as Promise<TurmaOption[]>,
     []
   );
@@ -288,6 +279,11 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
   const [aiQuantity, setAiQuantity] = useState(5);
   const [aiError,   setAiError]   = useState<string | null>(null);
   const [aiResults, setAiResults] = useState<DraftQuestion[]>([]);
+
+  // Algo digitado ou gerado que se perderia ao sair
+  const [savedState] = useState(() => JSON.stringify([draft, questions]));
+  const dirty = editingQ !== null || aiResults.length > 0 || JSON.stringify([draft, questions]) !== savedState;
+  useLeaveWarning(dirty);
 
   const allSubjects = useMemo(() =>
     (turmas ?? []).flatMap((t) => t.subjects.map((s) => ({ ...s, class_id: t.id, class_name: t.full_name }))),
@@ -453,7 +449,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
       {/* ── TOP BAR ──────────────────────────────────────── */}
       <div className="px-6 py-4 shrink-0 flex items-center gap-4"
         style={{ borderBottom: "1px solid rgba(255,255,255,0.07)", background: "rgba(10,22,56,0.6)" }}>
-        <button onClick={() => router.back()} className="text-sm shrink-0"
+        <button onClick={() => { if (!dirty || confirm(LEAVE_MESSAGE)) router.back(); }} className="text-sm shrink-0" aria-label="Voltar"
           style={{ color: "rgba(255,255,255,0.4)" }}>
           ←
         </button>
@@ -524,6 +520,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                 Turma *
               </label>
               <div className="space-y-2">
+                {turmasError && <LoadError compact what="as turmas" error={turmasError} onRetry={retryTurmas} />}
                 {(turmas ?? []).map((t) => (
                   <button key={t.id} disabled={locked}
                     onClick={() => { if (t.id !== draft.classId) { setField("classId", t.id); setField("subjectId", ""); } }}
@@ -1014,7 +1011,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="text-xs font-semibold mb-1.5 block" style={{ color: "rgba(255,255,255,0.5)" }}>
-                        Nível Bloom's
+                        Nível Bloom&apos;s
                       </label>
                       <select value={editingQ.bloomLevel}
                         onChange={(e) => setQField("bloomLevel", e.target.value)}
@@ -1249,7 +1246,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
                   <span className="text-5xl">✏️</span>
                   <p className="text-base font-semibold text-white">Adicione questões à sua atividade</p>
                   <p className="text-sm" style={{ color: "rgba(255,255,255,0.35)" }}>
-                    Crie manualmente ou use a IA para gerar questões com Bloom's, BNCC e TRI automáticos
+                    Crie manualmente ou use a IA para gerar questões com Bloom&apos;s, BNCC e TRI automáticos
                   </p>
                   <div className="flex gap-3 mt-2">
                     <button onClick={openNewQuestion}

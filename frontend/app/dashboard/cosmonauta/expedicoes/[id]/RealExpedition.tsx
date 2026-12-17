@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { atividadesApi } from "../../../../_lib/api";
 import { useQuery } from "../../../../_lib/useQuery";
+import { getStoredUser } from "../../../../_lib/auth";
 import MultipleChoice from "../../../_components/questions/MultipleChoice";
 import TrueFalse from "../../../_components/questions/TrueFalse";
 
@@ -28,6 +29,10 @@ interface ApiActivity {
   coins_reward: number | null;
   time_limit_minutes: number | null;
   questions: ApiQuestion[];
+  /** Total de questões (com tempo limite, as questões só vêm depois de iniciar). */
+  question_count?: number;
+  needs_start?: boolean;
+  time_left_seconds?: number | null;
   studentResult: { status: string; final_score: number | null; finished_at: string | null } | null;
 }
 interface SubmitResult {
@@ -36,6 +41,7 @@ interface SubmitResult {
   coinsAwarded: number;
   correctCount: number;
   totalQuestions: number;
+  late?: boolean;
 }
 
 const DIFF_CONFIG = {
@@ -45,6 +51,26 @@ const DIFF_CONFIG = {
 };
 
 const GOLD_BUTTON = { background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638", fontFamily: "'Space Grotesk',sans-serif" };
+
+// Respostas em andamento, neste navegador, até a entrega: recarregar a página não perde nada.
+// A chave leva o aluno, para não misturar contas no mesmo computador.
+const draftKey = (activityId: string) => `cc_expedition_${getStoredUser()?.id ?? ""}_${activityId}`;
+
+/** Só volta o que ainda existe: a expedição pode ter sido editada. */
+function loadAnswers(activityId: string, questions: ApiQuestion[]): Record<string, string> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(draftKey(activityId)) ?? "{}") as Record<string, string>;
+    return Object.fromEntries(questions
+      .filter((q) => q.alternatives.some((a) => a.id === saved[q.id]))
+      .map((q) => [q.id, saved[q.id]]));
+  } catch { return {}; }
+}
+function saveAnswers(activityId: string, answers: Record<string, string>) {
+  try { localStorage.setItem(draftKey(activityId), JSON.stringify(answers)); } catch { /* sem armazenamento */ }
+}
+function clearAnswers(activityId: string) {
+  try { localStorage.removeItem(draftKey(activityId)); } catch { /* sem armazenamento */ }
+}
 
 function formatScore(n: number) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ",");
@@ -63,19 +89,20 @@ function CenterCard({ children }: { children: React.ReactNode }) {
 
 export default function RealExpedition({ id }: { id: string }) {
   const router = useRouter();
-  const { data: activity, loading, error } = useQuery<ApiActivity>(
+  const { data: activity, loading, error, refetch } = useQuery<ApiActivity>(
     () => atividadesApi.get(id) as Promise<ApiActivity>,
     [id]
   );
 
   const [started, setStarted] = useState(false);
-  const [startedAt, setStartedAt] = useState<string | null>(null);
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [result, setResult] = useState<SubmitResult | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
 
   // Sempre a versão mais recente das respostas (usada pelo envio automático do cronômetro)
   const answersRef = useRef(answers);
@@ -92,15 +119,16 @@ export default function RealExpedition({ id }: { id: string }) {
         question_id: q.id,
         alternative_id: answersRef.current[q.id] ?? null,
       }));
-      const r = await atividadesApi.submeter(activity.id, { responses, started_at: startedAt }) as SubmitResult;
+      const r = await atividadesApi.submeter(activity.id, { responses }) as SubmitResult;
       setResult(r);
+      clearAnswers(activity.id);
     } catch (err) {
       sentRef.current = false;
       setSubmitError(err instanceof Error ? err.message : "Erro ao enviar.");
     } finally {
       setSubmitting(false);
     }
-  }, [activity, startedAt]);
+  }, [activity]);
 
   // Cronômetro: entrega sozinho quando o tempo acaba
   useEffect(() => {
@@ -134,14 +162,16 @@ export default function RealExpedition({ id }: { id: string }) {
   const totalQ = questions.length;
 
   // ── Já entregue antes ─────────────────────────────────────
-  if (!result && activity.studentResult?.status === "completed") {
+  if (!result && (activity.studentResult?.status === "completed" || activity.studentResult?.status === "late")) {
     const score = Number(activity.studentResult.final_score ?? 0);
     return (
       <CenterCard>
         <div className="px-8 py-8" style={{ background: "linear-gradient(135deg,#1b3a8f,#0a1638)" }}>
           <div className="text-5xl mb-3">✅</div>
           <h2 className="text-2xl font-bold text-white" style={{ fontFamily: "'Space Grotesk',sans-serif" }}>{activity.title}</h2>
-          <p className="text-sm mt-1" style={{ color: "rgba(255,255,255,0.6)" }}>Você já entregou esta expedição.</p>
+          <p className="text-sm mt-1" style={{ color: "rgba(255,255,255,0.6)" }}>
+            Você já entregou esta expedição{activity.studentResult?.status === "late" ? " (com atraso)" : ""}.
+          </p>
         </div>
         <div className="px-8 py-6 space-y-4">
           <p className="text-4xl font-black" style={{ color: "#f0c040", fontFamily: "'Space Grotesk',sans-serif" }}>
@@ -184,6 +214,9 @@ export default function RealExpedition({ id }: { id: string }) {
               <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>Moedas</p>
             </div>
           </div>
+          {result.late && (
+            <p className="text-xs" style={{ color: "#f87171" }}>Entregue com atraso: a nota vale, mas sem moedas.</p>
+          )}
           <button onClick={() => router.push("/dashboard/cosmonauta/expedicoes")}
             className="w-full py-4 rounded-2xl font-bold text-sm" style={GOLD_BUTTON}>
             🚀 Voltar às Expedições
@@ -194,6 +227,29 @@ export default function RealExpedition({ id }: { id: string }) {
   }
 
   // ── Tela inicial ──────────────────────────────────────────
+  // Com tempo limite, o servidor marca o início; as questões chegam depois.
+  const startCount = activity.questions.length || activity.question_count || 0;
+  const resuming = activity.studentResult?.status === "in_progress" && !!activity.time_limit_minutes;
+  async function begin() {
+    if (!activity) return;
+    setStartError(null);
+    // Sem tempo limite ou continuando, as questões já vieram
+    const restored = loadAnswers(activity.id, activity.questions);
+    if (!activity.time_limit_minutes) { setAnswers(restored); setStarted(true); return; }
+    if (resuming) {
+      setAnswers(restored); setRemaining(activity.time_left_seconds ?? 0); setStarted(true); return; }
+    setStarting(true);
+    try {
+      const r = await atividadesApi.iniciar(activity.id);
+      await refetch();
+      setRemaining(r.time_left_seconds ?? activity.time_limit_minutes * 60);
+      setStarted(true);
+    } catch (e) {
+      setStartError(e instanceof Error ? e.message : "Não foi possível iniciar.");
+    } finally {
+      setStarting(false);
+    }
+  }
   if (!started) {
     return (
       <CenterCard>
@@ -208,7 +264,7 @@ export default function RealExpedition({ id }: { id: string }) {
         <div className="px-8 py-6 space-y-4 text-left">
           <div className="grid grid-cols-3 gap-3 text-center">
             {[
-              { icon: "❓", label: "Questões", value: totalQ },
+              { icon: "❓", label: "Questões", value: startCount },
               { icon: "⭐", label: "Pontos",   value: formatScore(maxScore) },
               { icon: "⏱",  label: "Tempo",   value: activity.time_limit_minutes ? `${activity.time_limit_minutes} min` : "Livre" },
             ].map((s) => (
@@ -231,17 +287,21 @@ export default function RealExpedition({ id }: { id: string }) {
           <p className="text-xs text-center" style={{ color: "rgba(255,255,255,0.4)" }}>
             Você só pode entregar uma vez.
           </p>
-          {totalQ === 0 ? (
+          {startCount === 0 ? (
             <p className="text-sm text-center" style={{ color: "#f87171" }}>Esta expedição ainda não tem questões.</p>
           ) : (
-            <button onClick={() => {
-                setStarted(true);
-                setStartedAt(new Date().toISOString());
-                if (activity.time_limit_minutes) setRemaining(activity.time_limit_minutes * 60);
-              }}
-              className="w-full py-4 rounded-2xl font-bold text-sm tracking-widest uppercase" style={GOLD_BUTTON}>
-              🚀 Iniciar Expedição
-            </button>
+            <>
+              {activity.time_limit_minutes ? (
+                <p className="text-xs text-center" style={{ color: "rgba(255,255,255,0.5)" }}>
+                  {resuming ? "O tempo continua contando de onde parou." : "O tempo começa a contar quando você clicar em Iniciar."}
+                </p>
+              ) : null}
+              <button disabled={starting} onClick={() => void begin()}
+                className="w-full py-4 rounded-2xl font-bold text-sm tracking-widest uppercase" style={GOLD_BUTTON}>
+                {starting ? "Preparando…" : resuming ? "🚀 Continuar Expedição" : "🚀 Iniciar Expedição"}
+              </button>
+              {startError && <p className="text-sm text-center" style={{ color: "#f87171" }}>{startError}</p>}
+            </>
           )}
         </div>
       </CenterCard>
@@ -259,7 +319,9 @@ export default function RealExpedition({ id }: { id: string }) {
     : "";
 
   function choose(altId: string) {
-    setAnswers((prev) => ({ ...prev, [question.id]: altId }));
+    const next = { ...answers, [question.id]: altId };
+    setAnswers(next);
+    saveAnswers(id, next);
   }
 
   // V/F: os botões usam "v"/"f"; o servidor usa o id da alternativa
@@ -354,9 +416,15 @@ export default function RealExpedition({ id }: { id: string }) {
           )}
 
           {submitError && (
-            <p className="text-sm px-4 py-3 rounded-xl" style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>
+            <div role="alert" className="text-sm px-4 py-3 rounded-xl" style={{ background: "rgba(248,113,113,0.1)", color: "#f87171" }}>
               {submitError}
-            </p>
+              {/expedição foi alterada/.test(submitError) && (
+                <button type="button" onClick={() => window.location.reload()}
+                  className="block mt-3 px-4 py-2 rounded-xl text-xs font-bold" style={GOLD_BUTTON}>
+                  🔄 Recarregar expedição
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>

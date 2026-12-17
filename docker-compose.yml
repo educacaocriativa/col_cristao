@@ -29,6 +29,13 @@ services:
       - ./backend/src/config/migration_schedule_slots.sql:/docker-entrypoint-initdb.d/16_schedule_slots.sql
       - ./backend/src/config/migration_password_change.sql:/docker-entrypoint-initdb.d/17_password_change.sql
       - ./backend/src/config/migration_indexes.sql:/docker-entrypoint-initdb.d/18_indexes.sql
+      - ./backend/src/config/migration_student_peis.sql:/docker-entrypoint-initdb.d/19_student_peis.sql
+      - ./backend/src/config/migration_adapted_materials.sql:/docker-entrypoint-initdb.d/20_adapted_materials.sql
+      - ./backend/src/config/migration_school_exams.sql:/docker-entrypoint-initdb.d/21_school_exams.sql
+      - ./backend/src/config/migration_exam_bank.sql:/docker-entrypoint-initdb.d/22_exam_bank.sql
+      - ./backend/src/config/migration_exam_adaptations.sql:/docker-entrypoint-initdb.d/23_exam_adaptations.sql
+      - ./backend/src/config/migration_exam_workflow.sql:/docker-entrypoint-initdb.d/24_exam_workflow.sql
+      - ./backend/src/config/migration_session_version.sql:/docker-entrypoint-initdb.d/25_session_version.sql
     # Só acessível de dentro do servidor (127.0.0.1). Nunca exponha o banco na internet.
     ports:
       - "127.0.0.1:5433:5432"
@@ -66,6 +73,8 @@ services:
       SMTP_FROM: ${SMTP_FROM:-noreply@colegiocristao.edu.br}
       UPLOADS_DIR: /app/uploads
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-400}
+      MAX_MATERIAL_MB: ${MAX_MATERIAL_MB:-50}
+      MAX_ADAPTED_MB: ${MAX_ADAPTED_MB:-300}
     volumes:
       - backend_uploads:/app/uploads
     ports:

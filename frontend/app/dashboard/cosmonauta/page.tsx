@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { getStoredUser, isDemoUser, type AuthUser } from "../../_lib/auth";
+import { isDemoUser } from "../../_lib/auth";
+import { useStoredUser } from "../../_lib/useStoredUser";
 import { getGreeting } from "../_lib/dashboardUtils";
 import CalendarWidget from "../_components/CalendarWidget";
 import ActivityCard from "../_components/ActivityCard";
@@ -60,13 +61,10 @@ function AnnouncementItem({ ann }: { ann: Announcement }) {
 }
 
 export default function CosmonaulaPage() {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const { user, hydrated } = useStoredUser();
   const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {
-    setUser(getStoredUser());
-    setHydrated(true);
     const interval = setInterval(() => setCurrentTime(new Date()), 60000);
     return () => clearInterval(interval);
   }, []);
@@ -78,7 +76,7 @@ export default function CosmonaulaPage() {
   const totalPending   = pendingActivities.length;
   const unreadAnnounc  = useMemo(() => MOCK_ANNOUNCEMENTS.filter((a) => !a.read).length, []);
 
-  const greeting   = useMemo(() => getGreeting(), [currentTime]);
+  const greeting   = getGreeting(); // o relógio re-renderiza a cada minuto
   const firstName  = user?.name?.split(" ")[0] ?? "Cosmonauta";
 
   if (!hydrated) return null;

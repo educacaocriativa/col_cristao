@@ -11,6 +11,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard/general/relatorios",           label: "Relatórios da Rede",  icon: "📊" },
   { href: "/dashboard/general/bncc",                 label: "BNCC / Currículo",    icon: "🎯" },
   { href: "/dashboard/general/livros",               label: "Livros",              icon: "📚" },
+  { href: "/dashboard/general/materiais-adaptados", label: "Gerenciar materiais", icon: "🧩" },
   { href: "/dashboard/general/provas",               label: "Provas",              icon: "📄" },
   { href: "/dashboard/general/config",               label: "Disciplinas",         icon: "⚙️" },
 ];
@@ -23,6 +24,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   "/dashboard/general/relatorios":           { title: "Relatórios da Rede", subtitle: "Dados consolidados da rede" },
   "/dashboard/general/bncc":                 { title: "BNCC / Currículo",   subtitle: "Habilidades e competências" },
   "/dashboard/general/livros":               { title: "Livros",             subtitle: "Cadastre PDFs por unidade, ano e perfil" },
+  "/dashboard/general/materiais-adaptados": { title: "Gerenciar materiais", subtitle: "PDFs adaptados: coleções, lições e acessos" },
   "/dashboard/general/provas":               { title: "Provas",             subtitle: "Cadastre e consulte PDFs de provas" },
   "/dashboard/general/config":               { title: "Disciplinas",        subtitle: "Disciplinas de cada unidade" },
 };

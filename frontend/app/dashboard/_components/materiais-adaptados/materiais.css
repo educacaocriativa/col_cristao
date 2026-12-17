@@ -1,0 +1,73 @@
+/* Biblioteca de Materiais Adaptados (prefixo mat-). Botões, campos e modal vêm do pei.css. */
+
+.mat-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.mat-head > div:first-child { min-width: 0; flex: 1 1 320px; }
+.mat-head h1 { font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.mat-head p { color: rgba(255,255,255,0.55); font-size: 14px; margin-top: 4px; max-width: 760px; line-height: 1.5; }
+.mat-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mat-acts .pei-btn { height: 36px; padding: 0 12px; font-size: 13px; border-radius: 10px; }
+.mat-root a:focus-visible, .mat-root button:focus-visible, .mat-ovl button:focus-visible, .mat-ovl input:focus-visible { outline: 2px solid #f0c040; outline-offset: 2px; }
+
+.mat-crumb { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; color: rgba(255,255,255,0.45); }
+.mat-crumb a { color: #f0c040; }
+.mat-crumb a:hover { text-decoration: underline; }
+
+.mat-msg { padding: 10px 14px; border-radius: 12px; font-size: 14px; background: rgba(96,165,250,0.1); border: 1px solid rgba(96,165,250,0.3); color: #bfdbfe; }
+.mat-msg.err { background: rgba(248,113,113,0.1); border-color: rgba(248,113,113,0.35); color: #fca5a5; }
+.mat-msg.off { background: rgba(251,191,36,0.1); border-color: rgba(251,191,36,0.3); color: #fde68a; }
+.mat-msg .pei-btn { margin-left: 10px; height: 32px; }
+
+.mat-off { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(251,191,36,0.15); color: #fde68a; vertical-align: middle; }
+
+.mat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 16px; }
+.mat-card { display: flex; flex-direction: column; gap: 8px; overflow: hidden; border-radius: 18px; padding: 18px; color: #fff; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); transition: border-color .15s, background .15s; }
+.mat-card:hover { border-color: rgba(240,192,64,0.45); background: rgba(240,192,64,0.05); }
+.mat-card strong { font-family: 'Space Grotesk', sans-serif; font-size: 16px; overflow-wrap: anywhere; }
+.mat-card .mat-off { align-self: flex-start; }
+.mat-card .sub { font-size: 12px; color: rgba(255,255,255,0.5); }
+.mat-card .cta { margin-top: auto; padding-top: 6px; font-size: 13px; font-weight: 600; color: #f0c040; }
+.mat-ic { width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 22px; background: rgba(240,192,64,0.12); }
+.mat-cover { position: relative; display: block; flex-shrink: 0; overflow: hidden; aspect-ratio: 16 / 9; margin: -18px -18px 4px; background: rgba(255,255,255,0.05); }
+.mat-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mat-cover.preview { width: 160px; margin: 0; border-radius: 10px; overflow: hidden; }
+
+.mat-bar { display: flex; flex-wrap: wrap; gap: 10px; }
+.mat-bar input { flex: 1 1 240px; width: auto !important; max-width: 420px; }
+.mat-bar select { flex: 0 1 280px; width: auto !important; min-width: 0; }
+.mat-foot { font-size: 12px; color: rgba(255,255,255,0.4); }
+
+.mat-lessons { display: flex; flex-direction: column; gap: 14px; }
+.mat-lesson { border-radius: 16px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); overflow: hidden; }
+.mat-lesson.off { opacity: 0.75; }
+.mat-lh { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.mat-lh h2 { font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
+.mat-lh .mat-acts { margin-left: auto; }
+.mat-pdf { display: grid; grid-template-columns: minmax(160px, 260px) minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 10px 16px; }
+.mat-pdf + .mat-pdf { border-top: 1px solid rgba(255,255,255,0.05); }
+.mat-pdf .type { font-size: 13px; font-weight: 600; color: #93c5fd; }
+.mat-pdf .file { font-size: 12px; color: rgba(255,255,255,0.5); overflow-wrap: anywhere; }
+.mat-pdf .pei-btn, .mat-lh .pei-btn { height: 34px; }
+.mat-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; flex: 1; }
+.mat-inline label { flex: 1 1 220px; }
+.mat-pdf .mat-inline { grid-column: 1 / -1; }
+@media (max-width: 900px) { .mat-pdf { grid-template-columns: minmax(0, 1fr); } .mat-lh .mat-acts { margin-left: 0; } }
+
+.mat-form { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 18px; background: rgba(255,255,255,0.04); border: 1px solid rgba(240,192,64,0.25); }
+.mat-form h2 { font-family: 'Space Grotesk', sans-serif; font-size: 17px; font-weight: 700; }
+.mat-form > p.note { font-size: 13px; color: rgba(255,255,255,0.55); line-height: 1.5; margin-top: -8px; }
+.mat-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.mat-f { display: block; font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.6); min-width: 0; }
+.mat-f > input, .mat-f > select { margin-top: 6px; font-weight: 400; }
+.mat-root input[type="file"] { width: 100%; padding: 8px; border-radius: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: rgba(255,255,255,0.75); font-size: 13px; }
+.mat-root input[type="file"]::file-selector-button { margin-right: 10px; padding: 5px 12px; border: none; border-radius: 8px; background: rgba(240,192,64,0.2); color: #f0c040; font-weight: 600; cursor: pointer; }
+.mat-file { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px 14px; align-items: end; }
+.mat-file .pei-err { grid-column: 1 / -1; }
+.mat-end { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.mat-coverrow { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+@media (max-width: 700px) { .mat-fields, .mat-file { grid-template-columns: minmax(0, 1fr); } }
+
+.mat-schools { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; padding: 3px; }
+.mat-schools label { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.04); cursor: pointer; }
+.mat-schools input { width: 18px; height: 18px; accent-color: #f0c040; flex-shrink: 0; }
+.mat-schools small { color: rgba(255,255,255,0.45); display: block; }
+@media (max-width: 560px) { .mat-root { padding: 16px !important; } }

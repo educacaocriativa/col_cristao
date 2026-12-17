@@ -46,18 +46,26 @@ export const ACCOUNT_INACTIVE_MESSAGE =
 export const PASSWORD_CHANGE_CODE = 'PASSWORD_CHANGE_REQUIRED';
 export const PASSWORD_CHANGE_MESSAGE = 'Troque sua senha inicial para continuar.';
 
-const userStatusCache = new Map<string, { usable: boolean; mustChange: boolean; checkedAt: number }>();
+interface UserStatus { usable: boolean; mustChange: boolean; sessionVersion: number }
+const userStatusCache = new Map<string, UserStatus & { checkedAt: number }>();
+// Aumenta a cada forgetUserStatus: uma consulta que começou antes não volta para o cache
+let statusEpoch = 0;
 
-async function getUserStatus(userId: string): Promise<{ usable: boolean; mustChange: boolean }> {
+async function getUserStatus(userId: string): Promise<UserStatus> {
   const cached = userStatusCache.get(userId);
   if (cached && Date.now() - cached.checkedAt < SCHOOL_STATUS_TTL_MS) return cached;
 
+  const epoch = statusEpoch;
   const result = await query(
-    `SELECT active AND deleted_at IS NULL AS usable, must_change_password FROM users WHERE id = $1`,
+    `SELECT active AND deleted_at IS NULL AS usable, must_change_password, session_version FROM users WHERE id = $1`,
     [userId]
   );
-  const status = { usable: result.rows[0]?.usable === true, mustChange: result.rows[0]?.must_change_password === true };
-  userStatusCache.set(userId, { ...status, checkedAt: Date.now() });
+  const status = {
+    usable: result.rows[0]?.usable === true,
+    mustChange: result.rows[0]?.must_change_password === true,
+    sessionVersion: Number(result.rows[0]?.session_version ?? 0),
+  };
+  if (epoch === statusEpoch) userStatusCache.set(userId, { ...status, checkedAt: Date.now() });
   return status;
 }
 
@@ -68,7 +76,13 @@ export async function isUserUsable(userId: string): Promise<boolean> {
 
 /** Chamar sempre que um usuário for desativado, reativado, excluído ou trocar/resetar a senha. */
 export function forgetUserStatus(userId: string): void {
+  statusEpoch++;
   userStatusCache.delete(userId);
+}
+
+/** Logins de antes desta regra não têm o número: valem como 0, o valor inicial da coluna. */
+async function isSessionCurrent(userId: string, tokenVersion: number | undefined): Promise<boolean> {
+  return (await getUserStatus(userId)).sessionVersion === (tokenVersion ?? 0);
 }
 
 async function admitUser(user: JWTPayload, req: AuthRequest, res: Response, next: NextFunction) {
@@ -81,6 +95,12 @@ async function admitUser(user: JWTPayload, req: AuthRequest, res: Response, next
       const status = await getUserStatus(user.id);
       if (!status.usable) {
         res.status(403).json({ message: ACCOUNT_INACTIVE_MESSAGE, code: ACCOUNT_INACTIVE_CODE });
+        return;
+      }
+      // A senha foi trocada depois deste login (a do usuário ou a do Admin geral que o acessa)
+      if (!(await isSessionCurrent(user.id, user.sv))
+          || (user.impersonatedBy && !(await isSessionCurrent(user.impersonatedBy, user.impersonatorSv)))) {
+        res.status(401).json({ message: 'Sua sessão foi encerrada. Entre de novo.', code: 'TOKEN_INVALID' });
         return;
       }
       // Só as rotas de /api/auth (trocar senha, /me) ficam liberadas até a troca.
@@ -110,7 +130,7 @@ export const authenticate = async (req: AuthRequest, res: Response, next: NextFu
   try {
     user = verifyToken(authHeader.split(' ')[1]);
   } catch {
-    res.status(401).json({ message: 'Token inválido ou expirado.' });
+    res.status(401).json({ message: 'Sua sessão expirou. Entre de novo.', code: 'TOKEN_INVALID' });
     return;
   }
   await admitUser(user, req, res, next);
@@ -131,7 +151,7 @@ export const authenticateFile = async (req: AuthRequest, res: Response, next: Ne
   try {
     user = verifyToken(token);
   } catch {
-    res.status(401).json({ message: 'Token inválido ou expirado.' });
+    res.status(401).json({ message: 'Sua sessão expirou. Entre de novo.', code: 'TOKEN_INVALID' });
     return;
   }
   await admitUser(user, req, res, next);

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { describeLinkIssues, linkTeacherToClass } from '../utils/teacherLinks';
+import { describeLinkIssues, linkTeacherToClass, setSubjectTeacher, unlinkIdleTeachers } from '../utils/teacherLinks';
 import { syncBimesterGrades } from '../utils/gradebook';
 import { subjectStyle, titleCaseSubject, uniqueSubjectCode } from '../utils/subjectStyle';
 import { familyClassIds } from '../utils/access';
@@ -28,6 +28,7 @@ async function awardCoins(userId: string, amount: number, reason: string, refId?
   );
 }
 
+const VALID_SHIFTS = ['manha', 'tarde', 'noturno', 'integral'];
 const TURMA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ── Acesso à turma ───────────────────────────────────────────
@@ -70,15 +71,17 @@ function todayBR(): string {
 
 // ── Helpers de importação ────────────────────────────────────
 const SHIFT_SYNONYMS: Record<string, string> = {
-  manha: 'manha', manhã: 'manha', matutino: 'manha',
+  manha: 'manha', matutino: 'manha',
   tarde: 'tarde', vespertino: 'tarde',
   noite: 'noturno', noturno: 'noturno',
   integral: 'integral',
 };
 
-function normalizeShift(raw: string | undefined): string {
-  const k = (raw ?? '').trim().toLowerCase();
-  return SHIFT_SYNONYMS[k] ?? 'manha';
+/** Turno da planilha: vazio = manhã; não reconhecido → null (a linha é recusada). */
+function normalizeShift(raw: unknown): string | null {
+  const k = String(raw ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  if (!k) return 'manha';
+  return Object.keys(SHIFT_SYNONYMS).includes(k) ? SHIFT_SYNONYMS[k] : null;
 }
 
 // Resolve um grade_level por id OU nome; cria se não existir.
@@ -105,18 +108,19 @@ async function resolveGradeLevel(idOrName: { id?: string; name?: string }): Prom
   return created.rows[0];
 }
 
-// Resolve/cria um subject por nome na escola.
-async function resolveSubjectByName(schoolId: string, name: string): Promise<string | null> {
+// Resolve/cria um subject por nome na escola. Desativada não entra na turma: devolve só o nome, para avisar.
+async function resolveSubjectByName(schoolId: string, name: string): Promise<{ id: string } | { inactive: string } | null> {
   const clean = name.trim();
   if (!clean) return null;
   const existing = await query(
-    `SELECT id FROM subjects
-     WHERE LOWER(name) = LOWER($1) AND (school_id = $2 OR school_id IS NULL)
-     ORDER BY (school_id = $2) DESC
+    `SELECT id, name, active FROM subjects
+     WHERE LOWER(TRIM(name)) = LOWER($1) AND (school_id = $2 OR school_id IS NULL)
+     ORDER BY active DESC, (school_id = $2) DESC
      LIMIT 1`,
     [clean, schoolId]
   );
-  if (existing.rows.length) return existing.rows[0].id;
+  const found = existing.rows[0];
+  if (found) return found.active ? { id: found.id } : { inactive: found.name };
   // Cria já padronizada: "artes" → "Artes", ícone/cor pelo nome e código único na unidade
   const niceName = titleCaseSubject(clean);
   const { icon, color } = subjectStyle(niceName);
@@ -126,7 +130,7 @@ async function resolveSubjectByName(schoolId: string, name: string): Promise<str
      VALUES ($1, $2, $3, $4, $5, true) RETURNING id`,
     [schoolId, niceName, code, color, icon]
   );
-  return created.rows[0].id;
+  return { id: created.rows[0].id };
 }
 
 // Turma repetida = mesma unidade, mesmo ano letivo, mesma série, mesmo nome
@@ -143,7 +147,49 @@ async function classExists(schoolId: string, ayId: string, gradeLevelId: string,
   return r.rows.length > 0;
 }
 
-const DUPLICATE_CLASS_MESSAGE = 'Turma já existe (mesmo nome, ano/série e turno nesta unidade).';
+// ── Ano letivo ───────────────────────────────────────────────
+const ACADEMIC_YEAR_MESSAGE = 'Ano letivo inválido: escolha o ano atual ou o próximo.';
+const currentYearBR = () => Number(todayBR().slice(0, 4));
+
+/** Ano letivo pedido no cadastro: o atual (padrão) ou o próximo. Outro valor → null. */
+function parseAcademicYear(raw: unknown): number | null {
+  const current = currentYearBR();
+  if (raw === undefined || raw === null || raw === '') return current;
+  const y = Number(raw);
+  return y === current || y === current + 1 ? y : null;
+}
+
+/** Id do ano letivo da unidade; cria se ainda não existir. */
+async function academicYearId(schoolId: string, year: number): Promise<string> {
+  const existing = await query(
+    `SELECT id FROM academic_years WHERE school_id = $1 AND year = $2 LIMIT 1`,
+    [schoolId, year]
+  );
+  if (existing.rows.length) return existing.rows[0].id;
+  const created = await query(
+    `INSERT INTO academic_years (school_id, year, start_date, end_date, active)
+     VALUES ($1,$2,$3,$4,true) RETURNING id`,
+    [schoolId, year, `${year}-02-01`, `${year}-12-15`]
+  );
+  return created.rows[0].id;
+}
+
+/**
+ * Nome completo da turma nova: "1º Ano | Alfa". Leva o ano — "1º Ano | Alfa (2027)" —
+ * quando é do próximo ano ou quando já há uma turma ativa com o mesmo nome em outro
+ * ano letivo. As importações acham a turma pelo nome, e as listas mostram só ele.
+ */
+async function newClassFullName(schoolId: string, ayId: string, year: number, base: string): Promise<string> {
+  if (year > currentYearBR()) return `${base} (${year})`;
+  const same = await query(
+    `SELECT 1 FROM classes WHERE school_id = $1 AND academic_year_id <> $2 AND active = true
+       AND LOWER(TRIM(full_name)) = LOWER($3) LIMIT 1`,
+    [schoolId, ayId, base]
+  );
+  return same.rows.length ? `${base} (${year})` : base;
+}
+
+const DUPLICATE_CLASS_MESSAGE = 'Turma já existe (mesmo nome, ano/série, turno e ano letivo nesta unidade).';
 
 // ── POST /api/turmas/import — importar turmas em lote ────────
 router.post('/import', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
@@ -155,34 +201,33 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
       return res.status(400).json({ message: 'Nenhuma turma para importar.' });
     }
 
-    const currentYear = new Date().getFullYear();
+    if (!userSchoolId) return res.status(400).json({ message: 'Escolha a unidade das turmas.' });
+    const year = parseAcademicYear(req.body.academic_year);
+    if (!year) return res.status(400).json({ message: ACADEMIC_YEAR_MESSAGE });
+    const ayId = await academicYearId(userSchoolId, year);
 
-    // Get or create academic year once
-    let ayId: string;
-    const existingAy = await query(
-      `SELECT id FROM academic_years WHERE school_id = $1 AND year = $2 LIMIT 1`,
-      [userSchoolId, currentYear]
-    );
-    if (existingAy.rows.length) {
-      ayId = existingAy.rows[0].id;
-    } else {
-      const created = await query(
-        `INSERT INTO academic_years (school_id, year, start_date, end_date, active)
-         VALUES ($1,$2,$3,$4,true) RETURNING id`,
-        [userSchoolId, currentYear, `${currentYear}-02-01`, `${currentYear}-12-15`]
-      );
-      ayId = created.rows[0].id;
-    }
-
-    type ImportResult = { row: number; name: string; success: boolean; error?: string };
+    type ImportResult = { row: number; name: string; success: boolean; error?: string; warnings?: string[] };
     const results: ImportResult[] = [];
 
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
       const rowNum = i + 1;
 
-      if (!r.name?.trim()) {
+      if (typeof r?.name !== 'string' || !r.name.trim()) {
         results.push({ row: rowNum, name: `Linha ${rowNum}`, success: false, error: 'nome_turma é obrigatório.' });
+        continue;
+      }
+      if (r.name.trim().length > 100) {
+        results.push({ row: rowNum, name: r.name.trim(), success: false, error: 'O nome da turma pode ter no máximo 100 caracteres.' });
+        continue;
+      }
+      if (typeof r.grade_level_name === 'string' && r.grade_level_name.trim().length > 100) {
+        results.push({ row: rowNum, name: r.name.trim(), success: false, error: 'O ano/série pode ter no máximo 100 caracteres.' });
+        continue;
+      }
+      const shift = normalizeShift(r.shift);
+      if (!shift) {
+        results.push({ row: rowNum, name: r.name.trim(), success: false, error: `Turno "${String(r.shift).trim().slice(0, 40)}" não reconhecido. Use manhã, tarde, noturno ou integral.` });
         continue;
       }
 
@@ -194,10 +239,9 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
           continue;
         }
 
-        const shift = normalizeShift(r.shift);
-        const fullName = `${gl.name} | ${r.name.trim()}`;
+        const fullName = await newClassFullName(userSchoolId, ayId, year, `${gl.name} | ${r.name.trim()}`);
 
-        if (await classExists(userSchoolId!, ayId, gl.id, r.name, shift)) {
+        if (await classExists(userSchoolId, ayId, gl.id, r.name, shift)) {
           results.push({ row: rowNum, name: fullName, success: false, error: DUPLICATE_CLASS_MESSAGE });
           continue;
         }
@@ -210,11 +254,18 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
         const classId = classRes.rows[0].id;
 
         // Resolve subject_ids (pelos IDs já prontos ou pelos nomes — cria se não existir)
-        const subjectIds: string[] = Array.isArray(r.subject_ids) ? [...r.subject_ids] : [];
+        // Só disciplinas desta unidade (ids de outra unidade são ignorados)
+        const askedIds = (Array.isArray(r.subject_ids) ? r.subject_ids : []).map(String).filter((s: string) => TURMA_UUID_RE.test(s));
+        const subjectIds: string[] = askedIds.length
+          ? (await query(`SELECT id FROM subjects WHERE id = ANY($1::uuid[]) AND school_id = $2 AND active = true`, [askedIds, userSchoolId])).rows.map((x) => x.id as string)
+          : [];
+        const warnings: string[] = [];
         if (Array.isArray(r.subject_names)) {
           for (const sn of r.subject_names as string[]) {
-            const sid = await resolveSubjectByName(userSchoolId!, sn);
-            if (sid && !subjectIds.includes(sid)) subjectIds.push(sid);
+            const sub = await resolveSubjectByName(userSchoolId, sn);
+            if (sub && 'inactive' in sub) {
+              warnings.push(`${sub.inactive} está desativada e não entrou na turma. Reative em Disciplinas e depois inclua na turma.`);
+            } else if (sub && !subjectIds.includes(sub.id)) subjectIds.push(sub.id);
           }
         }
 
@@ -227,7 +278,7 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
           );
         }
 
-        results.push({ row: rowNum, name: fullName, success: true });
+        results.push({ row: rowNum, name: fullName, success: true, ...(warnings.length ? { warnings } : {}) });
       } catch (err: any) {
         console.error(`POST /turmas/import linha ${rowNum}:`, err);
         const msg =
@@ -250,42 +301,39 @@ router.post('/import', authorize('admin', 'super_admin'), async (req: AuthReques
 // ── POST /api/turmas — criar turma (admin / super_admin) ─────
 router.post('/', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
-    const { schoolId: userSchoolId } = req.user!;
-    const { school_id, grade_level_id, name, shift } = req.body;
-    const targetSchoolId = school_id || userSchoolId;
-    const currentYear = new Date().getFullYear();
-
-    // Get or create academic year for this school
-    let ayId: string;
-    const existing = await query(
-      `SELECT id FROM academic_years WHERE school_id = $1 AND year = $2 LIMIT 1`,
-      [targetSchoolId, currentYear]
-    );
-    if (existing.rows.length) {
-      ayId = existing.rows[0].id;
-    } else {
-      const created = await query(
-        `INSERT INTO academic_years (school_id, year, start_date, end_date, active)
-         VALUES ($1, $2, $3, $4, true) RETURNING id`,
-        [targetSchoolId, currentYear, `${currentYear}-02-01`, `${currentYear}-12-15`]
-      );
-      ayId = created.rows[0].id;
+    const { schoolId: userSchoolId, role } = req.user!;
+    const { school_id, grade_level_id, shift: rawShift } = req.body;
+    // Só o Admin geral escolhe a unidade; a direção cria sempre na própria.
+    const targetSchoolId = role === 'super_admin' ? (school_id || userSchoolId) : userSchoolId;
+    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    const shift = rawShift || 'manha';
+    if (!targetSchoolId || !TURMA_UUID_RE.test(String(targetSchoolId))) return res.status(400).json({ message: 'Escolha a unidade da turma.' });
+    if (role === 'super_admin') {
+      const s = await query(`SELECT 1 FROM schools WHERE id = $1 AND deleted_at IS NULL`, [targetSchoolId]);
+      if (!s.rows.length) return res.status(400).json({ message: 'Unidade não encontrada.' });
     }
-
+    if (!name) return res.status(400).json({ message: 'Dê um nome à turma.' });
+    if (name.length > 100) return res.status(400).json({ message: 'O nome da turma pode ter no máximo 100 caracteres.' });
+    if (!VALID_SHIFTS.includes(shift)) return res.status(400).json({ message: 'Turno inválido.' });
+    if (!grade_level_id || !TURMA_UUID_RE.test(String(grade_level_id))) return res.status(400).json({ message: 'Escolha o ano/série da turma.' });
     const gl = await query(`SELECT name FROM grade_levels WHERE id = $1`, [grade_level_id]);
-    const glName = gl.rows[0]?.name ?? '';
-    const fullName = `${glName} | ${name}`;
+    if (!gl.rows.length) return res.status(400).json({ message: 'Ano/série inválido.' });
+    const year = parseAcademicYear(req.body.academic_year);
+    if (!year) return res.status(400).json({ message: ACADEMIC_YEAR_MESSAGE });
+    const ayId = await academicYearId(targetSchoolId, year);
 
-    if (await classExists(targetSchoolId, ayId, grade_level_id, name, shift || 'manha')) {
+    const fullName = await newClassFullName(targetSchoolId, ayId, year, `${gl.rows[0].name} | ${name}`);
+
+    if (await classExists(targetSchoolId, ayId, grade_level_id, name, shift)) {
       return res.status(409).json({ message: DUPLICATE_CLASS_MESSAGE });
     }
 
     const result = await query(
       `INSERT INTO classes (school_id, academic_year_id, grade_level_id, name, full_name, shift)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [targetSchoolId, ayId, grade_level_id, name, fullName, shift || 'manha']
+      [targetSchoolId, ayId, grade_level_id, name, fullName, shift]
     );
-    res.status(201).json({ id: result.rows[0].id });
+    res.status(201).json({ id: result.rows[0].id, full_name: fullName });
   } catch (err) {
     console.error('POST /turmas:', err);
     res.status(500).json({ message: 'Erro ao criar turma.' });
@@ -305,7 +353,7 @@ router.get('/', async (req: AuthRequest, res) => {
 
     if (role === 'professor') {
       sql = `
-        SELECT c.id, c.name, c.full_name, c.shift,
+        SELECT c.id, c.name, c.full_name, c.shift, ay.year AS academic_year,
                gl.name AS grade_level_name, gl.segment,
                COUNT(DISTINCT cs2.student_id)::int AS student_count,
                s.name AS school_name,
@@ -325,17 +373,18 @@ router.get('/', async (req: AuthRequest, res) => {
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         LEFT JOIN class_students cs2 ON cs2.class_id = c.id AND cs2.active = true
         JOIN schools s ON s.id = c.school_id
+        LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
         WHERE c.id IN (
           SELECT DISTINCT class_id FROM class_subjects WHERE teacher_id = $1
           UNION
           SELECT DISTINCT class_id FROM class_teachers WHERE teacher_id = $1
         ) AND c.active = true
-        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name
+        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name, ay.year
         ORDER BY gl.order_index, c.name`;
       params = [userId];
     } else if (role === 'super_admin') {
       sql = `
-        SELECT c.id, c.name, c.full_name, c.shift,
+        SELECT c.id, c.name, c.full_name, c.shift, ay.year AS academic_year,
                gl.name AS grade_level_name, gl.segment, gl.order_index,
                COUNT(DISTINCT cs2.student_id)::int AS student_count,
                COALESCE((
@@ -349,13 +398,14 @@ router.get('/', async (req: AuthRequest, res) => {
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         LEFT JOIN class_students cs2 ON cs2.class_id = c.id AND cs2.active = true
         JOIN schools s ON s.id = c.school_id
+        LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
         WHERE c.active = ${inactive ? 'false' : 'true'}
-        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name
+        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name, ay.year
         ORDER BY s.name, gl.order_index, c.name`;
       params = [];
     } else {
       sql = `
-        SELECT c.id, c.name, c.full_name, c.shift,
+        SELECT c.id, c.name, c.full_name, c.shift, ay.year AS academic_year,
                gl.name AS grade_level_name, gl.segment, gl.order_index,
                COUNT(DISTINCT cs2.student_id)::int AS student_count,
                COALESCE((
@@ -369,9 +419,10 @@ router.get('/', async (req: AuthRequest, res) => {
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         LEFT JOIN class_students cs2 ON cs2.class_id = c.id AND cs2.active = true
         JOIN schools s ON s.id = c.school_id
+        LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
         WHERE c.school_id = $1 AND c.active = ${inactive ? 'false' : 'true'}
           AND ($2::uuid[] IS NULL OR c.id = ANY($2::uuid[]))
-        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name
+        GROUP BY c.id, gl.name, gl.segment, gl.order_index, s.name, ay.year
         ORDER BY gl.order_index, c.name`;
       // Aluno e responsável: só as turmas do aluno / dos filhos. Admin e coordenação: a unidade toda.
       const onlyClasses = role === 'aluno' || role === 'pais' ? await familyClassIds(req.user!) : null;
@@ -387,7 +438,6 @@ router.get('/', async (req: AuthRequest, res) => {
 });
 
 // ── PUT /api/turmas/:id ──────────────────────────────────────
-const VALID_SHIFTS = ['manha', 'tarde', 'noturno', 'integral'];
 
 router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
@@ -395,8 +445,9 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
     const { name, shift, grade_level_id } = req.body;
 
     const current = await query(
-      `SELECT id, school_id, academic_year_id, grade_level_id, name, shift
-       FROM classes WHERE id = $1 AND active = true`,
+      `SELECT c.id, c.school_id, c.academic_year_id, c.grade_level_id, c.name, c.shift, c.full_name, ay.year
+       FROM classes c LEFT JOIN academic_years ay ON ay.id = c.academic_year_id
+       WHERE c.id = $1 AND c.active = true`,
       [req.params.id]
     );
     const turma = current.rows[0];
@@ -407,6 +458,12 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
 
     if (name !== undefined && !String(name).trim()) {
       return res.status(400).json({ message: 'O nome da turma não pode ficar vazio.' });
+    }
+    if (name !== undefined && String(name).trim().length > 100) {
+      return res.status(400).json({ message: 'O nome da turma pode ter no máximo 100 caracteres.' });
+    }
+    if (grade_level_id !== undefined && grade_level_id && !TURMA_UUID_RE.test(String(grade_level_id))) {
+      return res.status(400).json({ message: 'Ano/série inválido.' });
     }
     if (shift !== undefined && !VALID_SHIFTS.includes(shift)) {
       return res.status(400).json({ message: 'Turno inválido.' });
@@ -419,7 +476,9 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req: AuthRequest, r
 
     const gl = await query(`SELECT name FROM grade_levels WHERE id = $1`, [newGradeId]);
     if (!gl.rows.length) return res.status(400).json({ message: 'Ano/série inválido.' });
-    const fullName = `${gl.rows[0].name} | ${newName}`;
+    // Turma que leva o ano no nome — "Alfa (2027)" — continua com ele
+    const yearTag = turma.year && String(turma.full_name ?? '').endsWith(` (${turma.year})`) ? ` (${turma.year})` : '';
+    const fullName = `${gl.rows[0].name} | ${newName}${yearTag}`;
 
     const dup = await query(
       `SELECT 1 FROM classes
@@ -582,7 +641,8 @@ router.get('/:id', async (req: AuthRequest, res) => {
 
     const subjects = await query(
       `SELECT cs.id, sub.id AS subject_id, sub.name, sub.color, sub.icon,
-              u.id AS teacher_id, u.name AS teacher_name
+              u.id AS teacher_id,
+              u.name || CASE WHEN u.active THEN '' ELSE ' (desativado)' END AS teacher_name
        FROM class_subjects cs
        JOIN subjects sub ON sub.id = cs.subject_id
        LEFT JOIN users u ON u.id = cs.teacher_id
@@ -763,14 +823,31 @@ router.post('/:id/chamada', authorize('professor', 'admin', 'super_admin'), asyn
     const { date, subject_id, records } = req.body;
     const teacherId = req.user!.id;
     if (!(await classAccess(req, id))) return res.status(404).json({ message: 'Turma não encontrada.' });
-    if (subject_id && !(await teachesSubject(req, id, subject_id))) {
-      return res.status(403).json({ message: 'Você não leciona esta disciplina nesta turma.' });
+    if (subject_id) {
+      // A disciplina precisa ser desta turma (e o professor precisa lecioná-la)
+      const problem = TURMA_UUID_RE.test(String(subject_id)) ? await gradeSubjectAllowed(req, id, String(subject_id)) : 'Esta disciplina não é desta turma.';
+      if (problem) return res.status(problem.startsWith('Você') ? 403 : 400).json({ message: problem });
     }
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({ message: 'Data inválida.' });
     }
+    const day = new Date(`${date}T12:00:00Z`);
+    if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== date) {
+      return res.status(400).json({ message: 'Data inválida.' });
+    }
     if (date > todayBR()) {
       return res.status(400).json({ message: 'Não é possível lançar chamada em data futura.' });
+    }
+    // Data de antes do ano letivo da turma é ano digitado errado. Chamada que já existe continua
+    // editável, e depois do fim do ano pode (a data final do cadastro é só uma previsão).
+    const early = await query(
+      `SELECT ay.year FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id
+        WHERE c.id = $1 AND ay.year > $2::int
+          AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.class_id = c.id AND a.date = $3::date AND a.subject_id::text = $4)`,
+      [id, Number(date.slice(0, 4)), date, String(subject_id ?? '')]
+    );
+    if (early.rows.length) {
+      return res.status(400).json({ message: `Confira o ano da data: esta turma é do ano letivo de ${early.rows[0].year}.` });
     }
 
     const STATUSES = ['presente', 'falta', 'justificada'];
@@ -794,6 +871,8 @@ router.post('/:id/chamada', authorize('professor', 'admin', 'super_admin'), asyn
 
     // Tudo numa transação: ou a chamada inteira é salva, ou nada muda
     const attendanceId = await withTransaction(async (client) => {
+      // Uma gravação por vez desta chamada: dois envios juntos não criam duas
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`chamada|${id}|${subject_id}|${date}`]);
       const existing = await client.query(
         `SELECT id FROM attendance WHERE class_id = $1 AND subject_id = $2 AND date = $3`,
         [id, subject_id, date]
@@ -828,6 +907,28 @@ router.post('/:id/chamada', authorize('professor', 'admin', 'super_admin'), asyn
   }
 });
 
+// ── DELETE /api/turmas/:id/chamada?date=&subject_id= ─────────
+// Chamada lançada por engano (dia errado, feriado): apaga com todas as marcações.
+router.delete('/:id/chamada', authorize('professor', 'admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const date = String(req.query.date ?? ''), subjectId = String(req.query.subject_id ?? '');
+    if (!(await classAccess(req, id))) return res.status(404).json({ message: 'Turma não encontrada.' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return res.status(400).json({ message: 'Data inválida.' });
+    const problem = TURMA_UUID_RE.test(subjectId) ? await gradeSubjectAllowed(req, id, subjectId) : 'Esta disciplina não é desta turma.';
+    if (problem) return res.status(problem.startsWith('Você') ? 403 : 400).json({ message: problem });
+    const gone = await query(
+      `DELETE FROM attendance WHERE class_id = $1 AND subject_id = $2 AND date = $3 RETURNING id`,
+      [id, subjectId, date]
+    );
+    if (!gone.rows.length) return res.status(404).json({ message: 'Não há chamada salva neste dia.' });
+    res.json({ message: 'Chamada apagada.' });
+  } catch (err) {
+    console.error('DELETE /turmas/:id/chamada:', err);
+    res.status(500).json({ message: 'Erro ao apagar chamada.' });
+  }
+});
+
 // ── GET /api/turmas/:id/notas?bimester=&subject_id= ─────────
 router.get('/:id/notas', authorize('professor', 'admin', 'pedagogico', 'super_admin'), async (req: AuthRequest, res) => {
   try {
@@ -841,7 +942,7 @@ router.get('/:id/notas', authorize('professor', 'admin', 'pedagogico', 'super_ad
              g.subject_id, sub.name AS subject_name,
              g.bimester, g.score, g.recovery_score, g.final_score
       FROM grades g
-      JOIN users u ON u.id = g.student_id
+      JOIN users u ON u.id = g.student_id AND u.deleted_at IS NULL
       JOIN subjects sub ON sub.id = g.subject_id
       WHERE g.class_id = $1`;
     const params: unknown[] = [id];
@@ -911,10 +1012,11 @@ async function bimesterPoints(classId: string, subjectId: string, bimester: numb
 
 function validateItemFields(b: { name?: unknown; max_score?: unknown; max_coins?: unknown; item_type?: unknown; activity_id?: unknown }): string | null {
   if (!String(b.name ?? '').trim()) return 'Dê um nome à avaliação.';
+  if (String(b.name).trim().length > 200) return 'O nome da avaliação pode ter no máximo 200 caracteres.';
   const max = Number(b.max_score);
   if (!Number.isFinite(max) || max <= 0 || max > BIMESTER_MAX_POINTS) return `O valor da avaliação deve ser entre 0 e ${BIMESTER_MAX_POINTS} pontos.`;
   const coins = Number(b.max_coins ?? 0);
-  if (!Number.isFinite(coins) || coins < 0) return 'Moedas inválidas.';
+  if (!Number.isInteger(coins) || coins < 0 || coins > 9999) return 'Use um número inteiro de moedas (0 a 9999).';
   const type = b.item_type ?? 'sala';
   if (type !== 'sala' && type !== 'expedicao') return 'Tipo de avaliação inválido.';
   if (type === 'expedicao' && !b.activity_id) return 'Escolha a expedição desta avaliação.';
@@ -947,7 +1049,7 @@ router.get('/:id/grade-items', authorize('professor', 'admin', 'pedagogico', 'su
               sub.name AS subject_name, sub.color AS subject_color,
               a.title AS activity_title, a.max_score AS activity_max_score,
               (SELECT COUNT(*)::int FROM activity_results ar WHERE ar.activity_id = gi.activity_id
-                AND ar.status = 'completed') AS completed_count
+                AND ar.status IN ('completed', 'late')) AS completed_count
        FROM grade_items gi
        JOIN subjects sub ON sub.id = gi.subject_id
        LEFT JOIN activities a ON a.id = gi.activity_id
@@ -962,7 +1064,7 @@ router.get('/:id/grade-items', authorize('professor', 'admin', 'pedagogico', 'su
     const scores = await query(
       `SELECT gis.item_id, gis.student_id, u.name AS student_name, gis.score
        FROM grade_item_scores gis
-       JOIN users u ON u.id = gis.student_id
+       JOIN users u ON u.id = gis.student_id AND u.deleted_at IS NULL
        WHERE gis.item_id = ANY($1::uuid[])`,
       [itemIds]
     );
@@ -974,7 +1076,7 @@ router.get('/:id/grade-items', authorize('professor', 'admin', 'pedagogico', 'su
         `SELECT $1::uuid AS item_id, ar.student_id, u.name AS student_name,
                 ar.final_score AS score, ar.status AS activity_status, ar.finished_at
          FROM activity_results ar
-         JOIN users u ON u.id = ar.student_id
+         JOIN users u ON u.id = ar.student_id AND u.deleted_at IS NULL
          WHERE ar.activity_id = $2
          ORDER BY u.name`,
         [it.id, it.activity_id]
@@ -1004,7 +1106,7 @@ router.get('/:id/activities-for-grading', authorize('professor', 'admin', 'super
       `SELECT a.id, a.title, a.activity_type, a.bimester, a.max_score, a.published,
               sub.name AS subject_name, sub.color AS subject_color,
               COUNT(DISTINCT aq.id)::int AS question_count,
-              COUNT(DISTINCT ar.id) FILTER (WHERE ar.status = 'completed')::int AS completed_count
+              COUNT(DISTINCT ar.id) FILTER (WHERE ar.status IN ('completed', 'late'))::int AS completed_count
        FROM activities a
        JOIN subjects sub ON sub.id = a.subject_id
        LEFT JOIN activity_questions aq ON aq.activity_id = a.id
@@ -1292,6 +1394,121 @@ router.post('/:id/add-subjects', authorize('admin', 'super_admin'), async (req: 
   } catch (err) {
     console.error('POST /turmas/:id/add-subjects:', err);
     res.status(500).json({ message: 'Erro ao vincular disciplinas.' });
+  }
+});
+
+// ── Disciplinas e professores da turma (direção) ─────────────
+/** O que já foi lançado na disciplina desta turma (com lançamentos, ela não pode sair). */
+async function subjectUsage(classId: string): Promise<Map<string, string[]>> {
+  const r = await query(
+    `SELECT subject_id, tipo, COUNT(*)::int AS n FROM (
+       SELECT subject_id, 'nota(s)' AS tipo FROM grades WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'avaliação(ões)' FROM grade_items WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'chamada(s)' FROM attendance WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'registro(s) no diário' FROM pedagogical_diary WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'expedição(ões)' FROM activities WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'material(is)' FROM materials WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'trilha(s)' FROM learning_trails WHERE class_id = $1
+       UNION ALL SELECT subject_id, 'prova(s)' FROM school_exams WHERE class_id = $1
+     ) u GROUP BY subject_id, tipo ORDER BY tipo`,
+    [classId]
+  );
+  const map = new Map<string, string[]>();
+  for (const row of r.rows) map.set(row.subject_id, [...(map.get(row.subject_id) ?? []), `${row.n} ${row.tipo}`]);
+  return map;
+}
+
+// GET /api/turmas/:id/disciplinas — disciplinas (com professor), e o que dá para escolher
+router.get('/:id/disciplinas', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const classId = String(req.params.id);
+    const access = await classAccess(req, classId);
+    if (!access) return res.status(404).json({ message: 'Turma não encontrada.' });
+    const [subjects, teachers, available, usage] = await Promise.all([
+      query(
+        `SELECT DISTINCT ON (sub.name, sub.id) sub.id AS subject_id, sub.name, sub.icon, sub.color, sub.active,
+                u.id AS teacher_id, u.name AS teacher_name,
+                (SELECT COUNT(*)::int FROM schedule_slots ss WHERE ss.class_id = cs.class_id AND ss.subject_id = sub.id) AS slots
+         FROM class_subjects cs
+         JOIN subjects sub ON sub.id = cs.subject_id
+         LEFT JOIN users u ON u.id = cs.teacher_id AND u.deleted_at IS NULL
+         WHERE cs.class_id = $1
+         ORDER BY sub.name, sub.id, u.name NULLS LAST`,
+        [classId]
+      ),
+      query(
+        `SELECT id, name FROM users
+         WHERE school_id = $1 AND role = 'professor' AND active = true AND deleted_at IS NULL ORDER BY name`,
+        [access.schoolId]
+      ),
+      query(
+        `SELECT id, name, icon FROM subjects s
+         WHERE school_id = $1 AND active = true
+           AND NOT EXISTS (SELECT 1 FROM class_subjects cs WHERE cs.class_id = $2 AND cs.subject_id = s.id)
+         ORDER BY name`,
+        [access.schoolId, classId]
+      ),
+      subjectUsage(classId),
+    ]);
+    res.json({
+      subjects: subjects.rows.map((s) => ({ ...s, usage: usage.get(s.subject_id) ?? [] })),
+      teachers: teachers.rows,
+      available: available.rows,
+    });
+  } catch (err) {
+    console.error('GET /turmas/:id/disciplinas:', err);
+    res.status(500).json({ message: 'Erro ao buscar as disciplinas da turma.' });
+  }
+});
+
+// PUT /api/turmas/:id/disciplinas/:subjectId — define, troca ou tira (teacher_id: null) o professor
+router.put('/:id/disciplinas/:subjectId', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const classId = String(req.params.id), subjectId = String(req.params.subjectId);
+    const access = await classAccess(req, classId);
+    if (!access) return res.status(404).json({ message: 'Turma não encontrada.' });
+    const teacherId = req.body?.teacher_id;
+    if (teacherId !== null && !TURMA_UUID_RE.test(String(teacherId ?? ''))) {
+      return res.status(400).json({ message: 'Escolha o professor.' });
+    }
+    if (teacherId) {
+      const prof = await query(
+        `SELECT 1 FROM users WHERE id = $1 AND role = 'professor' AND school_id = $2 AND active = true AND deleted_at IS NULL`,
+        [teacherId, access.schoolId]
+      );
+      if (!prof.rows.length) return res.status(404).json({ message: 'Professor não encontrado nesta unidade.' });
+    }
+    const found = TURMA_UUID_RE.test(subjectId)
+      && await withTransaction((db) => setSubjectTeacher(db, classId, subjectId, teacherId));
+    if (!found) return res.status(404).json({ message: 'A turma não tem esta disciplina.' });
+    res.json({ message: teacherId ? 'Professor definido.' : 'Disciplina sem professor.' });
+  } catch (err) {
+    console.error('PUT /turmas/:id/disciplinas/:subjectId:', err);
+    res.status(500).json({ message: 'Erro ao definir o professor.' });
+  }
+});
+
+// DELETE /api/turmas/:id/disciplinas/:subjectId — tira a disciplina (só sem nada lançado)
+router.delete('/:id/disciplinas/:subjectId', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const classId = String(req.params.id), subjectId = String(req.params.subjectId);
+    if (!(await classAccess(req, classId))) return res.status(404).json({ message: 'Turma não encontrada.' });
+    const used = (await subjectUsage(classId)).get(subjectId);
+    if (used) return res.status(409).json({ message: `Não dá para tirar esta disciplina da turma: ela já tem ${used.join(', ')}.` });
+    const removed = TURMA_UUID_RE.test(subjectId) && await withTransaction(async (db) => {
+      const gone = await db.query(
+        `DELETE FROM class_subjects WHERE class_id = $1 AND subject_id = $2 RETURNING teacher_id`, [classId, subjectId]
+      );
+      if (!gone.rows.length) return false;
+      await db.query(`DELETE FROM schedule_slots WHERE class_id = $1 AND subject_id = $2`, [classId, subjectId]);
+      await unlinkIdleTeachers(db, classId, gone.rows.map((r) => r.teacher_id));
+      return true;
+    });
+    if (!removed) return res.status(404).json({ message: 'A turma não tem esta disciplina.' });
+    res.json({ message: 'Disciplina retirada da turma.' });
+  } catch (err) {
+    console.error('DELETE /turmas/:id/disciplinas/:subjectId:', err);
+    res.status(500).json({ message: 'Erro ao tirar a disciplina.' });
   }
 });
 

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { turmasApi, scheduleApi } from "../../../_lib/api";
 import { notify } from "@/app/_lib/notify";
 
@@ -116,46 +117,51 @@ export default function CronogramaPage() {
   const [editingCell, setEditingCell]   = useState<string | null>(null);
   const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savedCount, setSavedCount] = useState(0); // aulas gravadas no servidor
 
   // Data
-  const { data: turmas } = useQuery<Turma[]>(
+  const { data: turmas, refetch: retryTurmas, error: turmasError } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>, []
   );
-  const { data: classDetail, loading: loadingDetail } = useQuery<ClassDetail>(
+  const { data: classDetail, loading: loadingDetail, refetch: retryClassDetail, error: classDetailError } = useQuery<ClassDetail>(
     classId ? () => turmasApi.get(classId) as Promise<ClassDetail> : null,
     [classId]
   );
   // A resposta leva o id da turma, para não aplicar a grade de uma turma na outra ao trocar.
-  const { data: existingSlots } = useQuery<{ classId: string; slots: SlotRow[] }>(
+  const { data: existingSlots, loading: loadingSlots, refetch: retryExistingSlots, error: existingSlotsError } = useQuery<{ classId: string; slots: SlotRow[] }>(
     classId
       ? () => (scheduleApi.get(classId) as Promise<SlotRow[]>).then((slots) => ({ classId, slots }))
       : null,
     [classId]
   );
-  const { data: freqData, loading: loadingFreq } = useQuery<FreqData>(
+  const { data: freqData, loading: loadingFreq, refetch: retryFreqData, error: freqDataError } = useQuery<FreqData>(
     classId && tab === "frequencia"
       ? () => scheduleApi.frequencia(classId, bimester) as Promise<FreqData>
       : null,
     [classId, bimester, tab]
   );
 
-  // When class changes: reset configs and grid
-  useEffect(() => {
-    if (!classDetail) return;
-    const subs = classDetail.subjects ?? [];
-    setConfigs(subs.map(s => ({
-      subjectId: s.subject_id, teacherId: s.teacher_id,
-      subjectName: s.name, color: s.color, icon: s.icon,
-      weeklyCount: 0, availableDays: [],
-    })));
-    setGrid({});
-    setScheduleLoaded(false);
-  }, [classDetail]);
+  // When class changes: reset configs and grid (ajuste durante o render, sem efeito)
+  const [seenClassDetail, setSeenClassDetail] = useState(classDetail);
+  if (classDetail !== seenClassDetail) {
+    setSeenClassDetail(classDetail);
+    if (classDetail) {
+      const subs = classDetail.subjects ?? [];
+      setConfigs(subs.map(s => ({
+        subjectId: s.subject_id, teacherId: s.teacher_id,
+        subjectName: s.name, color: s.color, icon: s.icon,
+        weeklyCount: 0, availableDays: [],
+      })));
+      setGrid({});
+      setScheduleLoaded(false);
+    }
+  }
 
   // Load existing schedule when slots arrive (só se forem da turma selecionada)
-  useEffect(() => {
-    if (!existingSlots || scheduleLoaded) return;
-    if (existingSlots.classId !== classId || classDetail?.id !== classId) return;
+  if (
+    existingSlots && !scheduleLoaded && !loadingSlots && !loadingDetail &&
+    existingSlots.classId === classId && classDetail?.id === classId
+  ) {
     const g: Record<string, SlotCell> = {};
     for (const s of existingSlots.slots) {
       g[`${s.day_of_week}-${s.period}`] = {
@@ -174,8 +180,11 @@ export default function CronogramaPage() {
       const days = [...new Set(mine.map(s => s.day_of_week))].sort();
       return { ...c, weeklyCount: Math.min(6, mine.length), availableDays: days };
     }));
+    setSavedCount(existingSlots.slots.length);
     setScheduleLoaded(true);
-  }, [existingSlots, scheduleLoaded, classId, classDetail]);
+  }
+  // Até chegar tudo da turma escolhida, a grade na memória ainda é da turma anterior
+  const ready = scheduleLoaded && !loadingDetail && !loadingSlots && classDetail?.id === classId;
 
   function updateConfig(subjectId: string, field: "weeklyCount" | "availableDays", value: number | number[]) {
     setConfigs(prev => prev.map(c => c.subjectId === subjectId ? { ...c, [field]: value } : c));
@@ -209,15 +218,25 @@ export default function CronogramaPage() {
   }
 
   async function handleSave() {
-    if (!classId) return;
+    if (!ready) return;
+    const empty = Object.keys(grid).length === 0;
+    if (empty && !confirm("A grade está vazia. Salvar assim apaga o cronograma desta turma.\n\nContinuar?")) return;
     setSaving(true);
     try {
       const slots = Object.entries(grid).map(([key, cell]) => {
         const [day, period] = key.split("-").map(Number);
         return { subject_id: cell.subjectId, teacher_id: cell.teacherId, day_of_week: day, period };
       });
+      const clashes = empty ? [] : await scheduleApi.conflitos(classId, slots);
+      if (clashes.length) {
+        const lines = clashes.slice(0, 8).map(c =>
+          `• ${c.teacher_name}: ${DAYS.find(d => d.n === c.day_of_week)?.label}, ${c.period}ª aula, em ${c.class_name}`);
+        if (clashes.length > 8) lines.push(`… e mais ${clashes.length - 8}`);
+        if (!confirm(`Estes professores já têm aula em outra turma no mesmo horário:\n\n${lines.join("\n")}\n\nSalvar assim mesmo?`)) return;
+      }
       await scheduleApi.save(classId, classDetail?.academic_year_id ?? null, slots);
-      notify("Cronograma salvo com sucesso! ✅");
+      setSavedCount(slots.length);
+      notify(empty ? "Cronograma apagado." : "Cronograma salvo com sucesso! ✅");
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao salvar.");
     } finally {
@@ -239,6 +258,8 @@ export default function CronogramaPage() {
     return freqData.totals.filter(r => { if (seen.has(r.student_id)) return false; seen.add(r.student_id); return true; });
   }, [freqData]);
 
+  if (turmasError ?? classDetailError ?? existingSlotsError ?? freqDataError) return <LoadError error={turmasError ?? classDetailError ?? existingSlotsError ?? freqDataError} onRetry={() => { if (turmasError) retryTurmas(); if (classDetailError) retryClassDetail(); if (existingSlotsError) retryExistingSlots(); if (freqDataError) retryFreqData(); }} />;
+
   return (
     <div className="p-6 space-y-5">
       {/* Header */}
@@ -254,7 +275,7 @@ export default function CronogramaPage() {
       {/* Class selector */}
       <div className="flex items-center gap-3">
         <label className="text-xs font-semibold shrink-0" style={{ color: "rgba(255,255,255,0.5)" }}>Turma:</label>
-        <select value={classId} onChange={e => setClassId(e.target.value)}
+        <select value={classId} disabled={saving} onChange={e => setClassId(e.target.value)}
           className="flex-1 px-4 py-3 rounded-xl text-sm text-white outline-none max-w-sm"
           style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)" }}>
           <option value="" style={{ background: "#0a1638" }}>Selecione a turma…</option>
@@ -300,7 +321,7 @@ export default function CronogramaPage() {
             <div className="space-y-6">
 
               {/* Configuração de disciplinas */}
-              {loadingDetail ? (
+              {!ready ? (
                 <div className="text-center py-10">
                   <div className="w-6 h-6 border-2 border-t-transparent rounded-full animate-spin mx-auto"
                     style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
@@ -398,7 +419,7 @@ export default function CronogramaPage() {
               )}
 
               {/* Grade semanal */}
-              <div className="rounded-2xl overflow-hidden"
+              {ready && <div className="rounded-2xl overflow-hidden"
                 style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
                 <div className="px-5 py-4 flex items-center justify-between"
                   style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
@@ -493,13 +514,13 @@ export default function CronogramaPage() {
 
                 {/* Salvar */}
                 <div className="px-5 py-4 flex justify-end" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
-                  <button onClick={handleSave} disabled={saving || Object.keys(grid).length === 0}
+                  <button onClick={handleSave} disabled={saving || (Object.keys(grid).length === 0 && savedCount === 0)}
                     className="px-8 py-3 rounded-xl font-bold text-sm disabled:opacity-40"
                     style={{ background: "linear-gradient(135deg,#f0c040,#eab308)", color: "#0a1638" }}>
                     {saving ? "Salvando…" : "💾 Salvar Cronograma"}
                   </button>
                 </div>
-              </div>
+              </div>}
             </div>
           )}
 

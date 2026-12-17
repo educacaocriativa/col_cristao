@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { query } from '../config/database';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
+import { currentClassesSql, teachesRowSql } from '../utils/access';
+import { inDefaultYearSql } from '../utils/schoolYear';
+import { studentGradesSql, studentYears } from '../utils/studentYear';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -10,6 +13,17 @@ router.use(authenticate);
 function todayBR(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 }
+
+/**
+ * Turma de um ano letivo que ainda não começou (ex.: turmas do ano que vem já
+ * cadastradas em dezembro): não tem chamada a fazer hoje.
+ */
+const notFutureClass = (cls: string, today: string) =>
+  `NOT EXISTS (SELECT 1 FROM classes fc JOIN academic_years fy ON fy.id = fc.academic_year_id
+               WHERE fc.id = ${cls} AND fy.year > EXTRACT(YEAR FROM ${today}::date))`;
+
+/** Disciplina de turma (alias `cs`) sem ninguém dando aula: sem professor, ou com a conta dele desativada. */
+const NO_TEACHER = `(cs.teacher_id IS NULL OR EXISTS (SELECT 1 FROM users ut WHERE ut.id = cs.teacher_id AND ut.active IS NOT TRUE))`;
 
 // ── GET /api/painel/professor — resumo da tela inicial do professor ──
 router.get('/professor', authorize('professor'), async (req: AuthRequest, res) => {
@@ -29,7 +43,7 @@ router.get('/professor', authorize('professor'), async (req: AuthRequest, res) =
        FROM class_subjects cs
        JOIN classes c ON c.id = cs.class_id
        JOIN subjects s ON s.id = cs.subject_id
-       WHERE cs.teacher_id = $1 AND COALESCE(c.active, true) = true
+       WHERE cs.teacher_id = $1 AND COALESCE(c.active, true) = true AND ${notFutureClass('c.id', '$2')}
        GROUP BY c.id, c.full_name
        ORDER BY c.full_name`,
       [userId, today]
@@ -41,7 +55,7 @@ router.get('/professor', authorize('professor'), async (req: AuthRequest, res) =
        FROM pedagogical_diary pd
        JOIN classes c ON c.id = pd.class_id
        JOIN subjects s ON s.id = pd.subject_id
-       WHERE pd.teacher_id = $1
+       WHERE pd.teacher_id = $1 AND ${teachesRowSql('pd', '$1')}
        ORDER BY pd.date DESC, pd.created_at DESC
        LIMIT 5`,
       [userId]
@@ -57,7 +71,7 @@ router.get('/professor', authorize('professor'), async (req: AuthRequest, res) =
        LEFT JOIN classes c ON c.id = a.class_id
        JOIN subjects s ON s.id = a.subject_id
        LEFT JOIN activity_results ar ON ar.activity_id = a.id
-       WHERE a.creator_id = $1
+       WHERE (a.class_id IS NULL AND a.creator_id = $1) OR (c.active = true AND ${teachesRowSql('a', '$1')})
        GROUP BY a.id, c.full_name, s.name, s.color
        ORDER BY MAX(ar.finished_at) DESC NULLS LAST, a.created_at DESC
        LIMIT 5`,
@@ -109,6 +123,7 @@ router.get('/admin', authorize('admin', 'pedagogico', 'super_admin'), async (req
            SELECT DISTINCT cs.class_id, cs.subject_id
            FROM class_subjects cs
            WHERE cs.class_id IN (${ACTIVE_CLASSES})
+             AND ${notFutureClass('cs.class_id', '$2')}
              -- turma sem aluno não tem chamada a fazer
              AND EXISTS (SELECT 1 FROM class_students x WHERE x.class_id = cs.class_id AND x.active = true)
              AND (
@@ -128,7 +143,7 @@ router.get('/admin', authorize('admin', 'pedagogico', 'super_admin'), async (req
          FROM base
          JOIN classes c ON c.id = base.class_id
          JOIN subjects s ON s.id = base.subject_id
-         LEFT JOIN LATERAL (SELECT MIN(u.name) AS teacher_name FROM class_subjects cs2 JOIN users u ON u.id = cs2.teacher_id
+         LEFT JOIN LATERAL (SELECT MIN(u.name || CASE WHEN u.active THEN '' ELSE ' (desativado)' END) AS teacher_name FROM class_subjects cs2 JOIN users u ON u.id = cs2.teacher_id
                             WHERE cs2.class_id = base.class_id AND cs2.subject_id = base.subject_id) t ON true`,
         [schoolId, today]
       ),
@@ -141,7 +156,7 @@ router.get('/admin', authorize('admin', 'pedagogico', 'super_admin'), async (req
               AND NOT EXISTS (SELECT 1 FROM class_students cs JOIN classes c ON c.id = cs.class_id
                               WHERE cs.student_id = u.id AND cs.active = true AND c.active = true)) AS alunos_sem_turma,
            (SELECT COUNT(*)::int FROM class_subjects cs
-             WHERE cs.class_id IN (${ACTIVE_CLASSES}) AND cs.teacher_id IS NULL) AS disciplinas_sem_professor,
+             WHERE cs.class_id IN (${ACTIVE_CLASSES}) AND ${NO_TEACHER}) AS disciplinas_sem_professor,
            (SELECT COUNT(*)::int FROM classes c WHERE c.school_id = $1 AND c.active = true
               AND NOT EXISTS (SELECT 1 FROM class_subjects cs WHERE cs.class_id = c.id)) AS turmas_sem_disciplina,
            (SELECT COUNT(*)::int FROM users u WHERE u.school_id = $1 AND u.role = 'professor'
@@ -187,15 +202,17 @@ router.get('/admin', authorize('admin', 'pedagogico', 'super_admin'), async (req
         `WITH per AS (
            SELECT g.student_id, AVG(COALESCE(g.final_score, g.score)) AS m
            FROM grades g JOIN classes c ON c.id = g.class_id
-           WHERE c.school_id = $1 AND c.active = true AND COALESCE(g.final_score, g.score) IS NOT NULL
+           JOIN users su ON su.id = g.student_id AND su.deleted_at IS NULL
+           WHERE c.school_id = $1 AND c.active = true AND ${inDefaultYearSql('c')} AND COALESCE(g.final_score, g.score) IS NOT NULL
            GROUP BY g.student_id
          ),
          freq AS (
            SELECT ar.student_id,
                   COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric / NULLIF(COUNT(*), 0) * 100 AS p
            FROM attendance_records ar JOIN attendance a ON a.id = ar.attendance_id
+           JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
            JOIN classes c ON c.id = a.class_id
-           WHERE c.school_id = $1 AND c.active = true
+           WHERE c.school_id = $1 AND c.active = true AND ${inDefaultYearSql('c')}
            GROUP BY ar.student_id
          )
          SELECT (SELECT ROUND(AVG(m)::numeric, 1)::float FROM per) AS media,
@@ -249,7 +266,8 @@ router.get('/rede', authorize('super_admin'), async (_req: AuthRequest, res) => 
            SELECT ROUND(AVG(m)::numeric, 1)::float AS media, COUNT(*) FILTER (WHERE m < 70)::int AS abaixo_media
            FROM (SELECT g.student_id, AVG(COALESCE(g.final_score, g.score)) AS m
                  FROM grades g JOIN classes c ON c.id = g.class_id
-                 WHERE c.school_id = s.id AND c.active = true AND COALESCE(g.final_score, g.score) IS NOT NULL
+           JOIN users su ON su.id = g.student_id AND su.deleted_at IS NULL
+                 WHERE c.school_id = s.id AND c.active = true AND ${inDefaultYearSql('c')} AND COALESCE(g.final_score, g.score) IS NOT NULL
                  GROUP BY g.student_id) x
          ) d ON true
          LEFT JOIN LATERAL (
@@ -258,8 +276,9 @@ router.get('/rede', authorize('super_admin'), async (_req: AuthRequest, res) => 
            FROM (SELECT ar.student_id,
                         COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada')) AS pres, COUNT(*) AS tot
                  FROM attendance_records ar JOIN attendance a ON a.id = ar.attendance_id
+           JOIN users su ON su.id = ar.student_id AND su.deleted_at IS NULL
                  JOIN classes c ON c.id = a.class_id
-                 WHERE c.school_id = s.id AND c.active = true
+                 WHERE c.school_id = s.id AND c.active = true AND ${inDefaultYearSql('c')}
                  GROUP BY ar.student_id) y
          ) f ON true
          LEFT JOIN LATERAL (
@@ -270,7 +289,7 @@ router.get('/rede', authorize('super_admin'), async (_req: AuthRequest, res) => 
                   (SELECT COUNT(*)::int FROM classes c WHERE c.school_id = s.id AND c.active = true
                      AND NOT EXISTS (SELECT 1 FROM schedule_slots ss WHERE ss.class_id = c.id)) AS turmas_sem_cronograma,
                   (SELECT COUNT(*)::int FROM class_subjects cs JOIN classes c ON c.id = cs.class_id
-                    WHERE c.school_id = s.id AND c.active = true AND cs.teacher_id IS NULL) AS disciplinas_sem_professor
+                    WHERE c.school_id = s.id AND c.active = true AND ${NO_TEACHER}) AS disciplinas_sem_professor
          ) p ON true
          LEFT JOIN LATERAL (
            SELECT COUNT(*)::int AS chamadas_hoje,
@@ -279,6 +298,7 @@ router.get('/rede', authorize('super_admin'), async (_req: AuthRequest, res) => 
            FROM (SELECT DISTINCT cs.class_id, cs.subject_id FROM class_subjects cs
                  JOIN classes c ON c.id = cs.class_id AND c.school_id = s.id AND c.active = true
                  WHERE EXISTS (SELECT 1 FROM class_students x WHERE x.class_id = cs.class_id AND x.active = true)
+                   AND ${notFutureClass('cs.class_id', '$1')}
                    AND (EXISTS (SELECT 1 FROM schedule_slots ss WHERE ss.class_id = cs.class_id AND ss.subject_id = cs.subject_id
                                  AND ss.day_of_week = EXTRACT(ISODOW FROM $1::date)::int)
                     OR (NOT EXISTS (SELECT 1 FROM schedule_slots ss WHERE ss.class_id = cs.class_id)
@@ -310,7 +330,9 @@ router.get('/aluno', authorize('aluno'), async (req: AuthRequest, res) => {
   try {
     const userId = req.user!.id;
     const schoolId = req.user!.schoolId;
-    const MY_CLASSES = `SELECT class_id FROM class_students WHERE student_id = $1 AND active = true`;
+    const MY_CLASSES = currentClassesSql('$1');
+    // Média e frequência são de um ano letivo só: o mais recente com notas ou chamadas
+    const year = (await studentYears(userId))[0] ?? null;
 
     const [coins, subjects, pendentes, trilhas, media, frequencia, comunicados] = await Promise.all([
       query(`SELECT balance, total_earned FROM student_coins WHERE user_id = $1`, [userId]),
@@ -369,19 +391,23 @@ router.get('/aluno', authorize('aluno'), async (req: AuthRequest, res) => {
       query(
         `SELECT ROUND(AVG(m)::numeric, 1)::float AS media, COUNT(*)::int AS disciplinas
          FROM (SELECT AVG(COALESCE(final_score, score)) AS m
-               FROM grades WHERE student_id = $1 AND COALESCE(final_score, score) IS NOT NULL
+               FROM (${studentGradesSql('$1', '$2')}) g WHERE COALESCE(final_score, score) IS NOT NULL
                GROUP BY subject_id) x`,
-        [userId]
+        [userId, year]
       ),
 
       // Frequência geral (falta justificada conta como presença)
       query(
         `SELECT COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE status = 'falta')::int AS faltas,
-                ROUND(COUNT(*) FILTER (WHERE status IN ('presente','justificada'))::numeric
+                COUNT(*) FILTER (WHERE ar.status = 'falta')::int AS faltas,
+                ROUND(COUNT(*) FILTER (WHERE ar.status IN ('presente','justificada'))::numeric
                       / NULLIF(COUNT(*), 0) * 100, 1)::float AS percentual
-         FROM attendance_records WHERE student_id = $1`,
-        [userId]
+         FROM attendance_records ar
+         JOIN attendance a ON a.id = ar.attendance_id
+         JOIN classes c ON c.id = a.class_id
+         JOIN academic_years ay ON ay.id = c.academic_year_id
+         WHERE ar.student_id = $1 AND ay.year = $2::int`,
+        [userId, year]
       ),
 
       // Últimos comunicados vigentes (escola toda + turmas do aluno)

@@ -23,6 +23,12 @@ import subjectsRoutes from './routes/subjects';
 import scheduleRoutes from './routes/schedule';
 import booksRoutes from './routes/books';
 import provasRoutes from './routes/provas';
+import peiRoutes from './routes/pei';
+import materiaisAdaptadosRoutes from './routes/materiaisAdaptados';
+import construtorProvasRoutes from './routes/construtorProvas';
+import bancoQuestoesRoutes from './routes/bancoQuestoes';
+import { errorHandler, jsonBody } from './middleware/body';
+import { rejectInvalidIds } from './middleware/validIds';
 
 dotenv.config();
 
@@ -49,7 +55,7 @@ app.use(cors({
   credentials: true,
 }));
 
-app.use(express.json());
+app.use(jsonBody);
 app.use(express.urlencoded({ extended: true }));
 
 // Routes
@@ -74,13 +80,30 @@ app.use('/api/subjects', subjectsRoutes);
 app.use('/api/schedule', scheduleRoutes);
 app.use('/api/books', booksRoutes);
 app.use('/api/provas', provasRoutes);
+app.use('/api/pei', peiRoutes);
+app.use('/api/materiais-adaptados', materiaisAdaptadosRoutes);
+app.use('/api/construtor-provas', construtorProvasRoutes);
+app.use('/api/banco-questoes', bancoQuestoesRoutes);
+
+// Id malformado na URL vira 404 em todas as rotas (em vez de erro 500).
+for (const router of [
+  turmasRoutes, alunosRoutes, atividadesRoutes, materiaisRoutes, painelRoutes,
+  comunicadosRoutes, socialRoutes, diarioRoutes, calendarRoutes, relatoriosRoutes,
+  usuariosRoutes, trilhasRoutes, coinsRoutes, lojaRoutes, schoolsRoutes, bnccRoutes,
+  subjectsRoutes, scheduleRoutes, booksRoutes, provasRoutes, peiRoutes, materiaisAdaptadosRoutes, construtorProvasRoutes, bancoQuestoesRoutes,
+]) rejectInvalidIds(router, { allowMe: router === alunosRoutes });
 
 app.get('/api/health', (_, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-app.listen(PORT, () => {
+app.use(errorHandler);
+
+const server = app.listen(PORT, () => {
   console.log(`🚀 Servidor Colégio Cristão iniciado na porta ${PORT}`);
 });
+// O padrão do Node corta a requisição aos 5 minutos: um livro de 400 MB numa
+// internet lenta demora mais que isso para ser enviado.
+server.requestTimeout = 60 * 60 * 1000;
 
 export default app;

@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
+import { useHydrated } from "../../../_lib/useStoredUser";
 import { turmasApi, scheduleApi } from "../../../_lib/api";
 import { turmaAreaBase } from "../../_lib/dashboardUtils";
 
@@ -41,7 +43,8 @@ function getWeekDates(): Date[] {
 }
 
 function fmtDate(d: Date) {
-  return d.toISOString().split("T")[0];
+  // Data do calendário local: toISOString() usa UTC e, à noite, viraria o dia seguinte
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 export default function TurmasPage() {
@@ -51,20 +54,21 @@ export default function TurmasPage() {
   const isTeacher = base === "/dashboard/piloto";
   const [tab, setTab] = useState<"semana" | "turmas">(isTeacher ? "semana" : "turmas");
 
-  // Read ?tab= from URL on mount
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const sp = new URLSearchParams(window.location.search);
-    const t = sp.get("tab");
+  // Read ?tab= from URL once, já no navegador (durante o render, sem efeito)
+  const hydrated = useHydrated();
+  const [urlRead, setUrlRead] = useState(false);
+  if (hydrated && !urlRead) {
+    setUrlRead(true);
+    const t = new URLSearchParams(window.location.search).get("tab");
     if (t === "turmas" || (t === "semana" && isTeacher)) setTab(t);
-  }, []);
+  }
   const [search, setSearch] = useState("");
 
-  const { data, loading } = useQuery<Turma[]>(
+  const { data, loading, refetch: retryData, error: dataError } = useQuery<Turma[]>(
     () => turmasApi.list() as Promise<Turma[]>
   );
 
-  const { data: weekSlots, loading: weekLoading } = useQuery<WeekSlot[]>(
+  const { data: weekSlots, loading: weekLoading, refetch: retryWeekSlots, error: weekSlotsError } = useQuery<WeekSlot[]>(
     () => (isTeacher ? scheduleApi.week() : Promise.resolve([])) as Promise<WeekSlot[]>,
     []
   );
@@ -106,6 +110,8 @@ export default function TurmasPage() {
       `${base}/turmas/${slot.class_id}/chamada?date=${date}&subject_id=${slot.subject_id}`
     );
   }
+
+  if (dataError ?? weekSlotsError) return <LoadError error={dataError ?? weekSlotsError} onRetry={() => { if (dataError) retryData(); if (weekSlotsError) retryWeekSlots(); }} />;
 
   return (
     <div className="p-6 space-y-5">

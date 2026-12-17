@@ -1,3 +1,5 @@
+import { clearAllDrafts } from "./pei";
+
 export type UserRole =
   | "super_admin"
   | "admin"
@@ -69,10 +71,29 @@ export function isDemoSession(): boolean {
   return isDemoUser(getStoredUser());
 }
 
+// Por que a sessão caiu. Vai também na URL do login, mas se outra tela abrir no mesmo
+// instante a pessoa chega ao login sem ela. Fica só nesta aba, até o próximo login.
+const END_REASON_KEY = "cc_session_end_reason";
+
+export function rememberEndReason(reason: string): void {
+  try { sessionStorage.setItem(END_REASON_KEY, reason); } catch { /* sem armazenamento */ }
+}
+
+export function getEndReason(): string {
+  try { return sessionStorage.getItem(END_REASON_KEY) ?? ""; } catch { return ""; }
+}
+
 export function saveSession(token: string, user: AuthUser): void {
   if (typeof window === "undefined") return;
+  try { sessionStorage.removeItem(END_REASON_KEY); } catch { /* sem armazenamento */ }
   localStorage.setItem(TOKEN_KEY, token);
   localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
+/** Troca só o token (a pessoa trocou a própria senha e continua logada). */
+export function replaceToken(token: string): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(TOKEN_KEY, token);
 }
 
 export function getToken(): string | null {
@@ -103,6 +124,7 @@ export function clearSession(): void {
   if (typeof window === "undefined") return;
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+  clearAllDrafts(); // rascunhos do PEI (dado de saúde) não ficam para o próximo
 }
 
 // ── Impersonation ─────────────────────────────────────────────

@@ -13,11 +13,9 @@ interface Props {
 export default function MatchPairs({ pairs, answer, onAnswer, revealed }: Props) {
   const [selectedLeft, setSelectedLeft] = useState<string | null>(null);
 
-  const rightItems = [...pairs].sort(() => Math.random() - 0.5);
   // keep the shuffle stable after first render
   const [shuffledRight] = useState(() => [...pairs].sort(() => Math.random() - 0.5));
 
-  const connectedRight = new Set(Object.values(answer));
 
   function handleLeftClick(id: string) {
     if (revealed) return;

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { lojaApi, coinsApi } from "../../../_lib/api";
 import { useQuery } from "../../../_lib/useQuery";
+import LoadError from "../../_components/LoadError";
 import { notify } from "@/app/_lib/notify";
 
 interface Product {
@@ -35,12 +36,12 @@ export default function LojaPage() {
     []
   );
 
-  const { data: coins, refetch: refetchCoins } = useQuery<CoinsData>(
+  const { data: coins, error: coinsError, refetch: refetchCoins } = useQuery<CoinsData>(
     () => coinsApi.getBalance() as Promise<CoinsData>,
     []
   );
 
-  const { data: purchases, loading: purchasesLoading, refetch: refetchPurchases } = useQuery<Purchase[]>(
+  const { data: purchases, loading: purchasesLoading, error: purchasesError, refetch: retryPurchases } = useQuery<Purchase[]>(
     tab === "historico" ? () => lojaApi.getCompras() as Promise<Purchase[]> : null,
     [tab]
   );
@@ -55,7 +56,7 @@ export default function LojaPage() {
     if (!confirm(`Confirmar compra de "${product.name}" por ${product.coin_price} Estelares?`)) return;
     setBuying(product.id);
     try {
-      await lojaApi.comprar(product.id);
+      await lojaApi.comprar(product.id, product.coin_price);
       setSuccess(product.name);
       refetchCoins();
       refetchProducts();
@@ -101,12 +102,14 @@ export default function LojaPage() {
           <span className="text-3xl">🌟</span>
           <div>
             <p className="text-2xl font-bold" style={{ color: "#f0c040", fontFamily: "'Space Grotesk',sans-serif" }}>
-              {balance}
+              {coins ? balance : "—"}
             </p>
             <p className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>Estelares disponíveis</p>
           </div>
         </div>
       </div>
+
+      {coinsError && !coins && <LoadError compact what="seu saldo" error={coinsError} onRetry={refetchCoins} />}
 
       {/* Tabs */}
       <div className="flex gap-2">
@@ -132,8 +135,8 @@ export default function LojaPage() {
                 style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
             </div>
           )}
-          {error && <p className="text-center text-sm" style={{ color: "#f87171" }}>{error}</p>}
-          {!loading && (!products || products.length === 0) && (
+          {!loading && error && <LoadError compact error={error} onRetry={refetchProducts} />}
+          {!loading && !error && (!products || products.length === 0) && (
             <div className="flex flex-col items-center gap-4 py-20 text-center">
               <span className="text-6xl">🏪</span>
               <p className="text-lg font-bold text-white">Loja vazia por enquanto</p>
@@ -202,6 +205,7 @@ export default function LojaPage() {
                         }}>
                         {isLoading ? "Comprando…"
                           : outOfStock ? "Esgotado"
+                          : !coins ? "Saldo indisponível"
                           : !canAfford ? `Faltam ${p.coin_price - balance} 🌟`
                           : "Resgatar →"}
                       </button>
@@ -223,14 +227,15 @@ export default function LojaPage() {
                 style={{ borderColor: "#f0c040", borderTopColor: "transparent" }} />
             </div>
           )}
-          {!purchasesLoading && (!purchases || purchases.length === 0) && (
+          {!purchasesLoading && purchasesError && <LoadError compact what="suas compras" error={purchasesError} onRetry={retryPurchases} />}
+          {!purchasesLoading && !purchasesError && (!purchases || purchases.length === 0) && (
             <div className="flex flex-col items-center gap-4 py-16 text-center">
               <span className="text-5xl">📦</span>
               <p className="text-base font-bold text-white">Nenhuma compra ainda</p>
               <p className="text-sm" style={{ color: "rgba(255,255,255,0.4)" }}>Acumule Estelares e troque na loja!</p>
             </div>
           )}
-          {!purchasesLoading && purchases && purchases.length > 0 && (
+          {!purchasesLoading && !purchasesError && purchases && purchases.length > 0 && (
             <div className="space-y-3">
               {purchases.map((pur) => (
                 <div key={pur.id} className="flex items-center gap-4 px-4 py-4 rounded-2xl"

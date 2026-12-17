@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import StarField from "../_components/StarField";
+import { useStoredUser } from "../_lib/useStoredUser";
 import { authApi } from "../_lib/api";
 import {
-  clearSession, getStoredUser, isDemoUser, isImpersonating, updateStoredUser,
-  ROLE_DASHBOARD, type AuthUser, type UserRole,
+  clearSession, isDemoUser, isImpersonating, updateStoredUser,
+  ROLE_DASHBOARD, type UserRole,
 } from "../_lib/auth";
 
 /** Mesma regra do backend (utils/passwords.ts). */
@@ -20,8 +21,7 @@ const inputStyle = { background: "rgba(255,255,255,0.07)", border: "1px solid rg
 
 export default function TrocarSenhaPage() {
   const router = useRouter();
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [ready, setReady] = useState(false);
+  const { user, hydrated: ready } = useStoredUser();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -31,11 +31,8 @@ export default function TrocarSenhaPage() {
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    const u = getStoredUser();
-    if (!u) { router.replace("/login"); return; }
-    setUser(u);
-    setReady(true);
-  }, [router]);
+    if (ready && !user) router.replace("/login");
+  }, [ready, user, router]);
 
   if (!ready || !user) return null;
 
