@@ -41,6 +41,8 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   const [saved, setSaved]             = useState(false);
   const [filterStatus, setFilterStatus]   = useState<AttendanceStatus | "all">("all");
   const [showDiaryPrompt, setShowDiaryPrompt] = useState(false);
+  const [deleting, setDeleting]       = useState(false);
+  const [savedKey, setSavedKey]       = useState(""); // data|disciplina salva nesta visita
 
   // Load turma (for subjects list and name)
   const { data: turma, refetch: retryTurma, error: turmaError } = useQuery<TurmaBase>(
@@ -81,6 +83,10 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   }
 
   const students = useMemo(() => chamada?.records ?? [], [chamada]);
+  // Enquanto a lista do dia/disciplina escolhidos não chega, o que está na memória é da anterior
+  const ready = !!subjectId && !!chamada && !chamadaLoading;
+  const key = `${date}|${subjectId}`;
+  const hasSaved = ready && (!!chamada?.attendanceId || savedKey === key);
 
   const counts = useMemo(() => ({
     presente:    Object.values(records).filter((v) => v === "presente").length,
@@ -107,7 +113,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
   }
 
   async function handleSave() {
-    if (!subjectId) return;
+    if (!ready) return;
     setSaving(true);
     try {
       const payload = {
@@ -121,12 +127,31 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
       };
       await turmasApi.saveChamada(turmaId, payload);
       setSaved(true);
+      setSavedKey(key);
       setShowDiaryPrompt(true);
       setTimeout(() => setSaved(false), 4000);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao salvar chamada.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    const dia = date.split("-").reverse().join("/");
+    const nome = turma?.subjects.find((s) => s.subject_id === subjectId)?.name ?? "";
+    if (!confirm(`Apagar a chamada de ${nome} do dia ${dia}?\n\nAs presenças e faltas deste dia deixam de contar na frequência. Não dá para desfazer.`)) return;
+    setDeleting(true);
+    try {
+      await turmasApi.deleteChamada(turmaId, { date, subject_id: subjectId });
+      setSavedKey("");
+      setShowDiaryPrompt(false);
+      notify("Chamada apagada.");
+      retryChamada();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao apagar chamada.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -160,6 +185,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
             type="date"
             value={date}
             max={today}
+            disabled={saving || deleting}
             onChange={(e) => {
               if (e.target.value > today) { notify("Não é possível lançar chamada em data futura."); return; }
               setDate(e.target.value); setSaved(false);
@@ -175,6 +201,7 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
         <div className="flex gap-2 overflow-x-auto pb-1">
           {turma.subjects.map((sub) => (
             <button key={sub.subject_id}
+              disabled={saving || deleting}
               onClick={() => { setSubjectId(sub.subject_id); setSaved(false); }}
               className="px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all duration-150 shrink-0"
               style={{
@@ -312,8 +339,15 @@ export default function ChamadaPage({ params }: { params: Promise<{ turmaId: str
       )}
 
       {/* Save */}
-      <div className="sticky bottom-4 flex justify-end pt-2">
-        <button onClick={handleSave} disabled={saving || !subjectId}
+      <div className="sticky bottom-4 flex flex-wrap justify-end gap-3 pt-2">
+        {hasSaved && (
+          <button onClick={handleDelete} disabled={saving || deleting}
+            className="px-5 py-3.5 rounded-2xl font-bold text-sm disabled:opacity-50"
+            style={{ background: "#2a1526", color: "#f87171", border: "1px solid rgba(248,113,113,0.35)" }}>
+            {deleting ? "Apagando…" : "🗑 Apagar chamada"}
+          </button>
+        )}
+        <button onClick={handleSave} disabled={saving || deleting || !ready}
           className="px-8 py-3.5 rounded-2xl font-bold text-sm transition-all duration-200 disabled:opacity-50"
           style={{
             background: saved

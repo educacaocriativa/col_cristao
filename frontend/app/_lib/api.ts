@@ -200,6 +200,8 @@ export const turmasApi = {
     api.get(`/api/turmas/${id}/chamada/historico${toQuery(params)}`),
   saveChamada: (id: string, body: unknown) =>
     api.post(`/api/turmas/${id}/chamada`, body),
+  deleteChamada: (id: string, params: { date: string; subject_id: string }) =>
+    api.delete(`/api/turmas/${id}/chamada${toQuery(params)}`),
   getNotas: (id: string, params?: Record<string, string>) =>
     api.get(`/api/turmas/${id}/notas${toQuery(params)}`),
 };
@@ -439,6 +441,9 @@ export const lojaApi = {
 export const scheduleApi = {
   get: (classId: string) =>
     api.get(`/api/schedule?class_id=${classId}`),
+  /** Aulas em que o professor já está em outra turma no mesmo horário (não grava nada). */
+  conflitos: (classId: string, slots: unknown[]) =>
+    api.post('/api/schedule/conflitos', { class_id: classId, slots }) as Promise<{ teacher_name: string; class_name: string; day_of_week: number; period: number }[]>,
   save: (classId: string, academicYearId: string | null, slots: unknown[]) =>
     api.post('/api/schedule', { class_id: classId, academic_year_id: academicYearId, slots }),
   frequencia: (classId: string, bimester: number) =>

@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { turmasApi, gradeItemsApi } from "../../../../../_lib/api";
 import { useQuery } from "../../../../../_lib/useQuery";
@@ -53,6 +53,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
   const [savingItem, setSavingItem]         = useState(false);
   const [scoreEdits, setScoreEdits]         = useState<Record<string, Record<string, string>>>({});
   const [savingScores, setSavingScores]     = useState<string | null>(null);
+  const [touched, setTouched]               = useState<string[]>([]); // avaliações com nota digitada e não salva
   const [expandedItem, setExpandedItem]     = useState<string | null>(null);
 
   const { data: turma, refetch: retryTurma, error: turmaError } = useQuery<TurmaBase>(
@@ -84,7 +85,14 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
   const [seenGradeData, setSeenGradeData] = useState(gradeData);
   if (seenGradeData !== gradeData) {
     setSeenGradeData(gradeData);
-    if (gradeData) setScoreEdits(scoreEditsFrom(gradeData));
+    if (gradeData) {
+      // Salvar uma avaliação recarrega tudo: o que foi digitado nas outras continua
+      const fresh = scoreEditsFrom(gradeData);
+      const keep = touched.filter((id) => fresh[id]);
+      keep.forEach((id) => { fresh[id] = scoreEdits[id] ?? fresh[id]; });
+      setScoreEdits(fresh);
+      if (keep.length !== touched.length) setTouched(keep);
+    }
   }
   function scoreEditsFrom(gradeData: NonNullable<typeof seenGradeData>) {
     const edits: Record<string, Record<string, string>> = {};
@@ -97,6 +105,22 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
           .forEach((s) => { edits[item.id][s.student_id] = s.score !== null ? String(s.score) : ""; });
       });
     return edits;
+  }
+
+  // Fechar ou recarregar a página com notas não salvas: o navegador avisa
+  const dirty = touched.length > 0;
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  /** Sair desta lista descarta as notas não salvas: pergunta antes. */
+  function leaveList(go: () => void) {
+    if (dirty && !confirm("Há notas digitadas que ainda não foram salvas.\n\nSair sem salvar?")) return;
+    setTouched([]);
+    go();
   }
 
   const students = turma?.students ?? [];
@@ -175,6 +199,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
           : null,
       }));
       await gradeItemsApi.saveScores(turmaId, itemId, scores);
+      setTouched((prev) => prev.filter((id) => id !== itemId));
       refetch();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao salvar notas.");
@@ -209,7 +234,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
     <div className="p-6 space-y-5">
       {/* Header */}
       <div>
-        <button onClick={() => router.back()} className="text-xs mb-3 flex items-center gap-1"
+        <button onClick={() => leaveList(() => router.back())} className="text-xs mb-3 flex items-center gap-1"
           style={{ color: "rgba(255,255,255,0.4)" }}>
           ← {turma?.full_name ?? "Turma"}
         </button>
@@ -239,7 +264,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
         <div className="flex gap-2 overflow-x-auto pb-1">
           {turma.subjects.map((sub) => (
             <button key={sub.subject_id}
-              onClick={() => setSubjectId(sub.subject_id)}
+              onClick={() => { if (sub.subject_id !== subjectId) leaveList(() => setSubjectId(sub.subject_id)); }}
               className="px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0"
               style={{
                 background: subjectId === sub.subject_id ? `${sub.color}25` : "rgba(255,255,255,0.05)",
@@ -255,7 +280,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
       {/* Bimester tabs */}
       <div className="flex gap-2 overflow-x-auto pb-1">
         {BIMESTERS.map((b) => (
-          <button key={b} onClick={() => setActiveBimester(b)}
+          <button key={b} onClick={() => { if (b !== activeBimester) leaveList(() => setActiveBimester(b)); }}
             className="px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0"
             style={{
               background: activeBimester === b ? "rgba(240,192,64,0.2)" : "rgba(255,255,255,0.05)",
@@ -363,6 +388,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                   className="px-3 py-1.5 rounded-xl text-xs font-semibold"
                   style={{ background: `${itemColor}15`, color: itemColor }}>
                   {isOpen ? "Fechar" : "Ver Notas"}
+                  {touched.includes(item.id) && <span style={{ color: "#fbbf24" }}> · não salvas</span>}
                 </button>
               </div>
             </div>
@@ -456,8 +482,10 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                           <input
                             type="number" min="0" max={item.max_score} placeholder="—"
                             value={val}
+                            disabled={savingScores !== null}
                             onChange={(e) => {
                               const raw = e.target.value;
+                              setTouched((prev) => prev.includes(item.id) ? prev : [...prev, item.id]);
                               const clamped = raw === "" ? "" : String(Math.min(item.max_score, Math.max(0, Number(raw))));
                               setScoreEdits((prev) => ({
                                 ...prev,
@@ -475,7 +503,7 @@ export default function NotasPage({ params }: { params: Promise<{ turmaId: strin
                       );
                     })}
                     <button onClick={() => handleSaveScores(item.id)}
-                      disabled={savingScores === item.id}
+                      disabled={savingScores !== null}
                       className="w-full mt-3 py-2.5 rounded-xl font-bold text-sm disabled:opacity-50"
                       style={{ background: `linear-gradient(135deg,${itemColor},${itemColor}cc)`, color: "#fff" }}>
                       {savingScores === item.id ? "Salvando…" : "💾 Salvar Notas"}

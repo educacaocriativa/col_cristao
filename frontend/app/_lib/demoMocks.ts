@@ -541,7 +541,7 @@ export function getDemoMockFor(path: string): any {
 
   // Schedule
   if (pathOnly === "/api/schedule/week") return DEMO_WEEK_SLOTS;
-  if (pathOnly === "/api/schedule") return { slots: [], academic_year_id: null };
+  if (pathOnly === "/api/schedule") return [];
   if (pathOnly === "/api/schedule/frequencia") return [];
 
   // Relatórios

@@ -846,6 +846,8 @@ router.post('/:id/chamada', authorize('professor', 'admin', 'super_admin'), asyn
 
     // Tudo numa transação: ou a chamada inteira é salva, ou nada muda
     const attendanceId = await withTransaction(async (client) => {
+      // Uma gravação por vez desta chamada: dois envios juntos não criam duas
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`chamada|${id}|${subject_id}|${date}`]);
       const existing = await client.query(
         `SELECT id FROM attendance WHERE class_id = $1 AND subject_id = $2 AND date = $3`,
         [id, subject_id, date]
@@ -877,6 +879,28 @@ router.post('/:id/chamada', authorize('professor', 'admin', 'super_admin'), asyn
   } catch (err) {
     console.error('POST /turmas/:id/chamada:', err);
     res.status(500).json({ message: 'Erro ao salvar chamada.' });
+  }
+});
+
+// ── DELETE /api/turmas/:id/chamada?date=&subject_id= ─────────
+// Chamada lançada por engano (dia errado, feriado): apaga com todas as marcações.
+router.delete('/:id/chamada', authorize('professor', 'admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const date = String(req.query.date ?? ''), subjectId = String(req.query.subject_id ?? '');
+    if (!(await classAccess(req, id))) return res.status(404).json({ message: 'Turma não encontrada.' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return res.status(400).json({ message: 'Data inválida.' });
+    const problem = TURMA_UUID_RE.test(subjectId) ? await gradeSubjectAllowed(req, id, subjectId) : 'Esta disciplina não é desta turma.';
+    if (problem) return res.status(problem.startsWith('Você') ? 403 : 400).json({ message: problem });
+    const gone = await query(
+      `DELETE FROM attendance WHERE class_id = $1 AND subject_id = $2 AND date = $3 RETURNING id`,
+      [id, subjectId, date]
+    );
+    if (!gone.rows.length) return res.status(404).json({ message: 'Não há chamada salva neste dia.' });
+    res.json({ message: 'Chamada apagada.' });
+  } catch (err) {
+    console.error('DELETE /turmas/:id/chamada:', err);
+    res.status(500).json({ message: 'Erro ao apagar chamada.' });
   }
 });
 

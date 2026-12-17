@@ -185,44 +185,76 @@ router.get('/', async (req: AuthRequest, res) => {
   }
 });
 
+interface Slot { subject_id: string; teacher_id: string | null; day: number; period: number }
+
+/** Valida as aulas enviadas e define o professor de cada uma. */
+async function parseSlots(classId: string, rawSlots: unknown): Promise<Slot[]> {
+  if (!Array.isArray(rawSlots)) throw new HttpError(400, 'Envie a lista de aulas.');
+  if (rawSlots.length > MAX_DAY * MAX_PERIOD) throw new HttpError(400, 'Aulas demais para uma semana.');
+
+  // Disciplinas da turma e seus professores
+  const cs = await query(
+    `SELECT subject_id, teacher_id FROM class_subjects WHERE class_id = $1`,
+    [classId]
+  );
+  const teachersBySubject = new Map<string, (string | null)[]>();
+  for (const row of cs.rows) {
+    const list = teachersBySubject.get(row.subject_id) ?? [];
+    list.push(row.teacher_id);
+    teachersBySubject.set(row.subject_id, list);
+  }
+
+  const seen = new Set<string>();
+  const slots: Slot[] = [];
+  for (const s of rawSlots as Record<string, unknown>[]) {
+    const day = Number(s?.day_of_week);
+    const period = Number(s?.period);
+    const subjectId = String(s?.subject_id ?? '');
+    if (!Number.isInteger(day) || day < 1 || day > MAX_DAY) throw new HttpError(400, 'Dia da semana inválido.');
+    if (!Number.isInteger(period) || period < 1 || period > MAX_PERIOD) throw new HttpError(400, 'Horário inválido.');
+    const teachers = teachersBySubject.get(subjectId);
+    if (!teachers) throw new HttpError(400, 'Há aula de uma disciplina que não pertence a esta turma.');
+    const key = `${day}-${period}`;
+    if (seen.has(key)) throw new HttpError(400, 'Há duas aulas no mesmo horário.');
+    seen.add(key);
+    // Professor: o informado, se lecionar a disciplina na turma; senão, o cadastrado na turma.
+    const wanted = typeof s?.teacher_id === 'string' ? s.teacher_id : null;
+    const teacherId = wanted && teachers.includes(wanted) ? wanted : (teachers.find((t) => t) ?? null);
+    slots.push({ subject_id: subjectId, teacher_id: teacherId, day, period });
+  }
+  return slots;
+}
+
+// ── POST /api/schedule/conflitos — professor com aula em outra turma no mesmo horário ──
+// Não grava nada: a tela mostra o aviso e a direção decide. Só compara turmas ativas
+// do mesmo ano letivo e turno (a 1ª aula da manhã não bate com a 1ª da tarde).
+router.post('/conflitos', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
+  try {
+    const classId = await requireClass(req, req.body?.class_id);
+    const slots = (await parseSlots(classId, req.body?.slots)).filter((s) => s.teacher_id);
+    const r = await query(
+      `SELECT u.name AS teacher_name, o.full_name AS class_name, ss.day_of_week, ss.period
+       FROM unnest($2::uuid[], $3::int[], $4::int[]) AS n(teacher_id, day, period)
+       JOIN schedule_slots ss ON ss.teacher_id = n.teacher_id AND ss.day_of_week = n.day
+            AND ss.period = n.period AND ss.class_id <> $1
+       JOIN classes o ON o.id = ss.class_id AND o.active = true
+       JOIN classes c ON c.id = $1 AND c.shift = o.shift
+            AND c.academic_year_id IS NOT DISTINCT FROM o.academic_year_id
+       JOIN users u ON u.id = ss.teacher_id
+       ORDER BY ss.day_of_week, ss.period, u.name, o.full_name`,
+      [classId, slots.map((s) => s.teacher_id), slots.map((s) => s.day), slots.map((s) => s.period)]
+    );
+    res.json(r.rows);
+  } catch (err) {
+    sendError(res, err, 'Erro ao conferir os horários.', 'POST /schedule/conflitos:');
+  }
+});
+
 // ── POST /api/schedule — substitui a grade da turma ───────────
 router.post('/', authorize('admin', 'super_admin'), async (req: AuthRequest, res) => {
   try {
     const classId = await requireClass(req, req.body?.class_id);
-    const rawSlots = req.body?.slots;
-    if (!Array.isArray(rawSlots)) throw new HttpError(400, 'Envie a lista de aulas.');
-    if (rawSlots.length > MAX_DAY * MAX_PERIOD) throw new HttpError(400, 'Aulas demais para uma semana.');
-
-    // Disciplinas da turma e seus professores
-    const cs = await query(
-      `SELECT subject_id, teacher_id FROM class_subjects WHERE class_id = $1`,
-      [classId]
-    );
-    const teachersBySubject = new Map<string, (string | null)[]>();
-    for (const row of cs.rows) {
-      const list = teachersBySubject.get(row.subject_id) ?? [];
-      list.push(row.teacher_id);
-      teachersBySubject.set(row.subject_id, list);
-    }
-
-    const seen = new Set<string>();
-    const slots: { subject_id: string; teacher_id: string | null; day: number; period: number }[] = [];
-    for (const s of rawSlots as Record<string, unknown>[]) {
-      const day = Number(s?.day_of_week);
-      const period = Number(s?.period);
-      const subjectId = String(s?.subject_id ?? '');
-      if (!Number.isInteger(day) || day < 1 || day > MAX_DAY) throw new HttpError(400, 'Dia da semana inválido.');
-      if (!Number.isInteger(period) || period < 1 || period > MAX_PERIOD) throw new HttpError(400, 'Horário inválido.');
-      const teachers = teachersBySubject.get(subjectId);
-      if (!teachers) throw new HttpError(400, 'Há aula de uma disciplina que não pertence a esta turma.');
-      const key = `${day}-${period}`;
-      if (seen.has(key)) throw new HttpError(400, 'Há duas aulas no mesmo horário.');
-      seen.add(key);
-      // Professor: o informado, se lecionar a disciplina na turma; senão, o cadastrado na turma.
-      const wanted = typeof s?.teacher_id === 'string' ? s.teacher_id : null;
-      const teacherId = wanted && teachers.includes(wanted) ? wanted : (teachers.find((t) => t) ?? null);
-      slots.push({ subject_id: subjectId, teacher_id: teacherId, day, period });
-    }
+    const slots = await parseSlots(classId, req.body?.slots);
 
     const ay = await query(`SELECT academic_year_id FROM classes WHERE id = $1`, [classId]);
     const academicYearId = ay.rows[0]?.academic_year_id ?? null;
