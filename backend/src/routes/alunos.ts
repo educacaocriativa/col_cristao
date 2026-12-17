@@ -169,10 +169,14 @@ router.get('/', authorize('admin', 'pedagogico', 'super_admin'), async (req: Aut
               to_char(sp.birth_date, 'YYYY-MM-DD') AS birth_date,
               sp.mother_name, sp.mother_email, sp.mother_whatsapp,
               sp.father_name, sp.father_email, sp.father_whatsapp,
-              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL
+              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL AND pu.school_id = u.school_id
                      AND LOWER(pu.email) = LOWER(TRIM(sp.mother_email))) AS mother_has_access,
-              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL
+              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL AND pu.school_id IS DISTINCT FROM u.school_id
+                     AND LOWER(pu.email) = LOWER(TRIM(sp.mother_email))) AS mother_other_unit,
+              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL AND pu.school_id = u.school_id
                      AND LOWER(pu.email) = LOWER(TRIM(sp.father_email))) AS father_has_access,
+              EXISTS(SELECT 1 FROM users pu WHERE pu.role = 'pais' AND pu.deleted_at IS NULL AND pu.school_id IS DISTINCT FROM u.school_id
+                     AND LOWER(pu.email) = LOWER(TRIM(sp.father_email))) AS father_other_unit,
               ${role === 'pedagogico' ? '' : `sp.rg, sp.sere_enrollment, sp.address, sp.address_number, sp.address_complement,
               sp.neighborhood, sp.city, sp.state, sp.zip_code, sp.student_email, sp.student_whatsapp,`}
               string_agg(DISTINCT c.full_name, ', ') AS classes,
@@ -653,6 +657,10 @@ router.get('/:id/atividades', async (req: AuthRequest, res) => {
   }
 });
 
+/** A conta do responsável só enxerga os alunos da unidade dela. */
+const otherUnitMessage = (email: string, label: string) =>
+  `O e-mail ${email} já é da conta de um responsável em outra unidade, que não enxerga este aluno. Cadastre outro e-mail ${label} no aluno (botão Editar) e crie o acesso com ele.`;
+
 /** Carrega o aluno (no escopo do admin) e o e-mail/nome do responsável escolhido. */
 async function loadGuardian(req: AuthRequest): Promise<
   { error: string; status: number } | { which: 'mae' | 'pai'; label: string; email: string; name: string; whatsapp: string | null; schoolId: string }
@@ -690,8 +698,8 @@ router.post('/:id/responsavel/nova-senha', authorize('admin', 'super_admin'), as
     );
     const parent = acc.rows[0];
     if (!parent) { res.status(404).json({ message: `Ainda não existe acesso para ${g.email}. Use "Criar acesso".` }); return; }
-    if (req.user!.role !== 'super_admin' && parent.school_id !== req.user!.schoolId) {
-      res.status(403).json({ message: 'Este acesso pertence a outra unidade.' }); return;
+    if (parent.school_id !== g.schoolId) {
+      res.status(409).json({ message: otherUnitMessage(g.email, g.label) }); return;
     }
     const password = generateTempPassword();
     await query(
@@ -739,9 +747,11 @@ router.post('/:id/responsavel', authorize('admin', 'super_admin'), async (req: A
     const problem = contactProblem({ name, email, whatsapp }, ` ${label}`);
     if (problem) { res.status(400).json({ message: `${problem} Corrija no aluno (botão Editar).` }); return; }
 
-    const existing = await query(`SELECT role FROM users WHERE LOWER(email) = $1 AND deleted_at IS NULL`, [email]);
+    const existing = await query(`SELECT role, school_id FROM users WHERE LOWER(email) = $1 AND deleted_at IS NULL`, [email]);
     if (existing.rows.length) {
-      const msg = existing.rows[0].role === 'pais'
+      const msg = existing.rows[0].role === 'pais' && existing.rows[0].school_id !== s.school_id
+        ? otherUnitMessage(email, label)
+        : existing.rows[0].role === 'pais'
         ? `Já existe um acesso de responsável com o e-mail ${email}. Ele já enxerga este aluno.`
         : `O e-mail ${email} já é usado por outra conta do sistema. Use outro e-mail ${label}.`;
       res.status(409).json({ message: msg }); return;

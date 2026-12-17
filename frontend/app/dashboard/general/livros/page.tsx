@@ -57,6 +57,8 @@ export default function LivrosAdminPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [showCollectionForm, setShowCollectionForm] = useState(false);
+  const [editingCollection, setEditingCollection] = useState<BookCollection | null>(null); // null = criar
+  const [editingItem, setEditingItem] = useState<BookItem | null>(null); // null = adicionar PDF
   const [itemCollection, setItemCollection] = useState<BookCollection | null>(
     null,
   );
@@ -68,7 +70,7 @@ export default function LivrosAdminPage() {
   const [forAluno, setForAluno] = useState(true);
   const [forProfessor, setForProfessor] = useState(false);
 
-  const [selectedSchool, setSelectedSchool] = useState("");
+  const [selectedSchools, setSelectedSchools] = useState<Set<string>>(new Set());
   const [selectedGrades, setSelectedGrades] = useState<Set<string>>(new Set());
   const [itemName, setItemName] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -113,7 +115,27 @@ export default function LivrosAdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function openCollectionEdit(c: BookCollection) {
+    setEditingCollection(c);
+    setName(c.name);
+    setSubject(c.subject ?? "");
+    setForAluno(c.for_aluno);
+    setForProfessor(c.for_professor);
+    setError(null);
+    setShowCollectionForm(true);
+  }
+
+  function openItemEdit(c: BookCollection, item: BookItem) {
+    resetItemForm();
+    setEditingItem(item);
+    setItemName(item.name);
+    setSelectedSchools(new Set(item.schools.map((s) => s.id)));
+    setSelectedGrades(new Set(item.grade_levels.map((g) => g.id)));
+    setItemCollection(c);
+  }
+
   function resetCollectionForm() {
+    setEditingCollection(null);
     setName("");
     setSubject("");
     setForAluno(true);
@@ -122,7 +144,8 @@ export default function LivrosAdminPage() {
   }
 
   function resetItemForm() {
-    setSelectedSchool("");
+    setEditingItem(null);
+    setSelectedSchools(new Set());
     setSelectedGrades(new Set());
     setItemName("");
     setFile(null);
@@ -136,7 +159,14 @@ export default function LivrosAdminPage() {
     setSelectedGrades(next);
   }
 
-  async function createCollection() {
+  function toggleSchool(id: string) {
+    const next = new Set(selectedSchools);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelectedSchools(next);
+  }
+
+  async function saveCollection() {
     setError(null);
     const missing: string[] = [];
     if (!name.trim()) missing.push("nome do livro");
@@ -148,54 +178,62 @@ export default function LivrosAdminPage() {
 
     setSubmitting(true);
     try {
-      await booksApi.createCollection({
+      const body = {
         name: name.trim(),
         subject: canonicalSubject(subject, subjectSuggestions) || null,
         for_aluno: forAluno,
         for_professor: forProfessor,
-      });
+      };
+      if (editingCollection) await booksApi.updateCollection(editingCollection.id, body);
+      else await booksApi.createCollection(body);
       await refreshList();
       resetCollectionForm();
       setShowCollectionForm(false);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Erro ao criar livro.",
+        err instanceof Error ? err.message : "Erro ao salvar livro.",
       );
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function addPdfItem() {
+  async function savePdfItem() {
     if (!itemCollection) return;
     setError(null);
     const missing: string[] = [];
     if (!itemName.trim()) missing.push("nome do PDF");
-    if (!selectedSchool) missing.push("unidade");
+    if (selectedSchools.size === 0) missing.push("unidade");
     if (selectedGrades.size === 0) missing.push("ano escolar");
-    if (!file) missing.push("PDF");
+    if (!editingItem && !file) missing.push("PDF");
     if (missing.length) {
       setError(`Preencha: ${missing.join(", ")}.`);
       return;
     }
-    if (file!.size > MAX_PDF_MB * 1024 * 1024) {
-      setError(`Arquivo muito grande (${formatSize(file!.size)}). Limite: ${MAX_PDF_MB} MB.`);
+    if (file && file.size > MAX_PDF_MB * 1024 * 1024) {
+      setError(`Arquivo muito grande (${formatSize(file.size)}). Limite: ${MAX_PDF_MB} MB.`);
       return;
     }
 
     setSubmitting(true);
     try {
-      const fd = new FormData();
-      fd.append("item_name", itemName.trim());
-      fd.append("file", file!);
-      fd.append("school_ids", JSON.stringify([selectedSchool]));
-      fd.append("grade_level_ids", JSON.stringify(Array.from(selectedGrades)));
-      await booksApi.addItem(itemCollection.id, fd);
+      const schoolIds = Array.from(selectedSchools);
+      const gradeIds = Array.from(selectedGrades);
+      if (editingItem) {
+        await booksApi.updateItem(editingItem.id, { name: itemName.trim(), school_ids: schoolIds, grade_level_ids: gradeIds });
+      } else {
+        const fd = new FormData();
+        fd.append("item_name", itemName.trim());
+        fd.append("file", file!);
+        fd.append("school_ids", JSON.stringify(schoolIds));
+        fd.append("grade_level_ids", JSON.stringify(gradeIds));
+        await booksApi.addItem(itemCollection.id, fd);
+      }
       await refreshList();
       resetItemForm();
       setItemCollection(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao adicionar PDF.");
+      setError(err instanceof Error ? err.message : "Erro ao salvar PDF.");
     } finally {
       setSubmitting(false);
     }
@@ -269,7 +307,7 @@ export default function LivrosAdminPage() {
             className="text-sm mt-1"
             style={{ color: "rgba(255,255,255,0.4)" }}
           >
-            Crie um livro e depois adicione os PDFs por unidade.
+            Crie um livro e depois adicione os PDFs, escolhendo as unidades de cada um.
           </p>
         </div>
       )}
@@ -330,6 +368,13 @@ export default function LivrosAdminPage() {
                   + PDF
                 </button>
                 <button
+                  onClick={() => openCollectionEdit(collection)}
+                  className="text-xs px-3 py-2 rounded-lg font-semibold"
+                  style={{ background: "rgba(96,165,250,0.14)", color: "#93c5fd" }}
+                >
+                  Editar
+                </button>
+                <button
                   onClick={() => removeCollection(collection)}
                   className="text-xs px-3 py-2 rounded-lg font-semibold"
                   style={{
@@ -374,6 +419,13 @@ export default function LivrosAdminPage() {
                     </div>
                     <div className="flex gap-2 shrink-0">
                       <button
+                        onClick={() => openItemEdit(collection, item)}
+                        className="text-xs px-3 py-1.5 rounded-lg font-semibold"
+                        style={{ background: "rgba(96,165,250,0.14)", color: "#93c5fd" }}
+                      >
+                        Editar
+                      </button>
+                      <button
                         onClick={() => removeItem(item)}
                         className="text-xs px-3 py-1.5 rounded-lg font-semibold"
                         style={{
@@ -404,7 +456,7 @@ export default function LivrosAdminPage() {
             }}
           >
             <FormHeader
-              title="Criar Livro"
+              title={editingCollection ? "Editar Livro" : "Criar Livro"}
               onClose={() => setShowCollectionForm(false)}
             />
             <Field label="Nome do livro *">
@@ -412,6 +464,7 @@ export default function LivrosAdminPage() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Ex: Livro do professor"
+                maxLength={255}
                 className="input-base"
               />
             </Field>
@@ -421,6 +474,7 @@ export default function LivrosAdminPage() {
                 onChange={(e) => setSubject(e.target.value)}
                 list="subject-suggestions"
                 placeholder="Ex: Matemática"
+                maxLength={150}
                 className="input-base"
               />
               <datalist id="subject-suggestions">
@@ -452,9 +506,9 @@ export default function LivrosAdminPage() {
             <FormError error={error} />
             <FormActions
               onCancel={() => setShowCollectionForm(false)}
-              onSubmit={createCollection}
+              onSubmit={saveCollection}
               submitting={submitting}
-              submitLabel="Criar"
+              submitLabel={editingCollection ? "Salvar" : "Criar"}
             />
           </div>
         </div>
@@ -473,28 +527,53 @@ export default function LivrosAdminPage() {
             }}
           >
             <FormHeader
-              title={`Adicionar PDF em ${itemCollection.name}`}
+              title={editingItem ? "Editar PDF" : `Adicionar PDF em ${itemCollection.name}`}
               onClose={() => setItemCollection(null)}
             />
-            <Field label="Unidade *">
-              <select
-                value={selectedSchool}
-                onChange={(e) => setSelectedSchool(e.target.value)}
-                className="input-base"
-              >
-                <option value="">Selecione uma unidade</option>
-                {sortedSchools.map((school) => (
-                  <option key={school.id} value={school.id}>
-                    {school.name}
-                  </option>
-                ))}
-              </select>
+            <Field
+              label={`Unidades * (${selectedSchools.size} selecionada${selectedSchools.size !== 1 ? "s" : ""})`}
+            >
+              <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto">
+                {sortedSchools.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSchools(
+                      sortedSchools.every((s) => selectedSchools.has(s.id)) ? new Set() : new Set(sortedSchools.map((s) => s.id)),
+                    )}
+                    className="text-xs px-3 py-1.5 rounded-lg font-semibold"
+                    style={{ background: "rgba(240,192,64,0.12)", color: "#f0c040", border: "1px solid rgba(240,192,64,0.3)" }}
+                  >
+                    {sortedSchools.every((s) => selectedSchools.has(s.id)) ? "Limpar" : "Todas as unidades"}
+                  </button>
+                )}
+                {sortedSchools.map((school) => {
+                  const selected = selectedSchools.has(school.id);
+                  return (
+                    <button
+                      key={school.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleSchool(school.id)}
+                      className="text-xs px-3 py-1.5 rounded-lg font-semibold"
+                      style={{
+                        background: selected ? "rgba(96,165,250,0.2)" : "rgba(255,255,255,0.05)",
+                        color: selected ? "#60a5fa" : "rgba(255,255,255,0.5)",
+                        border: `1px solid ${selected ? "rgba(96,165,250,0.4)" : "rgba(255,255,255,0.08)"}`,
+                      }}
+                    >
+                      {selected ? "✓ " : ""}
+                      {school.name}
+                    </button>
+                  );
+                })}
+              </div>
             </Field>
             <Field label="Nome do PDF *">
               <input
                 value={itemName}
                 onChange={(e) => setItemName(e.target.value)}
                 placeholder="Ex: Unidade 1 - Livro do professor"
+                maxLength={255}
                 className="input-base"
               />
             </Field>
@@ -525,6 +604,11 @@ export default function LivrosAdminPage() {
                 })}
               </div>
             </Field>
+            {editingItem ? (
+              <p className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>
+                O arquivo continua o mesmo. Para trocar o PDF, remova este e adicione outro.
+              </p>
+            ) : (
             <Field label={`Arquivo PDF * (até ${MAX_PDF_MB} MB)`}>
               <label
                 className="block w-full cursor-pointer rounded-xl py-5 text-center"
@@ -545,7 +629,7 @@ export default function LivrosAdminPage() {
                 >
                   {file
                     ? file.name
-                    : "Clique para selecionar o PDF desta unidade"}
+                    : "Clique para selecionar o PDF"}
                 </p>
                 {file && (
                   <p
@@ -557,12 +641,13 @@ export default function LivrosAdminPage() {
                 )}
               </label>
             </Field>
+            )}
             <FormError error={error} />
             <FormActions
               onCancel={() => setItemCollection(null)}
-              onSubmit={addPdfItem}
+              onSubmit={savePdfItem}
               submitting={submitting}
-              submitLabel="Adicionar PDF"
+              submitLabel={editingItem ? "Salvar" : "Adicionar PDF"}
             />
           </div>
         </div>

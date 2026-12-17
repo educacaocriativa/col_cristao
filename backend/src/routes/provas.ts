@@ -1,4 +1,5 @@
 import { attachmentHeader, originalName } from '../utils/uploadNames';
+import { isPdfFile, NOT_PDF_MESSAGE } from '../utils/pdf';
 import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -88,6 +89,14 @@ router.post(
         return;
       }
 
+      const problem = name.length > 255 ? 'O nome pode ter no máximo 255 caracteres.'
+        : !(await isPdfFile(file.path)) ? NOT_PDF_MESSAGE : null;
+      if (problem) {
+        await removeUpload('provas', file.filename);
+        res.status(400).json({ message: problem });
+        return;
+      }
+
       await storeUpload('provas', file);
       const result = await query(
         `INSERT INTO exam_pdfs (name, original_filename, file_path, file_size, mime_type, created_by)
@@ -145,6 +154,22 @@ router.get('/:id/download', authenticateFile, authorize('super_admin', 'admin'),
   } catch (err) {
     console.error('GET /provas/:id/download:', err);
     res.status(500).json({ message: 'Erro ao baixar prova.' });
+  }
+});
+
+// Remove a prova da lista e apaga o arquivo (não tem volta)
+router.delete('/:id', authenticate, authorize('super_admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const r = await query(
+      `UPDATE exam_pdfs SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL RETURNING file_path`,
+      [req.params.id]
+    );
+    if (!r.rows.length) { res.status(404).json({ message: 'Prova não encontrada.' }); return; }
+    await removeUpload('provas', r.rows[0].file_path);
+    res.json({ message: 'Prova removida.' });
+  } catch (err) {
+    console.error('DELETE /provas/:id:', err);
+    res.status(500).json({ message: 'Erro ao remover prova.' });
   }
 });
 

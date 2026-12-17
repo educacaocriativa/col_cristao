@@ -531,6 +531,9 @@ export const booksApi = {
   collections: () => api.get('/api/books/collections'),
   myCollections: () => api.get('/api/books/my-collections'),
   createCollection: (body: unknown) => api.post('/api/books/collections', body),
+  updateCollection: (id: string, body: unknown) => api.put(`/api/books/collections/${id}`, body),
+  /** Edita nome, unidades e anos de um PDF (o arquivo continua o mesmo). */
+  updateItem: (id: string, body: unknown) => api.put(`/api/books/${id}`, body),
   subjectSuggestions: () => api.get<string[]>('/api/books/subjects/suggestions'),
   deleteCollection: (id: string) => api.delete(`/api/books/collections/${id}`),
   delete: (id: string) => api.delete(`/api/books/${id}`),
@@ -569,6 +572,8 @@ export const booksApi = {
 export const provasApi = {
   list: (params?: Record<string, string>) =>
     api.get(`/api/provas${toQuery(params)}`),
+  delete: (id: string) =>
+    api.delete(`/api/provas/${id}`),
   downloadUrlWithToken: (id: string) => {
     const t = getToken();
     return t ? `${BASE}/api/provas/${id}/download?token=${encodeURIComponent(t)}` : `${BASE}/api/provas/${id}/download`;

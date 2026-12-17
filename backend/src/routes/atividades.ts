@@ -272,6 +272,26 @@ interface CleanActivity {
   instructions: string | null; useTri: boolean; published: boolean; maxScore: number | null;
 }
 
+/** Data e hora enviadas pela tela (ISO). Vazio → null. */
+function parseDateTime(raw: unknown, label: string): string | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const d = new Date(String(raw));
+  const year = d.getUTCFullYear();
+  if (Number.isNaN(d.getTime()) || year < 2000 || year > 2100) throw new HttpError(400, `${label}: data inválida. Confira o ano.`);
+  return d.toISOString();
+}
+
+/**
+ * Prazo que já passou deixaria toda entrega atrasada (e sem moedas). Só confere quando muda:
+ * uma expedição antiga continua editável com o prazo dela. A tela trabalha sem os segundos.
+ */
+function checkDeadline(until: string | null, current?: Date | string | null): void {
+  if (!until || new Date(until).getTime() > Date.now()) return;
+  const minute = (d: Date | string) => Math.floor(new Date(d).getTime() / 60_000);
+  if (current && minute(current) === minute(until)) return;
+  throw new HttpError(400, `O prazo (${fmtDateTimeBR(until)}) já passou. Escolha uma data futura ou deixe em branco.`);
+}
+
 /** Valida os dados gerais da expedição. Lança HttpError(400) se algo estiver errado. */
 function parseActivity(body: Record<string, unknown>): CleanActivity {
   const {
@@ -308,8 +328,8 @@ function parseActivity(body: Record<string, unknown>): CleanActivity {
     bimester: bim,
     coins,
     timeLimit,
-    availableFrom: available_from || null,
-    availableUntil: available_until || null,
+    availableFrom: parseDateTime(available_from, 'Início'),
+    availableUntil: parseDateTime(available_until, 'Prazo'),
     instructions: typeof instructions === 'string' && instructions.trim() ? instructions : null,
     useTri: use_tri ?? true,
     published: published ?? false,
@@ -447,7 +467,7 @@ async function keepSameQuestions(db: PoolClient, activityId: string, incoming: C
 async function loadEditableActivity(id: string, user: { role: string; schoolId?: string | null; id: string }, verb: string) {
   if (!UUID_RE.test(id)) throw new HttpError(404, 'Atividade não encontrada.');
   const found = await query(
-    `SELECT a.id, a.creator_id, a.school_id, a.class_id, a.subject_id, a.max_score,
+    `SELECT a.id, a.creator_id, a.school_id, a.class_id, a.subject_id, a.max_score, a.available_until,
             (SELECT COUNT(*) FROM activity_results r WHERE r.activity_id = a.id AND r.status IN ('completed', 'late'))::int AS results
      FROM activities a WHERE a.id = $1`,
     [id]
@@ -463,7 +483,7 @@ async function loadEditableActivity(id: string, user: { role: string; schoolId?:
   }
   return act as {
     id: string; creator_id: string; school_id: string; class_id: string | null;
-    subject_id: string; max_score: number; results: number;
+    subject_id: string; max_score: number; available_until: Date | null; results: number;
   };
 }
 
@@ -472,6 +492,7 @@ router.post('/', authorize('professor', 'admin', 'pedagogico', 'super_admin'), a
   try {
     const user = req.user!;
     const act = parseActivity(req.body);
+    checkDeadline(act.availableUntil);
     const cleanQuestions = parseQuestions(req.body.questions);
     const classSchoolId = await checkClassSubject(user, act.classId, act.subjectId);
 
@@ -586,6 +607,7 @@ router.put('/:id', authorize('professor', 'admin', 'super_admin'), async (req: A
       // Com respostas, turma e disciplina não mudam
       ...(locked ? { class_id: current.class_id, subject_id: current.subject_id } : {}),
     });
+    checkDeadline(act.availableUntil, current.available_until);
     if (locked && req.body.questions !== undefined) {
       throw new HttpError(409, `${current.results} aluno(s) já responderam esta expedição: as questões não podem mais ser alteradas.`);
     }

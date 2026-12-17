@@ -19,6 +19,8 @@ interface Aluno {
   mother_email: string | null; father_name: string | null;
   father_email: string | null; father_whatsapp: string | null;
   mother_has_access?: boolean; father_has_access?: boolean;
+  /** O e-mail já é de um responsável de outra unidade, que não enxerga este aluno. */
+  mother_other_unit?: boolean; father_other_unit?: boolean;
   class_ids?: string[];
   rg?: string | null; sere_enrollment?: string | null;
   address?: string | null; address_number?: string | null; address_complement?: string | null;
@@ -758,8 +760,8 @@ export default function AlunosAdminPage() {
                   // Versão mais recente da lista (atualiza "Já tem acesso" depois de criar)
                   const cur = alunos?.find(x => x.id === parentFor.id) ?? parentFor;
                   return [
-                    { which: "mae" as const, label: "Mãe", name: cur.mother_name, email: cur.mother_email, has: cur.mother_has_access },
-                    { which: "pai" as const, label: "Pai", name: cur.father_name, email: cur.father_email, has: cur.father_has_access },
+                    { which: "mae" as const, label: "Mãe", name: cur.mother_name, email: cur.mother_email, has: cur.mother_has_access, other: cur.mother_other_unit },
+                    { which: "pai" as const, label: "Pai", name: cur.father_name, email: cur.father_email, has: cur.father_has_access, other: cur.father_other_unit },
                   ];
                 })().map(p => (
                   <div key={p.which} className="flex items-center gap-3 rounded-xl px-4 py-3"
@@ -769,6 +771,11 @@ export default function AlunosAdminPage() {
                       <p className="text-xs truncate" style={{ color: "rgba(255,255,255,0.45)" }}>
                         {p.email || "Sem e-mail cadastrado (use ✏️ Editar para incluir)"}
                       </p>
+                      {p.other && (
+                        <p className="text-xs mt-1" style={{ color: "#fbbf24" }}>
+                          Este e-mail já tem conta em outra unidade e não enxerga este aluno. Use ✏️ Editar para cadastrar outro e-mail.
+                        </p>
+                      )}
                     </div>
                     {p.has ? (
                       <div className="flex items-center gap-2 shrink-0">
@@ -783,7 +790,7 @@ export default function AlunosAdminPage() {
                       </div>
                     ) : (
                       <button onClick={() => createParentAccess(parentFor, p.which)}
-                        disabled={!p.email || parentBusy !== null}
+                        disabled={!p.email || p.other || parentBusy !== null}
                         className="px-3 py-2 rounded-lg text-xs font-bold shrink-0 disabled:opacity-40"
                         style={{ background: "rgba(167,139,250,0.15)", color: "#a78bfa" }}>
                         {parentBusy === p.which ? "Criando…" : "Criar acesso"}

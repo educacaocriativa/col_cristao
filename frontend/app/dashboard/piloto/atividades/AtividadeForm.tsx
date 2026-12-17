@@ -7,6 +7,7 @@ import { useQuery } from "../../../_lib/useQuery";
 import LoadError from "../../_components/LoadError";
 import type { QuestionType, Alternative, MatchPair } from "../../_components/activityMockData";
 import { notify } from "@/app/_lib/notify";
+import { LEAVE_MESSAGE, useLeaveWarning } from "../../_lib/useLeaveWarning";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -279,6 +280,11 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
   const [aiError,   setAiError]   = useState<string | null>(null);
   const [aiResults, setAiResults] = useState<DraftQuestion[]>([]);
 
+  // Algo digitado ou gerado que se perderia ao sair
+  const [savedState] = useState(() => JSON.stringify([draft, questions]));
+  const dirty = editingQ !== null || aiResults.length > 0 || JSON.stringify([draft, questions]) !== savedState;
+  useLeaveWarning(dirty);
+
   const allSubjects = useMemo(() =>
     (turmas ?? []).flatMap((t) => t.subjects.map((s) => ({ ...s, class_id: t.id, class_name: t.full_name }))),
     [turmas]
@@ -443,7 +449,7 @@ function AtividadeEditor({ editId, initialDraft, initialQuestions, resultsCount 
       {/* ── TOP BAR ──────────────────────────────────────── */}
       <div className="px-6 py-4 shrink-0 flex items-center gap-4"
         style={{ borderBottom: "1px solid rgba(255,255,255,0.07)", background: "rgba(10,22,56,0.6)" }}>
-        <button onClick={() => router.back()} className="text-sm shrink-0"
+        <button onClick={() => { if (!dirty || confirm(LEAVE_MESSAGE)) router.back(); }} className="text-sm shrink-0" aria-label="Voltar"
           style={{ color: "rgba(255,255,255,0.4)" }}>
           ←
         </button>

@@ -7,6 +7,7 @@ import { query, withTransaction } from '../config/database';
 // Authorization OU via ?token= (necessário para abrir PDF em nova aba).
 import { authenticate, authenticateFile, authorize, AuthRequest } from '../middleware/auth';
 import { openUpload, removeUpload, sendUpload, storeUpload, uploadDir } from '../utils/storage';
+import { isPdfFile, NOT_PDF_MESSAGE } from '../utils/pdf';
 
 const router = Router();
 const BOOK_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -68,6 +69,28 @@ function toBool(raw: unknown): boolean {
   return raw === true || raw === 'true' || raw === '1' || raw === 1;
 }
 
+const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+const cleanText = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+/** Tamanho das colunas: mensagem clara em vez de erro 500. */
+function assertLengths(name: string, label: string, subject = ''): void {
+  if (name.length > 255) throw httpError(400, `O ${label} pode ter no máximo 255 caracteres.`);
+  if (subject.length > 150) throw httpError(400, 'A disciplina pode ter no máximo 150 caracteres.');
+}
+
+/** As unidades e os anos escolhidos existem? */
+async function assertLinks(schoolIds: string[], gradeIds: string[]): Promise<void> {
+  const bad = [...schoolIds, ...gradeIds].some((id) => !BOOK_UUID_RE.test(id));
+  const known = bad ? null : (await query(
+    `SELECT (SELECT COUNT(*) FROM schools WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL)::int AS schools,
+            (SELECT COUNT(*) FROM grade_levels WHERE id = ANY($2::uuid[]))::int AS grades`,
+    [[...new Set(schoolIds)], [...new Set(gradeIds)]]
+  )).rows[0];
+  if (!known || known.schools !== new Set(schoolIds).size || known.grades !== new Set(gradeIds).size) {
+    throw httpError(400, 'Unidade ou ano escolar inválido. Recarregue a página e escolha de novo.');
+  }
+}
+
 async function loadBookWithLinks(bookId: string) {
   const bookRes = await query(
     `SELECT b.id, b.collection_id,
@@ -122,18 +145,11 @@ async function createBookItem(req: AuthRequest, collectionId: string | null, fil
     (err as any).status = 400;
     throw err;
   }
-  const badId = [collectionId, ...schoolIds, ...gradeIds].some((id) => id !== null && !BOOK_UUID_RE.test(String(id)));
-  const known = badId ? null : await query(
-    `SELECT (SELECT COUNT(*) FROM schools WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL)::int AS schools,
-            (SELECT COUNT(*) FROM grade_levels WHERE id = ANY($2::uuid[]))::int AS grades`,
-    [[...new Set(schoolIds)], [...new Set(gradeIds)]]
-  );
-  if (badId || known!.rows[0].schools !== new Set(schoolIds).size || known!.rows[0].grades !== new Set(gradeIds).size) {
-    const noBook = collectionId !== null && !BOOK_UUID_RE.test(collectionId);
-    const err = new Error(noBook ? 'Livro não encontrado.' : 'Unidade ou ano escolar inválido. Recarregue a página e escolha de novo.');
-    (err as any).status = noBook ? 404 : 400;
-    throw err;
-  }
+  if (collectionId !== null && !BOOK_UUID_RE.test(collectionId)) throw httpError(404, 'Livro não encontrado.');
+  await assertLinks(schoolIds, gradeIds);
+  assertLengths(cleanText(collectionId ? item_name : name), collectionId ? 'nome do PDF' : 'nome do livro', cleanText(subject));
+  assertLengths(cleanText(item_name), 'nome do PDF');
+  if (!(await isPdfFile(file.path))) throw httpError(400, NOT_PDF_MESSAGE);
 
   // Se algo falhar daqui em diante, a rota apaga o arquivo.
   await storeUpload('books', file);
@@ -238,6 +254,7 @@ router.post('/collections', authenticate, authorize('super_admin'), async (req: 
     if (missing.length > 0) {
       return res.status(400).json({ message: `Campos obrigatórios: ${missing.join(', ')}.` });
     }
+    assertLengths(cleanText(name), 'nome do livro', cleanText(subject));
 
     const result = await query(
       `INSERT INTO book_collections (name, subject, for_aluno, for_professor, created_by)
@@ -252,9 +269,86 @@ router.post('/collections', authenticate, authorize('super_admin'), async (req: 
       ]
     );
     res.status(201).json({ ...result.rows[0], items: [] });
-  } catch (err) {
+  } catch (err: any) {
+    if (err.status) return res.status(err.status).json({ message: err.message });
     console.error('POST /books/collections:', err);
     res.status(500).json({ message: 'Erro ao criar livro.' });
+  }
+});
+
+// ── PUT /collections/:id — edita o livro principal (super_admin) ─
+router.put('/collections/:id', authenticate, authorize('super_admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const name = cleanText(req.body?.name);
+    const subject = cleanText(req.body?.subject);
+    const forAluno = toBool(req.body?.for_aluno);
+    const forProfessor = toBool(req.body?.for_professor);
+    if (!name) throw httpError(400, 'Informe o nome do livro.');
+    if (!forAluno && !forProfessor) throw httpError(400, 'Escolha aluno e/ou professor.');
+    assertLengths(name, 'nome do livro', subject);
+
+    await withTransaction(async (db) => {
+      const r = await db.query(
+        `UPDATE book_collections SET name = $2, subject = $3, for_aluno = $4, for_professor = $5, updated_at = NOW()
+          WHERE id = $1 AND deleted_at IS NULL`,
+        [req.params.id, name, subject || null, forAluno, forProfessor]
+      );
+      if (!r.rowCount) throw httpError(404, 'Livro não encontrado.');
+      // Os PDFs guardam uma cópia da disciplina e do público
+      await db.query(
+        `UPDATE books SET subject = $2, for_aluno = $3, for_professor = $4, updated_at = NOW() WHERE collection_id = $1`,
+        [req.params.id, subject || null, forAluno, forProfessor]
+      );
+    });
+    res.json({ message: 'Livro atualizado.' });
+  } catch (err: any) {
+    if (err.status) return res.status(err.status).json({ message: err.message });
+    console.error('PUT /books/collections/:id:', err);
+    res.status(500).json({ message: 'Erro ao atualizar livro.' });
+  }
+});
+
+// ── PUT /:id — edita nome, unidades e anos de um PDF (super_admin) ─
+// O arquivo continua o mesmo.
+router.put('/:id', authenticate, authorize('super_admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const name = cleanText(req.body?.name);
+    const schoolIds = [...new Set(parseIdList(req.body?.school_ids))];
+    const gradeIds = [...new Set(parseIdList(req.body?.grade_level_ids))];
+    if (!name) throw httpError(400, 'Informe o nome do PDF.');
+    if (!schoolIds.length) throw httpError(400, 'Escolha ao menos uma unidade.');
+    if (!gradeIds.length) throw httpError(400, 'Escolha ao menos um ano escolar.');
+    assertLengths(name, 'nome do PDF');
+    await assertLinks(schoolIds, gradeIds);
+
+    await withTransaction(async (db) => {
+      const r = await db.query(
+        `UPDATE books SET name = $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, [req.params.id, name]
+      );
+      if (!r.rowCount) throw httpError(404, 'PDF não encontrado.');
+      // Unidade que está na lixeira não aparece na tela: o vínculo dela fica, para o caso de ser restaurada
+      await db.query(
+        `DELETE FROM book_schools bs USING schools s
+          WHERE bs.book_id = $1 AND s.id = bs.school_id AND s.deleted_at IS NULL AND NOT (bs.school_id = ANY($2::uuid[]))`,
+        [req.params.id, schoolIds]
+      );
+      await db.query(
+        `INSERT INTO book_schools (book_id, school_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING`,
+        [req.params.id, schoolIds]
+      );
+      await db.query(
+        `DELETE FROM book_grade_levels WHERE book_id = $1 AND NOT (grade_level_id = ANY($2::uuid[]))`, [req.params.id, gradeIds]
+      );
+      await db.query(
+        `INSERT INTO book_grade_levels (book_id, grade_level_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING`,
+        [req.params.id, gradeIds]
+      );
+    });
+    res.json({ message: 'PDF atualizado.' });
+  } catch (err: any) {
+    if (err.status) return res.status(err.status).json({ message: err.message });
+    console.error('PUT /books/:id:', err);
+    res.status(500).json({ message: 'Erro ao atualizar PDF.' });
   }
 });
 
